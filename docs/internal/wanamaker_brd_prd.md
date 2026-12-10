@@ -7,10 +7,13 @@ An open-source marketing mix model for teams that need credible measurement with
 ---
 
 **Document type:** Combined Business Requirements Document (BRD) and Product Requirements Document (PRD)
-**Version:** 0.5
-**Date:** May 2, 2026
+**Version:** 0.6
+**Date:** December 9, 2026
 **Status:** Locked. Next revision driven by Phase -1 outputs.
 **License (target):** MIT
+
+**Changes from v0.5:**
+- Dropped Intel (x86_64) macOS from the supported platforms in FR-6.1, NFR-6, and the cross-platform CI success criterion; Apple Silicon remains supported. Numba and llvmlite (required through PyMC's PyTensor backend) stopped publishing x86_64 macOS wheels after numba 0.62.1 / llvmlite 0.45.1, so a current install on an Intel Mac needs a source build against a local LLVM. Pinning Intel Macs to old numba releases would hold those users back on an aging toolchain for a shrinking platform. Surfaced by the first run of the `macos-15-intel` install job (2026-12-09).
 
 **Changes from v0.4:**
 - Relaxed NFR-2 reproducibility wording from "bit-for-bit reproducible" to "numerical agreement at RTOL=1e-6 across all posterior-summary float fields." Strict bit-for-bit identity across platforms conflicts with the cross-platform support commitment in NFR-6 — BLAS and other math libraries produce sub-`1e-6` variation across CPU architectures and OS versions. The implemented test (`tests/test_reproducibility.py`) already used the relaxed criterion; this change makes the requirement match the test of record. Surfaced by [`docs/verification.md`](../verification.md) § 6.
@@ -411,7 +414,7 @@ The full v1.1 version will additionally recommend experiment designs (geo holdou
 ### 5.6 Distribution and Installation
 
 **FR-6.1 — pip Installable**
-`pip install wanamaker` should produce a working installation on Linux, macOS (Intel and Apple Silicon), and Windows without requiring R, GPU drivers, or manual jaxlib downloads.
+`pip install wanamaker` should produce a working installation on Linux, macOS (Apple Silicon), and Windows without requiring R, GPU drivers, or manual jaxlib downloads.
 
 *Acceptance:* Clean-environment installation succeeds on all three OS platforms in CI testing for every release.
 
@@ -504,7 +507,7 @@ Across a typical refresh (4 additional weeks of data added to a 150-week history
 These are targets, not hard constraints; they are the metrics we hold ourselves accountable to.
 
 **NFR-6 — Cross-Platform Support**
-Linux, macOS (Intel and Apple Silicon), and Windows must all be first-class supported platforms. JAX/dependency hell is the single biggest reason LightweightMMM lost adoption; the engine choice in Phase -1 must demonstrate this is solvable.
+Linux, macOS (Apple Silicon), and Windows must all be first-class supported platforms. Intel (x86_64) Macs are not supported: numba and llvmlite (required through PyMC's PyTensor backend) stopped publishing x86_64 macOS wheels after numba 0.62.1 / llvmlite 0.45.1, so a current install on an Intel Mac needs a source build against a local LLVM (see v0.6 change log). JAX/dependency hell is the single biggest reason LightweightMMM lost adoption; the engine choice in Phase -1 must demonstrate this is solvable.
 
 **NFR-7 — Benchmark Datasets**
 The following benchmark datasets are v1 deliverables, used both for acceptance testing and for documentation:
@@ -555,7 +558,7 @@ These measure community signal:
 - Refresh stability: meets NFR-5 targets on benchmark datasets
 - Time-to-first-result: <30 minutes from `pip install` to first executive summary on the public example dataset
 - Documentation completeness: 100% public API coverage, all CLI commands documented with examples
-- Cross-platform CI: green on Linux, macOS (Intel + Apple Silicon), Windows for every release
+- Cross-platform CI: green on Linux, macOS (Apple Silicon), Windows for every release
 
 ---
 

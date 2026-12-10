@@ -49,6 +49,10 @@ dev = [
     "pytest-cov>=5.0",
     "ruff>=0.4",
     "mypy>=1.10",
+    # Type stubs for mypy; without them pandas/openpyxl types degrade to Any
+    # and CI's mypy fails with import-untyped / no-any-return errors.
+    "pandas-stubs",
+    "types-openpyxl",
 ]
 # Quick-mode preview / Bayesian cross-check only. Never used for ROI/saturation/adstock.
 # Hard Rule 3 in AGENTS.md.
