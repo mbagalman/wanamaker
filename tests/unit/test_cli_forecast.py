@@ -59,9 +59,7 @@ def _write_plan_csv(
     search = search or [20.0, 25.0]
     tv = tv or [60.0, 65.0]
     periods = periods or ["2024-02-05", "2024-02-12"]
-    rows = "\n".join(
-        f"{p},{s},{t}" for p, s, t in zip(periods, search, tv, strict=True)
-    )
+    rows = "\n".join(f"{p},{s},{t}" for p, s, t in zip(periods, search, tv, strict=True))
     path = tmp_path / name
     path.write_text(f"period,search,tv\n{rows}\n")
     return path
@@ -109,18 +107,27 @@ def _write_run(
             channel_contributions=[
                 ChannelContributionSummary(
                     channel="search",
-                    mean_contribution=300.0, hdi_low=200.0, hdi_high=400.0,
-                    observed_spend_min=10.0, observed_spend_max=15.0,
+                    mean_contribution=300.0,
+                    hdi_low=200.0,
+                    hdi_high=400.0,
+                    observed_spend_min=10.0,
+                    observed_spend_max=15.0,
                 ),
                 ChannelContributionSummary(
                     channel="tv",
-                    mean_contribution=600.0, hdi_low=400.0, hdi_high=800.0,
-                    observed_spend_min=50.0, observed_spend_max=60.0,
+                    mean_contribution=600.0,
+                    hdi_low=400.0,
+                    hdi_high=800.0,
+                    observed_spend_min=50.0,
+                    observed_spend_max=60.0,
                 ),
             ],
             convergence=ConvergenceSummary(
-                max_r_hat=1.01, min_ess_bulk=400.0,
-                n_divergences=0, n_chains=4, n_draws=1000,
+                max_r_hat=1.01,
+                min_ess_bulk=400.0,
+                n_divergences=0,
+                n_chains=4,
+                n_draws=1000,
             ),
         )
     (run_dir / "summary.json").write_text(serialize_summary(summary))
@@ -145,13 +152,13 @@ def stub_engine(monkeypatch: pytest.MonkeyPatch):
         return Posterior(raw=object())
 
     def _posterior_predictive(
-        self: Any, posterior: Any, new_data: Any, seed: int  # noqa: ARG001
+        self: Any,
+        posterior: Any,
+        new_data: Any,
+        seed: int,  # noqa: ARG001
     ) -> PredictiveSummary:
         captured.setdefault("predictive_calls", []).append(seed)
-        mean = (
-            new_data["search"].astype(float) * 2.0
-            + new_data["tv"].astype(float) * 0.5
-        )
+        mean = new_data["search"].astype(float) * 2.0 + new_data["tv"].astype(float) * 0.5
         return PredictiveSummary(
             periods=new_data["period"].astype(str).tolist(),
             mean=mean.tolist(),
@@ -159,9 +166,7 @@ def stub_engine(monkeypatch: pytest.MonkeyPatch):
             hdi_high=(mean * 1.2).tolist(),
         )
 
-    monkeypatch.setattr(
-        "wanamaker.engine.pymc.PyMCEngine.load_posterior", _load_posterior
-    )
+    monkeypatch.setattr("wanamaker.engine.pymc.PyMCEngine.load_posterior", _load_posterior)
     monkeypatch.setattr(
         "wanamaker.engine.pymc.PyMCEngine.posterior_predictive", _posterior_predictive
     )
@@ -182,9 +187,12 @@ class TestForecastErrors:
             app,
             [
                 "forecast",
-                "--run-id", "does_not_exist",
-                "--plan", str(plan),
-                "--artifact-dir", str(tmp_path / ".wanamaker"),
+                "--run-id",
+                "does_not_exist",
+                "--plan",
+                str(plan),
+                "--artifact-dir",
+                str(tmp_path / ".wanamaker"),
             ],
         )
         assert result.exit_code == 1
@@ -202,9 +210,12 @@ class TestForecastErrors:
             app,
             [
                 "forecast",
-                "--run-id", "00000000_20260101T000000Z",
-                "--plan", str(plan),
-                "--artifact-dir", str(artifact_dir),
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--plan",
+                str(plan),
+                "--artifact-dir",
+                str(artifact_dir),
             ],
         )
         assert result.exit_code == 1
@@ -217,15 +228,15 @@ class TestForecastErrors:
 
 
 class TestForecastHappyPath:
-    def test_writes_markdown_report_and_predictive_table(
-        self, tmp_path: Path, stub_engine
-    ) -> None:
+    def test_writes_markdown_report_and_predictive_table(self, tmp_path: Path, stub_engine) -> None:
         artifact_dir = tmp_path / ".wanamaker"
         csv = _write_data_csv(tmp_path)
         run_dir = _write_run(tmp_path, csv_path=csv, artifact_dir=artifact_dir)
         plan = _write_plan_csv(
-            tmp_path, name="aggressive.csv",
-            search=[20.0, 25.0], tv=[60.0, 65.0],
+            tmp_path,
+            name="aggressive.csv",
+            search=[20.0, 25.0],
+            tv=[60.0, 65.0],
         )
 
         from wanamaker.cli import app
@@ -234,9 +245,12 @@ class TestForecastHappyPath:
             app,
             [
                 "forecast",
-                "--run-id", "00000000_20260101T000000Z",
-                "--plan", str(plan),
-                "--artifact-dir", str(artifact_dir),
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--plan",
+                str(plan),
+                "--artifact-dir",
+                str(artifact_dir),
             ],
         )
         assert result.exit_code == 0, result.output
@@ -259,9 +273,7 @@ class TestForecastHappyPath:
         # 2024-02-05: 70.0; 2024-02-12: 2*25+0.5*65 = 82.5 → total 152.50.
         assert "**152.50**" in body
 
-    def test_seed_override_propagates_to_engine(
-        self, tmp_path: Path, stub_engine
-    ) -> None:
+    def test_seed_override_propagates_to_engine(self, tmp_path: Path, stub_engine) -> None:
         artifact_dir = tmp_path / ".wanamaker"
         csv = _write_data_csv(tmp_path)
         _write_run(tmp_path, csv_path=csv, artifact_dir=artifact_dir)
@@ -273,26 +285,31 @@ class TestForecastHappyPath:
             app,
             [
                 "forecast",
-                "--run-id", "00000000_20260101T000000Z",
-                "--plan", str(plan),
-                "--artifact-dir", str(artifact_dir),
-                "--seed", "1234",
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--plan",
+                str(plan),
+                "--artifact-dir",
+                str(artifact_dir),
+                "--seed",
+                "1234",
             ],
         )
         assert result.exit_code == 0, result.output
         assert 1234 in stub_engine["predictive_calls"]
 
-    def test_extrapolation_warning_printed_and_in_report(
-        self, tmp_path: Path, stub_engine
-    ) -> None:
+    def test_extrapolation_warning_printed_and_in_report(self, tmp_path: Path, stub_engine) -> None:
         artifact_dir = tmp_path / ".wanamaker"
         csv = _write_data_csv(tmp_path)
         # Default summary's search.observed_spend_max=15.0; planning 30 triggers
         # an above_historical_max flag.
         run_dir = _write_run(tmp_path, csv_path=csv, artifact_dir=artifact_dir)
         plan = _write_plan_csv(
-            tmp_path, name="overshoot.csv",
-            search=[30.0], tv=[55.0], periods=["2024-02-05"],
+            tmp_path,
+            name="overshoot.csv",
+            search=[30.0],
+            tv=[55.0],
+            periods=["2024-02-05"],
         )
 
         from wanamaker.cli import app
@@ -301,9 +318,12 @@ class TestForecastHappyPath:
             app,
             [
                 "forecast",
-                "--run-id", "00000000_20260101T000000Z",
-                "--plan", str(plan),
-                "--artifact-dir", str(artifact_dir),
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--plan",
+                str(plan),
+                "--artifact-dir",
+                str(artifact_dir),
             ],
         )
         assert result.exit_code == 0, result.output
@@ -312,9 +332,7 @@ class TestForecastHappyPath:
         assert "## Extrapolation warnings" in body
         assert "above historical max" in body
 
-    def test_spend_invariant_channel_noted(
-        self, tmp_path: Path, stub_engine
-    ) -> None:
+    def test_spend_invariant_channel_noted(self, tmp_path: Path, stub_engine) -> None:
         artifact_dir = tmp_path / ".wanamaker"
         csv = _write_data_csv(tmp_path)
         invariant_summary = PosteriorSummary(
@@ -322,19 +340,27 @@ class TestForecastHappyPath:
             channel_contributions=[
                 ChannelContributionSummary(
                     channel="search",
-                    mean_contribution=300.0, hdi_low=200.0, hdi_high=400.0,
-                    observed_spend_min=10.0, observed_spend_max=15.0,
+                    mean_contribution=300.0,
+                    hdi_low=200.0,
+                    hdi_high=400.0,
+                    observed_spend_min=10.0,
+                    observed_spend_max=15.0,
                 ),
                 ChannelContributionSummary(
                     channel="tv",
-                    mean_contribution=600.0, hdi_low=400.0, hdi_high=800.0,
-                    observed_spend_min=55.0, observed_spend_max=55.0,
+                    mean_contribution=600.0,
+                    hdi_low=400.0,
+                    hdi_high=800.0,
+                    observed_spend_min=55.0,
+                    observed_spend_max=55.0,
                     spend_invariant=True,
                 ),
             ],
         )
         run_dir = _write_run(
-            tmp_path, csv_path=csv, artifact_dir=artifact_dir,
+            tmp_path,
+            csv_path=csv,
+            artifact_dir=artifact_dir,
             summary=invariant_summary,
         )
         plan = _write_plan_csv(tmp_path)
@@ -345,9 +371,12 @@ class TestForecastHappyPath:
             app,
             [
                 "forecast",
-                "--run-id", "00000000_20260101T000000Z",
-                "--plan", str(plan),
-                "--artifact-dir", str(artifact_dir),
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--plan",
+                str(plan),
+                "--artifact-dir",
+                str(artifact_dir),
             ],
         )
         assert result.exit_code == 0, result.output
@@ -363,19 +392,23 @@ class TestForecastHappyPath:
 
 
 class TestCompareScenariosHappyPath:
-    def test_ranks_plans_and_writes_markdown_report(
-        self, tmp_path: Path, stub_engine
-    ) -> None:
+    def test_ranks_plans_and_writes_markdown_report(self, tmp_path: Path, stub_engine) -> None:
         artifact_dir = tmp_path / ".wanamaker"
         csv = _write_data_csv(tmp_path)
         run_dir = _write_run(tmp_path, csv_path=csv, artifact_dir=artifact_dir)
         plan_a = _write_plan_csv(
-            tmp_path, name="conservative.csv",
-            search=[10.0], tv=[55.0], periods=["2024-02-05"],
+            tmp_path,
+            name="conservative.csv",
+            search=[10.0],
+            tv=[55.0],
+            periods=["2024-02-05"],
         )
         plan_b = _write_plan_csv(
-            tmp_path, name="aggressive.csv",
-            search=[15.0], tv=[55.0], periods=["2024-02-05"],
+            tmp_path,
+            name="aggressive.csv",
+            search=[15.0],
+            tv=[55.0],
+            periods=["2024-02-05"],
         )
 
         from wanamaker.cli import app
@@ -384,10 +417,14 @@ class TestCompareScenariosHappyPath:
             app,
             [
                 "compare-scenarios",
-                "--run-id", "00000000_20260101T000000Z",
-                "--plans", str(plan_a),
-                "--plans", str(plan_b),
-                "--artifact-dir", str(artifact_dir),
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--plans",
+                str(plan_a),
+                "--plans",
+                str(plan_b),
+                "--artifact-dir",
+                str(artifact_dir),
             ],
         )
         assert result.exit_code == 0, result.output
@@ -428,29 +465,43 @@ class TestCompareScenariosHappyPath:
             channel_contributions=[
                 ChannelContributionSummary(
                     channel="search",
-                    mean_contribution=300.0, hdi_low=200.0, hdi_high=400.0,
-                    observed_spend_min=10.0, observed_spend_max=15.0,
+                    mean_contribution=300.0,
+                    hdi_low=200.0,
+                    hdi_high=400.0,
+                    observed_spend_min=10.0,
+                    observed_spend_max=15.0,
                 ),
                 ChannelContributionSummary(
                     channel="tv",
-                    mean_contribution=600.0, hdi_low=400.0, hdi_high=800.0,
-                    observed_spend_min=55.0, observed_spend_max=55.0,
+                    mean_contribution=600.0,
+                    hdi_low=400.0,
+                    hdi_high=800.0,
+                    observed_spend_min=55.0,
+                    observed_spend_max=55.0,
                     spend_invariant=True,
                 ),
             ],
         )
         run_dir = _write_run(
-            tmp_path, csv_path=csv, artifact_dir=artifact_dir,
+            tmp_path,
+            csv_path=csv,
+            artifact_dir=artifact_dir,
             summary=invariant_summary,
         )
         # Plan A has spend within range; Plan B exceeds search max.
         plan_a = _write_plan_csv(
-            tmp_path, name="ok.csv",
-            search=[12.0], tv=[55.0], periods=["2024-02-05"],
+            tmp_path,
+            name="ok.csv",
+            search=[12.0],
+            tv=[55.0],
+            periods=["2024-02-05"],
         )
         plan_b = _write_plan_csv(
-            tmp_path, name="overshoot.csv",
-            search=[40.0], tv=[55.0], periods=["2024-02-05"],
+            tmp_path,
+            name="overshoot.csv",
+            search=[40.0],
+            tv=[55.0],
+            periods=["2024-02-05"],
         )
 
         from wanamaker.cli import app
@@ -459,10 +510,14 @@ class TestCompareScenariosHappyPath:
             app,
             [
                 "compare-scenarios",
-                "--run-id", "00000000_20260101T000000Z",
-                "--plans", str(plan_a),
-                "--plans", str(plan_b),
-                "--artifact-dir", str(artifact_dir),
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--plans",
+                str(plan_a),
+                "--plans",
+                str(plan_b),
+                "--artifact-dir",
+                str(artifact_dir),
             ],
         )
         assert result.exit_code == 0, result.output
@@ -475,9 +530,7 @@ class TestCompareScenariosHappyPath:
         assert "overshoot" in body
         assert "above historical max" in body
 
-    def test_output_override_writes_to_custom_path(
-        self, tmp_path: Path, stub_engine
-    ) -> None:
+    def test_output_override_writes_to_custom_path(self, tmp_path: Path, stub_engine) -> None:
         artifact_dir = tmp_path / ".wanamaker"
         csv = _write_data_csv(tmp_path)
         _write_run(tmp_path, csv_path=csv, artifact_dir=artifact_dir)
@@ -490,10 +543,14 @@ class TestCompareScenariosHappyPath:
             app,
             [
                 "compare-scenarios",
-                "--run-id", "00000000_20260101T000000Z",
-                "--plans", str(plan),
-                "--artifact-dir", str(artifact_dir),
-                "--output", str(custom_output),
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--plans",
+                str(plan),
+                "--artifact-dir",
+                str(artifact_dir),
+                "--output",
+                str(custom_output),
             ],
         )
         assert result.exit_code == 0, result.output

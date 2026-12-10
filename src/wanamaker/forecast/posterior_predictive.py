@@ -8,6 +8,7 @@ Sampling remains the engine's job through ``posterior_predictive``.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -174,7 +175,8 @@ def forecast(
 
     channel_ranges = _channel_ranges(posterior_summary)
     channels = list(channel_ranges)
-    plan = load_plan(future_spend, channels)
+    control_columns = _control_columns_from_summary(posterior_summary)
+    plan = load_plan(future_spend, channels, control_columns=control_columns)
     flags = _extrapolation_flags(plan, channel_ranges)
     spend_invariant_channels = [
         c.channel for c in posterior_summary.channel_contributions if c.spend_invariant
@@ -210,15 +212,38 @@ def _channel_ranges(
     return ranges
 
 
+def _control_columns_from_summary(posterior_summary: PosteriorSummary) -> list[str]:
+    """Infer fitted control variable column names from ``PosteriorSummary.parameters``.
+
+    The engine names control coefficients ``control.<column>.coefficient``.
+    Recognizing these columns in ``load_plan`` lets future plans include
+    planned control values (e.g. promotions, holidays, price index) without
+    being rejected as unrecognized columns.
+    """
+    prefix = "control."
+    suffix = ".coefficient"
+    controls: list[str] = []
+    for param in posterior_summary.parameters:
+        if param.name.startswith(prefix) and param.name.endswith(suffix):
+            col = param.name[len(prefix) : -len(suffix)]
+            if col and col not in controls:
+                controls.append(col)
+    return controls
+
+
 def load_plan(
     future_spend: str | Path | pd.DataFrame,
     required_channels: list[str],
+    *,
+    control_columns: Sequence[str] | None = None,
 ) -> ForecastPlan:
     """Load and normalise a future spend plan into a wide period-channel frame.
 
     Accepts wide (``period,<ch1>,<ch2>,...``), long (``period,channel,spend``),
     or transposed (``channel,<p1>,<p2>,...``) shapes. Returns a ``ForecastPlan``
-    whose ``data`` is always wide-format with a single ``period`` column.
+    whose ``data`` is always wide-format with a single ``period`` column,
+    followed by ``required_channels`` and any recognized optional
+    ``control_columns`` present in the input.
 
     Used by ``forecast()`` and ``compare_scenarios()`` so both consume the
     same normalised plan and produce consistent spend totals.
@@ -258,7 +283,8 @@ def load_plan(
             data = data.rename(columns={period_column: "period"})
             period_column = "period"
 
-    _validate_channels(data, required_channels, period_column)
+    allowed_controls = list(control_columns or ())
+    _validate_channels(data, required_channels, period_column, allowed_controls)
     for channel in required_channels:
         data[channel] = pd.to_numeric(data[channel], errors="raise")
         if data[channel].isna().any():
@@ -266,7 +292,16 @@ def load_plan(
         if (data[channel] < 0).any():
             raise ValueError(f"future spend plan contains negative spend for {channel!r}")
 
-    return ForecastPlan(periods=periods, data=data[["period", *required_channels]])
+    present_controls = [
+        col for col in allowed_controls if col in data.columns and col not in required_channels
+    ]
+    for control in present_controls:
+        data[control] = pd.to_numeric(data[control], errors="raise")
+        if data[control].isna().any():
+            raise ValueError(f"future spend plan contains missing values for control {control!r}")
+
+    ordered_columns = ["period", *required_channels, *present_controls]
+    return ForecastPlan(periods=periods, data=data[ordered_columns])
 
 
 def _is_long_plan(data: pd.DataFrame) -> bool:
@@ -330,13 +365,14 @@ def _validate_channels(
     data: pd.DataFrame,
     required_channels: list[str],
     period_column: str,
+    allowed_controls: Sequence[str] = (),
 ) -> None:
     columns = set(map(str, data.columns))
     required = set(required_channels)
     missing = sorted(required - columns)
     if missing:
         raise ValueError(f"future spend plan is missing channel columns: {missing}")
-    extras = sorted(columns - required - {period_column})
+    extras = sorted(columns - required - set(allowed_controls) - {period_column})
     if extras:
         raise ValueError(f"future spend plan has unrecognized columns: {extras}")
 

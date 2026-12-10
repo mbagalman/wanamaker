@@ -14,7 +14,6 @@ import pytest
 from wanamaker.data.taxonomy import DEFAULT_CHANNEL_CATEGORIES
 from wanamaker.model.priors import ChannelPriors, default_priors_for_category
 
-
 # ---------------------------------------------------------------------------
 # ChannelPriors dataclass contract
 # ---------------------------------------------------------------------------
@@ -163,7 +162,8 @@ class TestHalfLifeSigmaConvention:
         assert default_priors_for_category("email_crm").half_life_sigma == pytest.approx(0.35)
 
     def test_promotions_sigma_0_35(self) -> None:
-        assert default_priors_for_category("promotions_discounting").half_life_sigma == pytest.approx(0.35)
+        sigma = default_priors_for_category("promotions_discounting").half_life_sigma
+        assert sigma == pytest.approx(0.35)
 
     def test_linear_tv_sigma_0_45(self) -> None:
         assert default_priors_for_category("linear_tv").half_life_sigma == pytest.approx(0.45)
@@ -181,7 +181,8 @@ class TestHalfLifeSigmaConvention:
         assert default_priors_for_category("video").half_life_sigma == pytest.approx(0.40)
 
     def test_display_programmatic_sigma_0_40(self) -> None:
-        assert default_priors_for_category("display_programmatic").half_life_sigma == pytest.approx(0.40)
+        sigma = default_priors_for_category("display_programmatic").half_life_sigma
+        assert sigma == pytest.approx(0.40)
 
 
 # ---------------------------------------------------------------------------
@@ -222,9 +223,7 @@ class TestDecayRateSanity:
     @pytest.mark.parametrize("category", DEFAULT_CHANNEL_CATEGORIES)
     def test_decay_in_zero_one(self, category: str) -> None:
         theta = self._median_decay(category)
-        assert 0.0 < theta < 1.0, (
-            f"{category}: decay theta {theta} outside (0, 1)"
-        )
+        assert 0.0 < theta < 1.0, f"{category}: decay theta {theta} outside (0, 1)"
 
     def test_paid_search_decay_below_0_5(self) -> None:
         # Half-life = 1 week → theta = 0.5; any shorter is < 0.5.

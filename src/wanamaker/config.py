@@ -104,8 +104,7 @@ class ScenarioGenerationConfig(BaseModel):
         overlap = sorted(locked & excluded)
         if overlap:
             raise ValueError(
-                "scenario_generation channels cannot be both locked and excluded: "
-                f"{overlap}"
+                f"scenario_generation channels cannot be both locked and excluded: {overlap}"
             )
 
         for field_name, values in (
@@ -133,8 +132,7 @@ class ScenarioGenerationConfig(BaseModel):
         )
         if inverted:
             raise ValueError(
-                "scenario_generation min_spend cannot exceed max_spend for channels: "
-                f"{inverted}"
+                f"scenario_generation min_spend cannot exceed max_spend for channels: {inverted}"
             )
         return self
 

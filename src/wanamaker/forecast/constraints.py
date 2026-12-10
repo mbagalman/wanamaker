@@ -78,8 +78,7 @@ def resolve_scenario_generation_constraints(
     unknown = sorted(referenced - configured_channels)
     if unknown:
         raise ValueError(
-            "scenario_generation references channels that are not configured: "
-            f"{unknown}"
+            f"scenario_generation references channels that are not configured: {unknown}"
         )
 
     return ScenarioGenerationConstraints(

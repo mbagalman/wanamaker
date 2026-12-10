@@ -7,6 +7,7 @@
 
    Required context keys (built by build_executive_summary_context):
      - period_start, period_end, n_periods
+     - holdout_window (optional): start, end, n_periods of held-out periods
      - total_media_contribution
      - channels: list of channel views with confidence pre-tagged
      - trust_card_link
@@ -17,6 +18,13 @@
 # Executive summary
 
 _Period: {{ period_start }} – {{ period_end }} ({{ n_periods }} periods)._
+{% if holdout_window %}
+
+_Contributions and ROI cover this whole period, including {{ holdout_window.n_periods }}
+held-out period{{ "" if holdout_window.n_periods == 1 else "s" }} ({{ holdout_window.start }} – {{ holdout_window.end }}). For those
+periods the model used the actual spend and controls but not the actual results,
+which were kept back only to check holdout accuracy._
+{% endif %}
 
 ## Headline finding
 

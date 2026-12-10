@@ -150,7 +150,8 @@ def calibrated_at_disagreement():
 
 
 def test_calibration_pulls_posterior_toward_disagreeing_lift_test(
-    baseline_fit, calibrated_at_disagreement,
+    baseline_fit,
+    calibrated_at_disagreement,
 ) -> None:
     """Directionality: a lift-test placed below the data-driven posterior
     pulls the calibrated posterior down toward it.
@@ -177,7 +178,8 @@ def test_calibration_pulls_posterior_toward_disagreeing_lift_test(
 
 
 def test_narrow_ci_pulls_posterior_more_than_wide_ci(
-    calibrated_at_true_tight, calibrated_at_true_wide,
+    calibrated_at_true_tight,
+    calibrated_at_true_wide,
 ) -> None:
     """Precision sensitivity: same lift-test point (1.8), different CI
     widths. The narrow-CI fit's posterior should be closer to 1.8 than
@@ -210,7 +212,8 @@ def test_narrow_ci_pulls_posterior_more_than_wide_ci(
 
 
 def test_calibration_does_not_modify_adstock_or_saturation(
-    baseline_fit, calibrated_at_true_tight,
+    baseline_fit,
+    calibrated_at_true_tight,
 ) -> None:
     """No transform leakage: calibration only constrains the channel
     coefficient prior. Adstock half-life, EC50, and slope should be
@@ -255,9 +258,7 @@ def test_trust_card_passes_when_lift_test_agrees_with_data(
     lift_priors = _lift_prior(mean_roi=_TRUE_ROI, sd_roi=0.05)
     card = build_trust_card(summary, lift_test_priors=lift_priors)
 
-    dim = next(
-        d for d in card.dimensions if d.name == "lift_test_consistency"
-    )
+    dim = next(d for d in card.dimensions if d.name == "lift_test_consistency")
     assert dim.status == TrustStatus.PASS, (
         f"lift_test_consistency expected PASS when prior agrees with data; "
         f"got {dim.status.value} ({dim.explanation!r})"
@@ -285,9 +286,7 @@ def test_trust_card_weak_when_lift_test_disagrees_with_data(
     lift_priors = _lift_prior(mean_roi=_DISAGREEMENT_ROI, sd_roi=0.05)
     card = build_trust_card(summary, lift_test_priors=lift_priors)
 
-    dim = next(
-        d for d in card.dimensions if d.name == "lift_test_consistency"
-    )
+    dim = next(d for d in card.dimensions if d.name == "lift_test_consistency")
     assert dim.status == TrustStatus.WEAK, (
         f"lift_test_consistency expected WEAK when prior disagrees sharply "
         f"with data; got {dim.status.value} ({dim.explanation!r})"

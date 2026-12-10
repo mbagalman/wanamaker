@@ -195,10 +195,16 @@ def make_run_fingerprint(
     Returns:
         Lowercase hex BLAKE2b fingerprint (16 bytes, 32 hex chars).
     """
-    payload = "|".join([
-        data_hash, config_hash, package_version,
-        engine_name, engine_version, str(seed),
-    ])
+    payload = "|".join(
+        [
+            data_hash,
+            config_hash,
+            package_version,
+            engine_name,
+            engine_version,
+            str(seed),
+        ]
+    )
     return hashlib.blake2b(payload.encode(), digest_size=16).hexdigest()
 
 
@@ -334,11 +340,17 @@ def deserialize_summary(json_str: str) -> Any:
         if d.get("in_sample_predictive") is not None
         else None
     )
+    holdout_predictive = (
+        PredictiveSummary(**d["holdout_predictive"])
+        if d.get("holdout_predictive") is not None
+        else None
+    )
     return PosteriorSummary(
         parameters=parameters,
         channel_contributions=channel_contributions,
         convergence=convergence,
         in_sample_predictive=in_sample_predictive,
+        holdout_predictive=holdout_predictive,
     )
 
 
@@ -431,9 +443,7 @@ def deserialize_refresh_diff(json_str: str) -> Any:
             previous_ci=(float(m["previous_ci"][0]), float(m["previous_ci"][1])),
             current_ci=(float(m["current_ci"][0]), float(m["current_ci"][1])),
             movement_class=(
-                MovementClass(m["movement_class"])
-                if m.get("movement_class") is not None
-                else None
+                MovementClass(m["movement_class"]) if m.get("movement_class") is not None else None
             ),
         )
         for m in d.get("movements", [])
@@ -474,14 +484,14 @@ def deserialize_ramp_recommendation(json_str: str) -> Any:
     from wanamaker.forecast.ramp import RampCandidate, RampRecommendation
 
     d: dict[str, Any] = _unwrap(
-        json_str, RAMP_RECOMMENDATION_SCHEMA_VERSION, "ramp_recommendation.json",
+        json_str,
+        RAMP_RECOMMENDATION_SCHEMA_VERSION,
+        "ramp_recommendation.json",
     )
     candidates = [
         RampCandidate(
             fraction=float(c["fraction"]),
-            total_spend_by_channel={
-                k: float(v) for k, v in c["total_spend_by_channel"].items()
-            },
+            total_spend_by_channel={k: float(v) for k, v in c["total_spend_by_channel"].items()},
             expected_increment=float(c["expected_increment"]),
             probability_positive=float(c["probability_positive"]),
             probability_material_loss=float(c["probability_material_loss"]),

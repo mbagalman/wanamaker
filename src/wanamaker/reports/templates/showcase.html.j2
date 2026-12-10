@@ -9,6 +9,7 @@
      - title, run_id, generated_at, runtime_mode, package_version,
        data_hash, run_fingerprint, engine_label
      - period_start, period_end, n_periods
+     - holdout_window (optional): start, end, n_periods of held-out periods
      - total_media_contribution
      - channels: list of channel views (already ranked, with confidence)
      - trust_card_pill: {status, label, explanation}
@@ -40,6 +41,11 @@
     <div class="wmk-meta-line">
       Period <strong>{{ period_start }}</strong> – <strong>{{ period_end }}</strong>
       ({{ n_periods }} periods)
+      {%- if holdout_window %}
+      · includes {{ holdout_window.n_periods }} held-out period{{ "" if holdout_window.n_periods == 1 else "s" }}
+      ({{ holdout_window.start }} – {{ holdout_window.end }}) whose results were
+      kept back to check accuracy
+      {%- endif %}
     </div>
   </div>
   <div class="wmk-meta">

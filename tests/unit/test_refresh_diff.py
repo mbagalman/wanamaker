@@ -21,13 +21,11 @@ from wanamaker.engine.summary import (
     PosteriorSummary,
 )
 from wanamaker.refresh.classify import (
-    WEAKLY_IDENTIFIED_THRESHOLD,
     MovementClass,
     classify_movement,
     unexplained_fraction,
 )
 from wanamaker.refresh.diff import ParameterMovement, RefreshDiff, compute_diff
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -65,50 +63,29 @@ def _summary(
 class TestClassifyMovement:
     def test_within_prior_ci_when_mean_inside_previous_hdi(self) -> None:
         # curr_mean = 2.0, previous HDI = (1.5, 2.5) → inside
-        assert (
-            classify_movement((1.5, 2.5), 2.0, (1.8, 2.2))
-            == MovementClass.WITHIN_PRIOR_CI
-        )
+        assert classify_movement((1.5, 2.5), 2.0, (1.8, 2.2)) == MovementClass.WITHIN_PRIOR_CI
 
     def test_within_prior_ci_at_lower_bound(self) -> None:
-        assert (
-            classify_movement((1.5, 2.5), 1.5, (1.4, 1.6))
-            == MovementClass.WITHIN_PRIOR_CI
-        )
+        assert classify_movement((1.5, 2.5), 1.5, (1.4, 1.6)) == MovementClass.WITHIN_PRIOR_CI
 
     def test_within_prior_ci_at_upper_bound(self) -> None:
-        assert (
-            classify_movement((1.5, 2.5), 2.5, (2.4, 2.6))
-            == MovementClass.WITHIN_PRIOR_CI
-        )
+        assert classify_movement((1.5, 2.5), 2.5, (2.4, 2.6)) == MovementClass.WITHIN_PRIOR_CI
 
     def test_unexplained_when_mean_outside_previous_hdi(self) -> None:
         # curr_mean = 5.0, far above previous HDI (1.5, 2.5), CI is tight
-        assert (
-            classify_movement((1.5, 2.5), 5.0, (4.8, 5.2))
-            == MovementClass.UNEXPLAINED
-        )
+        assert classify_movement((1.5, 2.5), 5.0, (4.8, 5.2)) == MovementClass.UNEXPLAINED
 
     def test_unexplained_below_previous_hdi(self) -> None:
-        assert (
-            classify_movement((3.0, 5.0), 1.0, (0.9, 1.1))
-            == MovementClass.UNEXPLAINED
-        )
+        assert classify_movement((3.0, 5.0), 1.0, (0.9, 1.1)) == MovementClass.UNEXPLAINED
 
     def test_weakly_identified_takes_priority_over_unexplained(self) -> None:
         # CI width = 8.0, |mean| = 2.0 → ratio = 4.0 > WEAKLY_IDENTIFIED_THRESHOLD
         # Even though mean is outside previous HDI, WEAKLY_IDENTIFIED wins
-        assert (
-            classify_movement((1.0, 2.0), 5.0, (1.0, 9.0))
-            == MovementClass.WEAKLY_IDENTIFIED
-        )
+        assert classify_movement((1.0, 2.0), 5.0, (1.0, 9.0)) == MovementClass.WEAKLY_IDENTIFIED
 
     def test_weakly_identified_takes_priority_over_within_ci(self) -> None:
         # Mean IS within previous CI but the CI is huge → WEAKLY_IDENTIFIED
-        assert (
-            classify_movement((0.0, 10.0), 1.0, (0.0, 8.0))
-            == MovementClass.WEAKLY_IDENTIFIED
-        )
+        assert classify_movement((0.0, 10.0), 1.0, (0.0, 8.0)) == MovementClass.WEAKLY_IDENTIFIED
 
     def test_not_weakly_identified_when_mean_is_zero(self) -> None:
         # Avoid division by zero; mean=0, wide CI → falls through to WITHIN_PRIOR_CI
@@ -123,10 +100,7 @@ class TestClassifyMovement:
 
     def test_just_above_threshold_is_weakly_identified(self) -> None:
         # mean = 2.0, CI = (0.9, 3.1), width = 2.2, ratio = 1.1 > 1.0
-        assert (
-            classify_movement((1.5, 2.5), 2.0, (0.9, 3.1))
-            == MovementClass.WEAKLY_IDENTIFIED
-        )
+        assert classify_movement((1.5, 2.5), 2.0, (0.9, 3.1)) == MovementClass.WEAKLY_IDENTIFIED
 
 
 # ---------------------------------------------------------------------------
@@ -137,8 +111,11 @@ class TestClassifyMovement:
 class TestUnexplainedFraction:
     def _movement(self, cls: MovementClass) -> ParameterMovement:
         return ParameterMovement(
-            name="x", previous_mean=1.0, current_mean=1.0,
-            previous_ci=(0.5, 1.5), current_ci=(0.5, 1.5),
+            name="x",
+            previous_mean=1.0,
+            current_mean=1.0,
+            previous_ci=(0.5, 1.5),
+            current_ci=(0.5, 1.5),
             movement_class=cls,
         )
 
@@ -164,8 +141,11 @@ class TestUnexplainedFraction:
 
     def test_none_movement_class_not_counted(self) -> None:
         m = ParameterMovement(
-            name="x", previous_mean=1.0, current_mean=1.0,
-            previous_ci=(0.5, 1.5), current_ci=(0.5, 1.5),
+            name="x",
+            previous_mean=1.0,
+            current_mean=1.0,
+            previous_ci=(0.5, 1.5),
+            current_ci=(0.5, 1.5),
             movement_class=None,
         )
         assert unexplained_fraction([m]) == pytest.approx(0.0)
@@ -204,20 +184,24 @@ class TestComputeDiffParameters:
 
     def test_parameter_absent_from_previous_skipped(self) -> None:
         prev = _summary([_param("roi.search", mean=2.0, low=1.5, high=2.5)])
-        curr = _summary([
-            _param("roi.search", mean=2.1, low=1.8, high=2.4),
-            _param("roi.tv", mean=1.5, low=1.0, high=2.0),  # new channel
-        ])
+        curr = _summary(
+            [
+                _param("roi.search", mean=2.1, low=1.8, high=2.4),
+                _param("roi.tv", mean=1.5, low=1.0, high=2.0),  # new channel
+            ]
+        )
         diff = compute_diff(prev, curr, "run_a", "run_b")
         names = [m.name for m in diff.movements]
         assert "roi.search" in names
         assert "roi.tv" not in names
 
     def test_parameter_absent_from_current_skipped(self) -> None:
-        prev = _summary([
-            _param("roi.search", mean=2.0, low=1.5, high=2.5),
-            _param("roi.tv", mean=1.5, low=1.0, high=2.0),
-        ])
+        prev = _summary(
+            [
+                _param("roi.search", mean=2.0, low=1.5, high=2.5),
+                _param("roi.tv", mean=1.5, low=1.0, high=2.0),
+            ]
+        )
         curr = _summary([_param("roi.search", mean=2.1, low=1.8, high=2.4)])
         diff = compute_diff(prev, curr, "run_a", "run_b")
         assert len(diff.movements) == 1
@@ -280,10 +264,12 @@ class TestComputeDiffContributions:
 
     def test_new_channel_skipped(self) -> None:
         prev = _summary(contribs=[_contrib("search", 5000.0, 3000.0, 7000.0)])
-        curr = _summary(contribs=[
-            _contrib("search", 5100.0, 3200.0, 7100.0),
-            _contrib("new_channel", 1000.0, 500.0, 1500.0),
-        ])
+        curr = _summary(
+            contribs=[
+                _contrib("search", 5100.0, 3200.0, 7100.0),
+                _contrib("new_channel", 1000.0, 500.0, 1500.0),
+            ]
+        )
         diff = compute_diff(prev, curr, "a", "b")
         names = [m.name for m in diff.movements]
         assert "channel.new_channel.contribution" not in names
@@ -357,7 +343,7 @@ class TestMovementClassRoundTrip:
             ],
         )
         restored = deserialize_refresh_diff(serialize_refresh_diff(diff))
-        for orig, rest in zip(diff.movements, restored.movements):
+        for orig, rest in zip(diff.movements, restored.movements, strict=True):
             assert rest.movement_class == orig.movement_class
 
     def test_none_movement_class_round_trips(self) -> None:

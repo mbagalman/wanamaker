@@ -45,9 +45,7 @@ def test_every_cell_has_known_type(notebook: dict) -> None:
                 "committed code cells must have execution_count=null so the "
                 "notebook is not bloated with stale outputs"
             )
-            assert cell.get("outputs", []) == [], (
-                "committed code cells must have outputs cleared"
-            )
+            assert cell.get("outputs", []) == [], "committed code cells must have outputs cleared"
 
 
 def test_install_cell_uses_canonical_pip_target(notebook: dict) -> None:
@@ -65,9 +63,9 @@ def test_install_cell_uses_canonical_pip_target(notebook: dict) -> None:
 
 def test_end_to_end_command_is_invoked(notebook: dict) -> None:
     sources = [_cell_source(c) for c in notebook["cells"]]
-    assert any(
-        "wanamaker run --example public_benchmark" in s for s in sources
-    ), "the notebook must run the canonical end-to-end demo"
+    assert any("wanamaker run --example public_benchmark" in s for s in sources), (
+        "the notebook must run the canonical end-to-end demo"
+    )
 
 
 def test_renders_showcase_inline(notebook: dict) -> None:

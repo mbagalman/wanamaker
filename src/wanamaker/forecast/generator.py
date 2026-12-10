@@ -37,6 +37,7 @@ from wanamaker.forecast.constraints import (
 )
 from wanamaker.forecast.posterior_predictive import (
     PosteriorPredictiveEngine,
+    _control_columns_from_summary,
     load_plan,
 )
 from wanamaker.forecast.scenarios import (
@@ -203,15 +204,13 @@ def suggest_scenarios(
         [('candidate_1_display_to_paid_search', False), ('baseline', True)]
     """
     required_channels = [c.channel for c in posterior_summary.channel_contributions]
-    baseline_plan = load_plan(baseline, required_channels)
+    control_columns = _control_columns_from_summary(posterior_summary)
+    baseline_plan = load_plan(baseline, required_channels, control_columns=control_columns)
     baseline_totals = {
-        channel: float(baseline_plan.data[channel].sum())
-        for channel in required_channels
+        channel: float(baseline_plan.data[channel].sum()) for channel in required_channels
     }
 
-    blocked = _compute_blocked_channels(
-        posterior_summary, constraints, baseline_totals
-    )
+    blocked = _compute_blocked_channels(posterior_summary, constraints, baseline_totals)
     eligible = [
         contribution.channel
         for contribution in posterior_summary.channel_contributions
@@ -226,9 +225,7 @@ def suggest_scenarios(
 
     candidates: list[CandidatePlan] = []
     rejections: list[CandidateRejection] = []
-    seen_signatures: set[tuple[tuple[str, float], ...]] = {
-        _plan_signature(baseline_totals)
-    }
+    seen_signatures: set[tuple[tuple[str, float], ...]] = {_plan_signature(baseline_totals)}
 
     for donor, recipient, fraction in _candidate_moves(
         donors_ranked, recipients_ranked, constraints

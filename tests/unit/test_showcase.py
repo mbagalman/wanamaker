@@ -367,9 +367,7 @@ def test_spend_invariant_channel_marked_in_table_and_chart() -> None:
 
 
 def test_scenario_section_appears_when_forecast_supplied() -> None:
-    summary = _summary(
-        _channel("paid_search", spend_min=100.0, spend_max=500.0)
-    )
+    summary = _summary(_channel("paid_search", spend_min=100.0, spend_max=500.0))
     card = _card(("convergence", TrustStatus.PASS, "OK."))
     forecast = ForecastResult(
         periods=["2026-01-05", "2026-01-12", "2026-01-19"],
@@ -404,9 +402,7 @@ def test_scenario_section_appears_when_forecast_supplied() -> None:
 
 def test_multiple_scenarios_render_comparison_table_and_overlay() -> None:
     """Two scenarios: overlay chart + table with deltas vs the first plan."""
-    summary = _summary(
-        _channel("paid_search", spend_min=100.0, spend_max=500.0)
-    )
+    summary = _summary(_channel("paid_search", spend_min=100.0, spend_max=500.0))
     card = _card(("convergence", TrustStatus.PASS, "OK."))
     periods = ["2026-01-05", "2026-01-12", "2026-01-19"]
     baseline = ForecastResult(
@@ -450,9 +446,7 @@ def test_legacy_and_new_scenario_apis_can_be_combined() -> None:
     The legacy entry comes first and acts as the baseline for the delta
     column, matching the documented "first plan = baseline" rule.
     """
-    summary = _summary(
-        _channel("paid_search", spend_min=100.0, spend_max=500.0)
-    )
+    summary = _summary(_channel("paid_search", spend_min=100.0, spend_max=500.0))
     card = _card(("convergence", TrustStatus.PASS, "OK."))
     periods = ["2026-01-05", "2026-01-12"]
 
@@ -532,9 +526,7 @@ def test_decision_note_present_for_weak_dimension_only() -> None:
     # contain a decision note.
     convergence_idx = html.find(">convergence<")
     assert convergence_idx >= 0
-    next_card_idx = html.find(
-        'class="wmk-trust-card"', convergence_idx + 1
-    )
+    next_card_idx = html.find('class="wmk-trust-card"', convergence_idx + 1)
     assert next_card_idx > convergence_idx
     convergence_card = html[convergence_idx:next_card_idx]
     assert "wmk-trust-card__decision" not in convergence_card

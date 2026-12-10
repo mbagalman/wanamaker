@@ -64,7 +64,9 @@ class TestRunReadinessChecks:
     def test_history_length_blocker_flows_through(self, tmp_path) -> None:
         df = _weekly_frame(10)  # <26 weeks → BLOCKER
         results = _run_readiness_checks(
-            df, target_column="revenue", date_column="week",
+            df,
+            target_column="revenue",
+            date_column="week",
         )
         names = {r.name for r in results}
         assert "history_length" in names
@@ -75,7 +77,9 @@ class TestRunReadinessChecks:
         df = _weekly_frame(80)
         df.loc[10:14, "revenue"] = float("nan")  # introduce missingness
         results = _run_readiness_checks(
-            df, target_column="revenue", date_column="week",
+            df,
+            target_column="revenue",
+            date_column="week",
         )
         names = {r.name for r in results}
         assert "missing_values" in names
@@ -85,24 +89,32 @@ class TestRunReadinessChecks:
     def test_spend_aware_checks_only_run_when_spend_columns_provided(self) -> None:
         df = _weekly_frame(80, with_spend=True)
         without_spend = _run_readiness_checks(
-            df, target_column="revenue", date_column="week",
+            df,
+            target_column="revenue",
+            date_column="week",
         )
         with_spend = _run_readiness_checks(
-            df, target_column="revenue", date_column="week",
+            df,
+            target_column="revenue",
+            date_column="week",
             spend_columns=["search", "tv"],
         )
         without_names = {r.name for r in without_spend}
         with_names = {r.name for r in with_spend}
         # Spend-aware names appear only in the second call.
         assert "spend_variation" not in without_names
-        assert "spend_variation" in with_names or any(
-            n.startswith("spend_variation") for n in with_names
-        ) or "variable_count" in with_names
+        assert (
+            "spend_variation" in with_names
+            or any(n.startswith("spend_variation") for n in with_names)
+            or "variable_count" in with_names
+        )
 
     def test_no_issues_for_clean_data_yields_empty_or_info_only(self) -> None:
         df = _weekly_frame(80)
         results = _run_readiness_checks(
-            df, target_column="revenue", date_column="week",
+            df,
+            target_column="revenue",
+            date_column="week",
         )
         for r in results:
             assert r.severity in (CheckSeverity.INFO, CheckSeverity.WARNING)
@@ -114,7 +126,9 @@ class TestRunReadinessChecks:
         # caught and surfaced as a WARNING by the shared _try wrapper.
         df = _weekly_frame(80)
         results = _run_readiness_checks(
-            df, target_column="revenue", date_column="not_a_column",
+            df,
+            target_column="revenue",
+            date_column="not_a_column",
         )
         skipped = [r for r in results if "skipped" in r.message.lower()]
         assert skipped, "expected at least one inline WARNING from a check error"
@@ -138,10 +152,7 @@ class TestReadinessLevelFromResults:
 
     def test_warning_only(self) -> None:
         results = [self._make(CheckSeverity.WARNING)]
-        assert (
-            _readiness_level_from_results(results)
-            == ReadinessLevel.USABLE_WITH_WARNINGS
-        )
+        assert _readiness_level_from_results(results) == ReadinessLevel.USABLE_WITH_WARNINGS
 
     def test_empty_or_info_only_is_ready(self) -> None:
         assert _readiness_level_from_results([]) == ReadinessLevel.READY
@@ -168,9 +179,7 @@ class TestRunDiagnostics:
         assert "BLOCKER" in captured.out
         assert "Readiness:" in captured.out
 
-    def test_missing_values_records_usable_with_warnings(
-        self, tmp_path, capsys
-    ) -> None:
+    def test_missing_values_records_usable_with_warnings(self, tmp_path, capsys) -> None:
         csv = tmp_path / "data.csv"
         csv.write_text("placeholder")
         df = _weekly_frame(80)
@@ -192,9 +201,7 @@ class TestRunDiagnostics:
         level = _run_diagnostics(df, cfg)
         assert level == ReadinessLevel.READY.value
 
-    def test_spend_aware_checks_run_when_config_lists_spend_columns(
-        self, tmp_path
-    ) -> None:
+    def test_spend_aware_checks_run_when_config_lists_spend_columns(self, tmp_path) -> None:
         """Issue #59: spend-aware checks must run too, not only structural break."""
         csv = tmp_path / "data.csv"
         csv.write_text("placeholder")

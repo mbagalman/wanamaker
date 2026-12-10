@@ -55,7 +55,8 @@ def test_pymc_engine_reproducible_on_synthetic_ground_truth() -> None:
     if failures:
         msg = "\n".join(f"  {path}: {a!r} vs {b!r}" for path, a, b in failures)
         pytest.fail(
-            f"Reproducibility check failed — {len(failures)} field(s) differ beyond RTOL={RTOL}:\n{msg}"
+            f"Reproducibility check failed — {len(failures)} field(s) differ "
+            f"beyond RTOL={RTOL}:\n{msg}"
         )
 
 
@@ -102,13 +103,14 @@ def _compare(a: Any, b: Any, path: str) -> list[tuple[str, Any, Any]]:
         if len(a) != len(b):
             return [(f"{path}[len]", len(a), len(b))]
         failures = []
-        for i, (ai, bi) in enumerate(zip(a, b)):
+        for i, (ai, bi) in enumerate(zip(a, b, strict=True)):
             failures.extend(_compare(ai, bi, f"{path}[{i}]"))
         return failures
 
     if isinstance(a, float) and isinstance(b, float):
         # Both NaN → equal; one NaN → mismatch
         import math
+
         if math.isnan(a) and math.isnan(b):
             return []
         if math.isnan(a) or math.isnan(b):

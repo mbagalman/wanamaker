@@ -16,6 +16,8 @@ the testers would experience is exercised here.
 
 from __future__ import annotations
 
+import dataclasses
+
 from wanamaker.engine.summary import (
     ChannelContributionSummary,
     ConvergenceSummary,
@@ -71,8 +73,11 @@ def _summary(
     return PosteriorSummary(
         channel_contributions=list(channels),
         convergence=ConvergenceSummary(
-            max_r_hat=1.005, min_ess_bulk=500.0,
-            n_divergences=0, n_chains=4, n_draws=1000,
+            max_r_hat=1.005,
+            min_ess_bulk=500.0,
+            n_divergences=0,
+            n_chains=4,
+            n_draws=1000,
         ),
         in_sample_predictive=PredictiveSummary(
             periods=periods,
@@ -118,7 +123,10 @@ class TestChannelConfidence:
         ctx = build_executive_summary_context(
             _summary(
                 _channel(
-                    "tv", roi_mean=1.0, roi_hdi=(0.95, 1.05), spend_invariant=True,
+                    "tv",
+                    roi_mean=1.0,
+                    roi_hdi=(0.95, 1.05),
+                    spend_invariant=True,
                 ),
             ),
             _card(("convergence", TrustStatus.PASS, "ok")),
@@ -141,9 +149,7 @@ class TestExecutiveSummaryTemplate:
             ("convergence", TrustStatus.PASS, "Sampler converged."),
             ("holdout_accuracy", TrustStatus.PASS, "WAPE 5%."),
         )
-        out = render_executive_summary(
-            build_executive_summary_context(summary, card)
-        )
+        out = render_executive_summary(build_executive_summary_context(summary, card))
         assert "# Executive summary" in out
         assert "## Headline finding" in out
         assert "## Channel contributions" in out
@@ -164,9 +170,7 @@ class TestExecutiveSummaryTemplate:
             ("holdout_accuracy", TrustStatus.MODERATE, "WAPE is 15%."),
             ("prior_sensitivity", TrustStatus.WEAK, "Posterior moves 30%."),
         )
-        out = render_executive_summary(
-            build_executive_summary_context(summary, card)
-        )
+        out = render_executive_summary(build_executive_summary_context(summary, card))
         assert "Trust Card flags weakness" in out
         assert "prior_sensitivity" in out
         # Both moderate and weak dimensions appear in Key uncertainties.
@@ -181,9 +185,7 @@ class TestExecutiveSummaryTemplate:
         card = _card(
             ("saturation_identifiability", TrustStatus.WEAK, "tv weak."),
         )
-        out = render_executive_summary(
-            build_executive_summary_context(summary, card)
-        )
+        out = render_executive_summary(build_executive_summary_context(summary, card))
         assert "Saturation cannot be estimated from observed data" in out
         assert "`tv`" in out
         # FR-3.2 reallocation exclusion is called out explicitly.
@@ -194,9 +196,7 @@ class TestExecutiveSummaryTemplate:
             _channel("paid_search", roi_mean=2.0, roi_hdi=(0.6, 3.4)),  # weak
         )
         card = _card(("convergence", TrustStatus.PASS, "ok"))
-        out = render_executive_summary(
-            build_executive_summary_context(summary, card)
-        )
+        out = render_executive_summary(build_executive_summary_context(summary, card))
         assert "Consider an experiment for **`paid_search`**" in out
 
     def test_advisor_recommendations_replace_fallback(self) -> None:
@@ -206,7 +206,8 @@ class TestExecutiveSummaryTemplate:
         card = _card(("convergence", TrustStatus.PASS, "ok"))
         out = render_executive_summary(
             build_executive_summary_context(
-                summary, card,
+                summary,
+                card,
                 advisor_recommendations=[
                     "Run a geo holdout for `paid_search` next quarter.",
                 ],
@@ -225,14 +226,18 @@ class TestExecutiveSummaryTemplate:
             movements=[
                 ParameterMovement(
                     name="channel.paid_search.coefficient",
-                    previous_mean=2.0, current_mean=2.05,
-                    previous_ci=(1.8, 2.2), current_ci=(1.85, 2.25),
+                    previous_mean=2.0,
+                    current_mean=2.05,
+                    previous_ci=(1.8, 2.2),
+                    current_ci=(1.85, 2.25),
                     movement_class=MovementClass.WITHIN_PRIOR_CI,
                 ),
                 ParameterMovement(
                     name="channel.tv.coefficient",
-                    previous_mean=1.0, current_mean=5.0,
-                    previous_ci=(0.9, 1.1), current_ci=(4.9, 5.1),
+                    previous_mean=1.0,
+                    current_mean=5.0,
+                    previous_ci=(0.9, 1.1),
+                    current_ci=(4.9, 5.1),
                     movement_class=MovementClass.UNEXPLAINED,
                 ),
             ],
@@ -249,11 +254,36 @@ class TestExecutiveSummaryTemplate:
         card = _card(("convergence", TrustStatus.PASS, "ok"))
         out = render_executive_summary(
             build_executive_summary_context(
-                summary, card,
+                summary,
+                card,
                 period_labels=["2026-01-05", "2026-01-12", "2026-01-19"],
             )
         )
         assert "2026-01-05 – 2026-01-19" in out
+
+    def test_holdout_run_labels_the_reporting_window(self) -> None:
+        # Contributions and ROI cover every period; the label must say the
+        # held-out periods are inside that window and only scored accuracy.
+        summary = dataclasses.replace(
+            _summary(_channel("paid_search")),
+            holdout_predictive=PredictiveSummary(
+                periods=["2024-01-08"],
+                mean=[100.0],
+                hdi_low=[90.0],
+                hdi_high=[110.0],
+            ),
+        )
+        card = _card(("convergence", TrustStatus.PASS, "ok"))
+        out = render_executive_summary(build_executive_summary_context(summary, card))
+        assert "_Period: 2024-01-01 – 2024-01-15 (3 periods)._\n\n_Contributions" in out
+        assert "including 1\nheld-out period (2024-01-08 – 2024-01-08)" in out
+        assert "kept back only to check holdout accuracy" in out
+
+    def test_no_holdout_label_without_a_holdout(self) -> None:
+        summary = _summary(_channel("paid_search"))
+        card = _card(("convergence", TrustStatus.PASS, "ok"))
+        out = render_executive_summary(build_executive_summary_context(summary, card))
+        assert "held-out" not in out
 
 
 # ---------------------------------------------------------------------------

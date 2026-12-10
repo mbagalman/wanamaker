@@ -30,9 +30,9 @@ from wanamaker.diagnose.readiness import CheckResult, CheckSeverity
 # Internal helpers for structural-break detection
 # ---------------------------------------------------------------------------
 
-_MIN_SEGMENT = 12   # minimum periods on each side of a candidate break
+_MIN_SEGMENT = 12  # minimum periods on each side of a candidate break
 _F_THRESHOLD = 15.0  # F-statistic threshold to declare a break significant
-_MAX_BREAKS = 3      # greedy binary segmentation ceiling
+_MAX_BREAKS = 3  # greedy binary segmentation ceiling
 
 
 def _seg_ssr(
@@ -444,8 +444,7 @@ def check_variable_count(
     """
     if observations_per_variable < 1:
         raise ValueError(
-            "observations_per_variable must be at least 1; "
-            f"got {observations_per_variable!r}"
+            f"observations_per_variable must be at least 1; got {observations_per_variable!r}"
         )
 
     n_observations = len(df)
@@ -563,8 +562,11 @@ def check_structural_breaks(
         ValueError: If the target column contains non-numeric or all-NaN values.
     """
     df_sorted = df.sort_values(date_column).reset_index(drop=True)
-    dates = pd.to_datetime(df_sorted[date_column])
-    y = df_sorted[target_column].to_numpy(dtype=float)
+    dates_all = pd.to_datetime(df_sorted[date_column])
+    y_series = pd.to_numeric(df_sorted[target_column], errors="raise")
+    valid_mask = dates_all.notna() & y_series.notna()
+    dates = dates_all.loc[valid_mask].reset_index(drop=True)
+    y = y_series.loc[valid_mask].to_numpy(dtype=float)
     n = len(y)
 
     if n < 2 * _MIN_SEGMENT + 1:
@@ -597,7 +599,7 @@ def check_structural_breaks(
     cs[0] = 0.0
     cs2[0] = 0.0
     cs[1:] = np.cumsum(resid)
-    cs2[1:] = np.cumsum(resid ** 2)
+    cs2[1:] = np.cumsum(resid**2)
 
     # Greedy binary segmentation: maintain a list of (lo, hi) segments,
     # grow it by splitting the segment with the best significant break.

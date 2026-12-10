@@ -35,15 +35,18 @@ class _MockEngine:
         draws = [(row_sums * 0.95).tolist(), (row_sums * 1.05).tolist()]
         return PredictiveSummary(
             periods=(
-                new_data["period"].tolist() if "period" in new_data
-                else new_data["week"].tolist() if "week" in new_data
+                new_data["period"].tolist()
+                if "period" in new_data
+                else new_data["week"].tolist()
+                if "week" in new_data
                 else new_data.iloc[:, 0].astype(str).tolist()
             ),
             mean=row_sums.tolist(),
             hdi_low=(row_sums * 0.8).tolist(),
             hdi_high=(row_sums * 1.2).tolist(),
             draws=draws,
-    )
+        )
+
 
 @pytest.fixture
 def base_config():
@@ -64,17 +67,21 @@ def base_config():
             max_channel_change=0.20,
             max_total_moved_budget=0.10,
             require_historical_support=False,
+        ),
     )
-    )
+
 
 @pytest.fixture
 def baseline_data():
-    return pd.DataFrame({
-        "week": pd.date_range("2024-01-01", periods=10, freq="W").astype(str),
-        "tv": [100.0] * 10,       # Total 1000
-        "search": [200.0] * 10,   # Total 2000
-        "social": [50.0] * 10,    # Total 500
-    })
+    return pd.DataFrame(
+        {
+            "week": pd.date_range("2024-01-01", periods=10, freq="W").astype(str),
+            "tv": [100.0] * 10,  # Total 1000
+            "search": [200.0] * 10,  # Total 2000
+            "social": [50.0] * 10,  # Total 500
+        }
+    )
+
 
 @pytest.fixture
 def posterior_summary():
@@ -113,6 +120,7 @@ def posterior_summary():
         ]
     )
 
+
 def test_generated_candidates_respect_bounds(base_config, baseline_data, posterior_summary):
     # A naive optimizer would move all budget from social (ROI 0.5) to search (ROI 2.0).
     # But Wanamaker should bound it by max_channel_change and max_total_moved_budget.
@@ -141,6 +149,7 @@ def test_generated_candidates_respect_bounds(base_config, baseline_data, posteri
         # Check total budget held
         assert abs(candidate_sums.sum() - baseline_sums.sum()) < 1e-9
 
+
 def test_benchmark_constrained_to_locked_channels(base_config, baseline_data, posterior_summary):
     # Lock 'search' and see if it is preserved
     base_config.scenario_generation = ScenarioGenerationConfig(
@@ -167,6 +176,7 @@ def test_benchmark_constrained_to_locked_channels(base_config, baseline_data, po
         # Search should remain unchanged
         assert abs(candidate_sums["search"] - baseline_sums["search"]) < 1e-9
 
+
 def test_benchmark_no_plans_if_all_unsafe(base_config, baseline_data, posterior_summary):
     # If all options exceed bounds, it should generate no plans and provide proper rejection reason.
     # Exclude all channels or lock them
@@ -192,6 +202,7 @@ def test_benchmark_no_plans_if_all_unsafe(base_config, baseline_data, posterior_
     assert result.blocked_channels["search"] == "locked"
     assert result.blocked_channels["tv"] == "locked"
     assert result.blocked_channels["social"] == "locked"
+
 
 def test_benchmark_spend_invariant_channels(base_config, baseline_data, posterior_summary):
     # Make social spend_invariant, it shouldn't be used as source or destination
@@ -256,6 +267,7 @@ def test_benchmark_compatibility_with_ramp_recommendations(
     # Make sure ramp generation works on the same config
     assert ramp_rec is not None
 
+
 def test_benchmark_weak_trust_card_dimensions_reduce_candidate_moves(
     base_config, baseline_data, posterior_summary
 ):
@@ -265,9 +277,7 @@ def test_benchmark_weak_trust_card_dimensions_reduce_candidate_moves(
 
     trust_card = TrustCard(
         dimensions=[
-            TrustDimension(
-                name="prior_sensitivity", status=TrustStatus.WEAK, explanation="High"
-            )
+            TrustDimension(name="prior_sensitivity", status=TrustStatus.WEAK, explanation="High")
         ]
     )
 
@@ -313,8 +323,10 @@ def test_benchmark_weak_trust_card_dimensions_reduce_candidate_moves(
         > len(ramp_rec_strong.candidates[0].failed_gates)
     )
 
+
 def test_naive_optimizer_unsafe_move_rejected(base_config, baseline_data, posterior_summary):
     from wanamaker.forecast.constraints import validate_candidate_spend
+
     constraints = resolve_scenario_generation_constraints(base_config)
     baseline_sums = baseline_data.sum(numeric_only=True)
     # Naive unsafe move: move all social (500) to search (2000)

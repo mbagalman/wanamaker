@@ -26,7 +26,9 @@ import pandas as pd
 from wanamaker.engine.summary import PosteriorSummary
 from wanamaker.forecast.posterior_predictive import (
     ExtrapolationFlag,
+    ForecastResult,
     PosteriorPredictiveEngine,
+    _control_columns_from_summary,
     forecast,
     load_plan,
 )
@@ -203,19 +205,19 @@ def compare_scenarios(
         raise ValueError("compare_scenarios requires at least one plan")
 
     required_channels = [c.channel for c in posterior_summary.channel_contributions]
+    control_columns = _control_columns_from_summary(posterior_summary)
 
     # Forecast every plan first (in input order) so we can compute
     # paired deltas vs the baseline (plans[0]).
-    raw_results: list[tuple[str, dict[str, float], object]] = []
+    raw_results: list[tuple[str, dict[str, float], ForecastResult]] = []
     per_draw_totals: list[np.ndarray | None] = []
     for index, plan in enumerate(plans):
         plan_name = _plan_name(plan, index)
-        normalized = load_plan(plan, required_channels)
+        normalized = load_plan(plan, required_channels, control_columns=control_columns)
         forecast_result = forecast(posterior_summary, plan, seed, engine)
 
         total_spend = {
-            channel: float(normalized.data[channel].sum())
-            for channel in required_channels
+            channel: float(normalized.data[channel].sum()) for channel in required_channels
         }
         raw_results.append((plan_name, total_spend, forecast_result))
         per_draw_totals.append(_per_draw_totals(forecast_result))
@@ -292,7 +294,7 @@ def _per_draw_totals(forecast_result: object) -> np.ndarray | None:
     arr = np.asarray(draws, dtype=float)
     if arr.ndim != 2 or arr.size == 0:
         return None
-    return arr.sum(axis=1)
+    return np.asarray(arr.sum(axis=1), dtype=float)
 
 
 def _hdi(values: np.ndarray, mass: float = 0.95) -> tuple[float, float]:
@@ -341,10 +343,7 @@ def _interpretation_sentence(
     terminology". The terminology guardrail test enforces that.
     """
     if is_baseline:
-        return (
-            f"`{plan_name}` is the baseline plan; other scenarios are "
-            "compared against it."
-        )
+        return f"`{plan_name}` is the baseline plan; other scenarios are compared against it."
     if spend_invariant_channels:
         joined = ", ".join(f"`{c}`" for c in spend_invariant_channels)
         return (
@@ -389,6 +388,4 @@ def _plan_name(plan: str | Path | pd.DataFrame, index: int) -> str:
         return Path(plan).stem
     if isinstance(plan, pd.DataFrame):
         return f"Plan {index + 1}"
-    raise TypeError(
-        f"plan must be a CSV path or pandas DataFrame; got {type(plan).__name__}"
-    )
+    raise TypeError(f"plan must be a CSV path or pandas DataFrame; got {type(plan).__name__}")

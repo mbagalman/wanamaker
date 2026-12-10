@@ -223,7 +223,7 @@ def _spend_series(
     for start in rng.choice(np.arange(len(week_index)), size=pulse_count, replace=False):
         width = int(rng.integers(2, 5))
         end = min(len(week_index), int(start) + width)
-        pulses[int(start):end] += rng.uniform(pulse_low, pulse_high)
+        pulses[int(start) : end] += rng.uniform(pulse_low, pulse_high)
     trend = 1.0 + (0.0015 if not stable else 0.0004) * week_index
     noise = rng.lognormal(mean=0.0, sigma=channel.spend_noise, size=len(week_index))
     return np.maximum(channel.base_spend * seasonal * trend * (1.0 + pulses) * noise, 0.0)
@@ -236,10 +236,14 @@ def _controls(
     stable: bool,
 ) -> dict[str, NDArray[np.float64]]:
     noise_sd = 0.006 if stable else 0.012
-    price_index = 1.0 + 0.018 * np.sin(2.0 * np.pi * week_index / 26.0) + rng.normal(
-        0.0,
-        noise_sd,
-        size=len(week_index),
+    price_index = (
+        1.0
+        + 0.018 * np.sin(2.0 * np.pi * week_index / 26.0)
+        + rng.normal(
+            0.0,
+            noise_sd,
+            size=len(week_index),
+        )
     )
     promo_flag = np.zeros(len(week_index), dtype=np.float64)
     promo_count = max(4, len(week_index) // (18 if stable else 12))

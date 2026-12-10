@@ -15,7 +15,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
-import pytest
 from typer.testing import CliRunner
 
 from wanamaker.cli import app
@@ -79,14 +78,17 @@ def _write_minimal_config(tmp: Path, csv_path: Path) -> Path:
     return p
 
 
-def _write_config_with_spend(tmp: Path, csv_path: Path, spend_cols: list, control_cols: list = []) -> Path:
+def _write_config_with_spend(
+    tmp: Path,
+    csv_path: Path,
+    spend_cols: list[str],
+    control_cols: list[str] | None = None,
+) -> Path:
     """Write a config that includes spend and control columns."""
     p = tmp / "config_spend.yaml"
     spend_yaml = "[" + ", ".join(spend_cols) + "]"
-    control_yaml = "[" + ", ".join(control_cols) + "]"
-    channels_yaml = "\n".join(
-        f"  - name: {c}\n    category: paid_search" for c in spend_cols
-    )
+    control_yaml = "[" + ", ".join(control_cols or []) + "]"
+    channels_yaml = "\n".join(f"  - name: {c}\n    category: paid_search" for c in spend_cols)
     p.write_text(
         f"data:\n"
         f"  csv_path: {csv_path}\n"
@@ -104,12 +106,14 @@ def _write_collinear_csv(tmp: Path, periods: int = 80) -> Path:
     p = tmp / "collinear.csv"
     dates = pd.date_range("2020-01-06", periods=periods, freq="W-MON")
     base = list(range(periods))
-    df = pd.DataFrame({
-        "week": dates.strftime("%Y-%m-%d"),
-        "revenue": [float(i * 100) for i in range(periods)],
-        "search": [float(i * 10) for i in base],
-        "branded_search": [float(i * 10 + 1) for i in base],  # nearly identical
-    })
+    df = pd.DataFrame(
+        {
+            "week": dates.strftime("%Y-%m-%d"),
+            "revenue": [float(i * 100) for i in range(periods)],
+            "search": [float(i * 10) for i in base],
+            "branded_search": [float(i * 10 + 1) for i in base],  # nearly identical
+        }
+    )
     df.to_csv(p, index=False)
     return p
 
@@ -118,12 +122,14 @@ def _write_low_variation_csv(tmp: Path, periods: int = 80) -> Path:
     """Write a CSV with a constant spend column."""
     p = tmp / "low_var.csv"
     dates = pd.date_range("2020-01-06", periods=periods, freq="W-MON")
-    df = pd.DataFrame({
-        "week": dates.strftime("%Y-%m-%d"),
-        "revenue": list(range(periods)),
-        "tv": [5000.0] * periods,        # constant — low variation
-        "search": [float(i * 100) for i in range(periods)],
-    })
+    df = pd.DataFrame(
+        {
+            "week": dates.strftime("%Y-%m-%d"),
+            "revenue": list(range(periods)),
+            "tv": [5000.0] * periods,  # constant — low variation
+            "search": [float(i * 100) for i in range(periods)],
+        }
+    )
     df.to_csv(p, index=False)
     return p
 
@@ -133,12 +139,14 @@ def _write_leakage_csv(tmp: Path, periods: int = 80) -> Path:
     p = tmp / "leakage.csv"
     dates = pd.date_range("2020-01-06", periods=periods, freq="W-MON")
     revenue = list(range(100, 100 + periods))
-    df = pd.DataFrame({
-        "week": dates.strftime("%Y-%m-%d"),
-        "revenue": revenue,
-        "search": [float(i * 10) for i in range(periods)],
-        "revenue_lag": [float(v) * 0.99 for v in revenue],  # nearly = revenue → leakage
-    })
+    df = pd.DataFrame(
+        {
+            "week": dates.strftime("%Y-%m-%d"),
+            "revenue": revenue,
+            "search": [float(i * 10) for i in range(periods)],
+            "revenue_lag": [float(v) * 0.99 for v in revenue],  # nearly = revenue → leakage
+        }
+    )
     df.to_csv(p, index=False)
     return p
 

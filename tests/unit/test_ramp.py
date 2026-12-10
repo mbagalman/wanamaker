@@ -22,6 +22,8 @@ Coverage:
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -32,6 +34,7 @@ from wanamaker.artifacts import (
 )
 from wanamaker.engine.summary import (
     ChannelContributionSummary,
+    ParameterSummary,
     PosteriorSummary,
     PredictiveSummary,
 )
@@ -97,13 +100,19 @@ def _summary(*, spend_invariant_tv: bool = False) -> PosteriorSummary:
         channel_contributions=[
             ChannelContributionSummary(
                 channel="search",
-                mean_contribution=100.0, hdi_low=80.0, hdi_high=120.0,
-                observed_spend_min=10.0, observed_spend_max=50.0,
+                mean_contribution=100.0,
+                hdi_low=80.0,
+                hdi_high=120.0,
+                observed_spend_min=10.0,
+                observed_spend_max=50.0,
             ),
             ChannelContributionSummary(
                 channel="tv",
-                mean_contribution=200.0, hdi_low=150.0, hdi_high=250.0,
-                observed_spend_min=80.0, observed_spend_max=120.0,
+                mean_contribution=200.0,
+                hdi_low=150.0,
+                hdi_high=250.0,
+                observed_spend_min=80.0,
+                observed_spend_max=120.0,
                 spend_invariant=spend_invariant_tv,
             ),
         ]
@@ -112,11 +121,13 @@ def _summary(*, spend_invariant_tv: bool = False) -> PosteriorSummary:
 
 def _plan(search: list[float], tv: list[float]) -> pd.DataFrame:
     n = len(search)
-    return pd.DataFrame({
-        "period": [f"2026-01-{i + 1:02d}" for i in range(n)],
-        "search": search,
-        "tv": tv,
-    })
+    return pd.DataFrame(
+        {
+            "period": [f"2026-01-{i + 1:02d}" for i in range(n)],
+            "search": search,
+            "tv": tv,
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -127,9 +138,13 @@ def _plan(search: list[float], tv: list[float]) -> pd.DataFrame:
 class TestPlanAlignment:
     def test_misaligned_periods_raise(self) -> None:
         baseline = _plan([20.0], [100.0])
-        target = pd.DataFrame({
-            "period": ["2026-02-05"], "search": [25.0], "tv": [100.0],
-        })
+        target = pd.DataFrame(
+            {
+                "period": ["2026-02-05"],
+                "search": [25.0],
+                "tv": [100.0],
+            }
+        )
         with pytest.raises(ValueError, match="identical periods"):
             recommend_ramp(_summary(), baseline, target, seed=0, engine=StubEngine())
 
@@ -138,6 +153,44 @@ class TestPlanAlignment:
         target = pd.DataFrame({"period": ["2026-01-01"], "search": [25.0]})
         with pytest.raises(ValueError, match="missing channel columns"):
             recommend_ramp(_summary(), baseline, target, seed=0, engine=StubEngine())
+
+    def test_differing_control_values_raise(self) -> None:
+        # Identical spend, only a promotion flag changes: the ramp must not
+        # attribute the promotion's effect to a spend move.
+        summary = dataclasses.replace(
+            _summary(),
+            parameters=[
+                ParameterSummary(
+                    name="control.promo.coefficient",
+                    mean=50.0,
+                    sd=1.0,
+                    hdi_low=48.0,
+                    hdi_high=52.0,
+                )
+            ],
+        )
+        baseline = _plan([20.0, 20.0], [100.0, 100.0]).assign(promo=[0.0, 0.0])
+        target = _plan([20.0, 20.0], [100.0, 100.0]).assign(promo=[0.0, 1.0])
+        with pytest.raises(ValueError, match="same control values.*'promo'.*2026-01-02"):
+            recommend_ramp(summary, baseline, target, seed=0, engine=StubEngine())
+
+    def test_matching_control_values_are_accepted(self) -> None:
+        summary = dataclasses.replace(
+            _summary(),
+            parameters=[
+                ParameterSummary(
+                    name="control.promo.coefficient",
+                    mean=50.0,
+                    sd=1.0,
+                    hdi_low=48.0,
+                    hdi_high=52.0,
+                )
+            ],
+        )
+        baseline = _plan([20.0, 20.0], [100.0, 100.0]).assign(promo=[0.0, 1.0])
+        target = _plan([25.0, 25.0], [100.0, 100.0]).assign(promo=[0.0, 1.0])
+        rec = recommend_ramp(summary, baseline, target, seed=0, engine=StubEngine())
+        assert rec.candidates
 
 
 # ---------------------------------------------------------------------------
@@ -153,7 +206,10 @@ class TestPerCandidateMetrics:
         baseline = _plan([10.0, 10.0], [100.0, 100.0])
         target = _plan([20.0, 20.0], [100.0, 100.0])
         rec = recommend_ramp(
-            _summary(), baseline, target, seed=42,
+            _summary(),
+            baseline,
+            target,
+            seed=42,
             engine=StubEngine(noise_sd=1.0),  # small noise for tight check
         )
         c50 = next(c for c in rec.candidates if c.fraction == pytest.approx(0.50))
@@ -165,7 +221,10 @@ class TestPerCandidateMetrics:
         baseline = _plan([10.0, 10.0], [100.0, 100.0])
         target = _plan([20.0, 20.0], [100.0, 100.0])
         rec = recommend_ramp(
-            _summary(), baseline, target, seed=42,
+            _summary(),
+            baseline,
+            target,
+            seed=42,
             engine=StubEngine(noise_sd=5.0),
         )
         ps = [c.probability_positive for c in rec.candidates]
@@ -178,7 +237,11 @@ class TestPerCandidateMetrics:
         baseline = _plan([10.0], [100.0])
         target = _plan([30.0], [100.0])
         rec = recommend_ramp(
-            _summary(), baseline, target, seed=0, engine=StubEngine(noise_sd=1.0),
+            _summary(),
+            baseline,
+            target,
+            seed=0,
+            engine=StubEngine(noise_sd=1.0),
         )
         for candidate in rec.candidates:
             if candidate.fraction == 0.0:
@@ -189,7 +252,11 @@ class TestPerCandidateMetrics:
         baseline = _plan([10.0], [100.0])
         target = _plan([20.0], [100.0])
         rec = recommend_ramp(
-            _summary(), baseline, target, seed=42, engine=StubEngine(noise_sd=20.0),
+            _summary(),
+            baseline,
+            target,
+            seed=42,
+            engine=StubEngine(noise_sd=20.0),
         )
         for candidate in rec.candidates:
             if candidate.fraction <= 0.0:
@@ -212,7 +279,10 @@ class TestStatusProceed:
         baseline = _plan([10.0, 10.0], [100.0, 100.0])
         target = _plan([20.0, 20.0], [100.0, 100.0])
         rec = recommend_ramp(
-            _summary(), baseline, target, seed=42,
+            _summary(),
+            baseline,
+            target,
+            seed=42,
             engine=StubEngine(noise_sd=1.0),
             risk_tolerance=RiskTolerance(kelly_multiplier_override=1.0),
         )
@@ -252,7 +322,10 @@ class TestStatusProceed:
 
 
 def _candidate(
-    fraction: float, *, passes: bool, failed_gates: list[str] | None = None,
+    fraction: float,
+    *,
+    passes: bool,
+    failed_gates: list[str] | None = None,
 ) -> RampCandidate:
     """Hand-build a ``RampCandidate`` for direct decision-rule tests."""
     return RampCandidate(
@@ -280,7 +353,11 @@ class TestStatusStage:
         baseline = _plan([20.0, 20.0], [100.0, 100.0])
         target = _plan([80.0, 80.0], [100.0, 100.0])
         rec = recommend_ramp(
-            _summary(), baseline, target, seed=42, engine=StubEngine(noise_sd=1.0),
+            _summary(),
+            baseline,
+            target,
+            seed=42,
+            engine=StubEngine(noise_sd=1.0),
         )
         assert rec.status == "stage"
         assert 0 < rec.recommended_fraction < 1.0
@@ -300,15 +377,21 @@ class TestStatusTestFirst:
         # 0.10 at the boundary should fail with an epsilon.
         baseline = _plan([20.0, 20.0], [100.0, 100.0])
         target = _plan([21.0, 21.0], [100.0, 100.0])  # tiny but real signal
-        weak_card = TrustCard(dimensions=[
-            TrustDimension(
-                name="saturation_identifiability",
-                status=TrustStatus.WEAK,
-                explanation="Spend variation is limited.",
-            ),
-        ])
+        weak_card = TrustCard(
+            dimensions=[
+                TrustDimension(
+                    name="saturation_identifiability",
+                    status=TrustStatus.WEAK,
+                    explanation="Spend variation is limited.",
+                ),
+            ]
+        )
         rec = recommend_ramp(
-            _summary(), baseline, target, seed=42, engine=StubEngine(noise_sd=2.0),
+            _summary(),
+            baseline,
+            target,
+            seed=42,
+            engine=StubEngine(noise_sd=2.0),
             trust_card=weak_card,
         )
         # Cap = 0.10. The Kelly multiplier for weak is 0.10, and the
@@ -350,7 +433,10 @@ class TestSpendInvariantBlock:
         target = _plan([10.0], [120.0])
         rec = recommend_ramp(
             _summary(spend_invariant_tv=True),
-            baseline, target, seed=0, engine=StubEngine(),
+            baseline,
+            target,
+            seed=0,
+            engine=StubEngine(),
         )
         assert rec.status == "do_not_recommend"
         assert rec.blocking_reason == "spend_invariant_reallocation"
@@ -364,7 +450,10 @@ class TestSpendInvariantBlock:
         target = _plan([20.0, 20.0], [110.0, 110.0])
         rec = recommend_ramp(
             _summary(spend_invariant_tv=True),
-            baseline, target, seed=0, engine=StubEngine(noise_sd=1.0),
+            baseline,
+            target,
+            seed=0,
+            engine=StubEngine(noise_sd=1.0),
         )
         assert rec.status == "do_not_recommend"
         assert rec.blocking_reason == "spend_invariant_reallocation"
@@ -376,7 +465,10 @@ class TestSpendInvariantBlock:
         target = _plan([20.0, 20.0], [100.0, 100.0])
         rec = recommend_ramp(
             _summary(spend_invariant_tv=True),
-            baseline, target, seed=42, engine=StubEngine(noise_sd=1.0),
+            baseline,
+            target,
+            seed=42,
+            engine=StubEngine(noise_sd=1.0),
         )
         assert rec.blocking_reason is None
         assert rec.candidates  # candidates were evaluated
@@ -394,7 +486,11 @@ class TestKellyClamp:
         baseline = _plan([10.0, 10.0], [100.0, 100.0])
         target = _plan([12.0, 12.0], [100.0, 100.0])
         rec = recommend_ramp(
-            _summary(), baseline, target, seed=42, engine=StubEngine(noise_sd=0.5),
+            _summary(),
+            baseline,
+            target,
+            seed=42,
+            engine=StubEngine(noise_sd=0.5),
         )
         # The Kelly multiplier for None trust card is 0.5 (pass), so
         # fractional_kelly is at most 0.5.
@@ -422,16 +518,22 @@ class TestTrustCardCap:
     def test_weak_dimension_caps_ramp_at_10pct(self) -> None:
         baseline = _plan([10.0, 10.0], [100.0, 100.0])
         target = _plan([15.0, 15.0], [100.0, 100.0])
-        weak_card = TrustCard(dimensions=[
-            TrustDimension(
-                name="prior_sensitivity",
-                status=TrustStatus.WEAK,
-                explanation="Posterior shifts substantially under prior perturbation.",
-            ),
-        ])
+        weak_card = TrustCard(
+            dimensions=[
+                TrustDimension(
+                    name="prior_sensitivity",
+                    status=TrustStatus.WEAK,
+                    explanation="Posterior shifts substantially under prior perturbation.",
+                ),
+            ]
+        )
         rec = recommend_ramp(
-            _summary(), baseline, target, seed=42,
-            engine=StubEngine(noise_sd=1.0), trust_card=weak_card,
+            _summary(),
+            baseline,
+            target,
+            seed=42,
+            engine=StubEngine(noise_sd=1.0),
+            trust_card=weak_card,
         )
         # Larger fractions must fail trust_card.
         for candidate in rec.candidates:
@@ -441,16 +543,22 @@ class TestTrustCardCap:
     def test_moderate_dimension_caps_ramp_at_50pct(self) -> None:
         baseline = _plan([10.0, 10.0], [100.0, 100.0])
         target = _plan([15.0, 15.0], [100.0, 100.0])
-        moderate_card = TrustCard(dimensions=[
-            TrustDimension(
-                name="holdout_accuracy",
-                status=TrustStatus.MODERATE,
-                explanation="Holdout WAPE is 15%.",
-            ),
-        ])
+        moderate_card = TrustCard(
+            dimensions=[
+                TrustDimension(
+                    name="holdout_accuracy",
+                    status=TrustStatus.MODERATE,
+                    explanation="Holdout WAPE is 15%.",
+                ),
+            ]
+        )
         rec = recommend_ramp(
-            _summary(), baseline, target, seed=42,
-            engine=StubEngine(noise_sd=1.0), trust_card=moderate_card,
+            _summary(),
+            baseline,
+            target,
+            seed=42,
+            engine=StubEngine(noise_sd=1.0),
+            trust_card=moderate_card,
         )
         for candidate in rec.candidates:
             if candidate.fraction > 0.50 + 1e-9:
@@ -467,7 +575,11 @@ class TestSerialization:
         baseline = _plan([10.0, 10.0], [100.0, 100.0])
         target = _plan([20.0, 20.0], [100.0, 100.0])
         rec = recommend_ramp(
-            _summary(), baseline, target, seed=42, engine=StubEngine(noise_sd=1.0),
+            _summary(),
+            baseline,
+            target,
+            seed=42,
+            engine=StubEngine(noise_sd=1.0),
         )
         restored = deserialize_ramp_recommendation(serialize_ramp_recommendation(rec))
         assert isinstance(restored, RampRecommendation)
@@ -486,7 +598,10 @@ class TestSerialization:
         target = _plan([10.0], [120.0])
         rec = recommend_ramp(
             _summary(spend_invariant_tv=True),
-            baseline, target, seed=0, engine=StubEngine(),
+            baseline,
+            target,
+            seed=0,
+            engine=StubEngine(),
         )
         restored = deserialize_ramp_recommendation(serialize_ramp_recommendation(rec))
         assert restored.status == "do_not_recommend"
@@ -535,7 +650,10 @@ class TestNoBannedTerminology:
         baseline = _plan([10.0, 10.0], [100.0, 100.0])
         target = _plan([20.0, 20.0], [100.0, 100.0])
         rec = recommend_ramp(
-            _summary(), baseline, target, seed=42,
+            _summary(),
+            baseline,
+            target,
+            seed=42,
             engine=StubEngine(noise_sd=1.0),
             risk_tolerance=RiskTolerance(kelly_multiplier_override=1.0),
         )
@@ -547,7 +665,11 @@ class TestNoBannedTerminology:
         baseline = _plan([20.0, 20.0], [100.0, 100.0])
         target = _plan([80.0, 80.0], [100.0, 100.0])
         rec = recommend_ramp(
-            _summary(), baseline, target, seed=42, engine=StubEngine(noise_sd=1.0),
+            _summary(),
+            baseline,
+            target,
+            seed=42,
+            engine=StubEngine(noise_sd=1.0),
         )
         assert rec.status == "stage"
         self._assert_clean(rec)
@@ -556,15 +678,21 @@ class TestNoBannedTerminology:
         # Tiny signal under a weak Trust Card → evidence-quality block.
         baseline = _plan([20.0, 20.0], [100.0, 100.0])
         target = _plan([21.0, 21.0], [100.0, 100.0])
-        weak_card = TrustCard(dimensions=[
-            TrustDimension(
-                name="saturation_identifiability",
-                status=TrustStatus.WEAK,
-                explanation="Spend variation is limited.",
-            ),
-        ])
+        weak_card = TrustCard(
+            dimensions=[
+                TrustDimension(
+                    name="saturation_identifiability",
+                    status=TrustStatus.WEAK,
+                    explanation="Spend variation is limited.",
+                ),
+            ]
+        )
         rec = recommend_ramp(
-            _summary(), baseline, target, seed=42, engine=StubEngine(noise_sd=2.0),
+            _summary(),
+            baseline,
+            target,
+            seed=42,
+            engine=StubEngine(noise_sd=2.0),
             trust_card=weak_card,
         )
         # Either test_first or stage is acceptable here (depends on which
@@ -589,7 +717,10 @@ class TestNoBannedTerminology:
         target = _plan([10.0], [120.0])
         rec = recommend_ramp(
             _summary(spend_invariant_tv=True),
-            baseline, target, seed=0, engine=StubEngine(),
+            baseline,
+            target,
+            seed=0,
+            engine=StubEngine(),
         )
         assert rec.status == "do_not_recommend"
         assert rec.blocking_reason == "spend_invariant_reallocation"
@@ -600,15 +731,21 @@ class TestNoBannedTerminology:
         # sentence. Cover that branch too.
         baseline = _plan([10.0, 10.0], [100.0, 100.0])
         target = _plan([15.0, 15.0], [100.0, 100.0])
-        weak_card = TrustCard(dimensions=[
-            TrustDimension(
-                name="prior_sensitivity",
-                status=TrustStatus.WEAK,
-                explanation="Posterior shifts substantially under prior perturbation.",
-            ),
-        ])
+        weak_card = TrustCard(
+            dimensions=[
+                TrustDimension(
+                    name="prior_sensitivity",
+                    status=TrustStatus.WEAK,
+                    explanation="Posterior shifts substantially under prior perturbation.",
+                ),
+            ]
+        )
         rec = recommend_ramp(
-            _summary(), baseline, target, seed=42,
-            engine=StubEngine(noise_sd=1.0), trust_card=weak_card,
+            _summary(),
+            baseline,
+            target,
+            seed=42,
+            engine=StubEngine(noise_sd=1.0),
+            trust_card=weak_card,
         )
         self._assert_clean(rec)

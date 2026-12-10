@@ -111,7 +111,9 @@ def test_no_banned_phrases_in_jinja_templates(path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "path", _user_facing_python_files(), ids=lambda p: f"{p.parent.name}/{p.name}",
+    "path",
+    _user_facing_python_files(),
+    ids=lambda p: f"{p.parent.name}/{p.name}",
 )
 def test_no_banned_phrases_in_user_facing_python_modules(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
@@ -209,6 +211,7 @@ def test_guardrail_at_least_one_python_helper_was_scanned() -> None:
     ],
 )
 def test_matcher_catches_known_violations(
-    text: str, expected: list[str],
+    text: str,
+    expected: list[str],
 ) -> None:
     assert _matches_in(text) == expected

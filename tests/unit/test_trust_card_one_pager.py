@@ -187,7 +187,7 @@ def test_no_jargon_appears_in_rendered_output(card: TrustCard) -> None:
         match = re.search(pattern, html)
         assert match is None, (
             f"jargon term {term!r} leaked into the one-pager output: "
-            f"...{html[max(0, match.start() - 20):match.end() + 20]}..."
+            f"...{html[max(0, match.start() - 20) : match.end() + 20]}..."
         )
 
 

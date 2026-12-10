@@ -77,13 +77,19 @@ def _summary(spend_invariant_tv: bool = True) -> PosteriorSummary:
         channel_contributions=[
             ChannelContributionSummary(
                 channel="search",
-                mean_contribution=100.0, hdi_low=80.0, hdi_high=120.0,
-                observed_spend_min=10.0, observed_spend_max=50.0,
+                mean_contribution=100.0,
+                hdi_low=80.0,
+                hdi_high=120.0,
+                observed_spend_min=10.0,
+                observed_spend_max=50.0,
             ),
             ChannelContributionSummary(
                 channel="tv",
-                mean_contribution=200.0, hdi_low=150.0, hdi_high=250.0,
-                observed_spend_min=80.0, observed_spend_max=120.0,
+                mean_contribution=200.0,
+                hdi_low=150.0,
+                hdi_high=250.0,
+                observed_spend_min=80.0,
+                observed_spend_max=120.0,
                 spend_invariant=spend_invariant_tv,
             ),
         ]
@@ -174,9 +180,7 @@ class TestInputShapes:
         # mean = 2*25 + 0.5*100 = 100
         assert results[0].expected_outcome_mean == pytest.approx(100.0)
         # Spend totals derived from normalised plan, not raw long frame.
-        assert results[0].total_spend_by_channel == pytest.approx(
-            {"search": 25.0, "tv": 100.0}
-        )
+        assert results[0].total_spend_by_channel == pytest.approx({"search": 25.0, "tv": 100.0})
 
     def test_channel_rows_dataframe(self) -> None:
         # Transposed-wide: channel column with one row per channel.
@@ -190,9 +194,7 @@ class TestInputShapes:
         results = compare_scenarios(_summary(), [transposed], seed=0, engine=StubEngine())
         # Period 1: 50 + 50 = 100; Period 2: 60 + 50 = 110; sum = 210
         assert results[0].expected_outcome_mean == pytest.approx(210.0)
-        assert results[0].total_spend_by_channel == pytest.approx(
-            {"search": 55.0, "tv": 200.0}
-        )
+        assert results[0].total_spend_by_channel == pytest.approx({"search": 55.0, "tv": 200.0})
 
 
 # ---------------------------------------------------------------------------
@@ -213,9 +215,7 @@ class TestAggregateFields:
     def test_total_spend_matches_normalised_plan(self) -> None:
         plan = _wide_plan([10.0, 20.0, 30.0], [100.0, 100.0, 100.0])
         results = compare_scenarios(_summary(), [plan], seed=0, engine=StubEngine())
-        assert results[0].total_spend_by_channel == pytest.approx(
-            {"search": 60.0, "tv": 300.0}
-        )
+        assert results[0].total_spend_by_channel == pytest.approx({"search": 60.0, "tv": 300.0})
 
 
 # ---------------------------------------------------------------------------
@@ -286,7 +286,8 @@ class TestEngineWiring:
         compare_scenarios(
             _summary(),
             [_wide_plan([20.0], [100.0]), _wide_plan([30.0], [100.0])],
-            seed=0, engine=engine,
+            seed=0,
+            engine=engine,
         )
         assert engine.call_count == 2
 
@@ -306,7 +307,8 @@ class TestValidation:
             compare_scenarios(
                 _summary(),
                 [12345],  # type: ignore[list-item]
-                seed=0, engine=StubEngine(),
+                seed=0,
+                engine=StubEngine(),
             )
 
     def test_negative_spend_propagates_value_error(self) -> None:
@@ -383,10 +385,7 @@ class DrawsStubEngine:
             + new_data["tv"].astype(float) * self.tv_coef
         ).tolist()
         # draws shape = (n_draws, n_periods).
-        draws = [
-            [m + offset for m in period_means]
-            for offset in self.draw_offsets
-        ]
+        draws = [[m + offset for m in period_means] for offset in self.draw_offsets]
         # Use the per-draw matrix's own min/max as conservative HDI bounds.
         column_lows = [min(d[i] for d in draws) for i in range(len(period_means))]
         column_highs = [max(d[i] for d in draws) for i in range(len(period_means))]
@@ -406,7 +405,10 @@ class TestBaselineMarker:
             _wide_plan([40.0], [100.0]),
         ]
         results = compare_scenarios(
-            _summary(), plans, seed=0, engine=DrawsStubEngine(),
+            _summary(),
+            plans,
+            seed=0,
+            engine=DrawsStubEngine(),
         )
         baseline = next(r for r in results if r.is_baseline)
         assert baseline.plan_name == "Plan 1"
@@ -419,7 +421,10 @@ class TestBaselineMarker:
             _wide_plan([40.0], [100.0]),
         ]
         results = compare_scenarios(
-            _summary(), plans, seed=0, engine=DrawsStubEngine(),
+            _summary(),
+            plans,
+            seed=0,
+            engine=DrawsStubEngine(),
         )
         baseline = next(r for r in results if r.is_baseline)
         assert baseline.delta_vs_baseline_mean == 0.0
@@ -436,7 +441,10 @@ class TestDeltaAndProbability:
             _wide_plan([40.0], [100.0]),  # mean = 130
         ]
         results = compare_scenarios(
-            _summary(), plans, seed=0, engine=DrawsStubEngine(),
+            _summary(),
+            plans,
+            seed=0,
+            engine=DrawsStubEngine(),
         )
         non_baseline = next(r for r in results if not r.is_baseline)
         assert non_baseline.delta_vs_baseline_mean == pytest.approx(40.0)
@@ -450,7 +458,10 @@ class TestDeltaAndProbability:
             _wide_plan([20.0], [100.0]),  # mean = 90
         ]
         results = compare_scenarios(
-            _summary(), plans, seed=0, engine=DrawsStubEngine(),
+            _summary(),
+            plans,
+            seed=0,
+            engine=DrawsStubEngine(),
         )
         non_baseline = next(r for r in results if not r.is_baseline)
         assert non_baseline.delta_vs_baseline_mean == pytest.approx(-40.0)
@@ -461,7 +472,10 @@ class TestDeltaAndProbability:
     def test_paired_delta_collapses_zero_when_plans_are_identical(self) -> None:
         plan = _wide_plan([20.0], [100.0])
         results = compare_scenarios(
-            _summary(), [plan, plan], seed=0, engine=DrawsStubEngine(),
+            _summary(),
+            [plan, plan],
+            seed=0,
+            engine=DrawsStubEngine(),
         )
         # The non-baseline duplicate has zero paired delta on every draw.
         non_baseline = next(r for r in results if not r.is_baseline)
@@ -479,7 +493,10 @@ class TestInterpretationSentences:
     def test_baseline_sentence_identifies_as_reference(self) -> None:
         plans = [_wide_plan([20.0], [100.0]), _wide_plan([40.0], [100.0])]
         results = compare_scenarios(
-            _summary(), plans, seed=0, engine=DrawsStubEngine(),
+            _summary(),
+            plans,
+            seed=0,
+            engine=DrawsStubEngine(),
         )
         baseline = next(r for r in results if r.is_baseline)
         assert "baseline" in baseline.interpretation.lower()
@@ -493,7 +510,9 @@ class TestInterpretationSentences:
         # the "no caveats" branch of the decision tree.
         results = compare_scenarios(
             _summary(spend_invariant_tv=False),
-            plans, seed=0, engine=DrawsStubEngine(),
+            plans,
+            seed=0,
+            engine=DrawsStubEngine(),
         )
         non_baseline = next(r for r in results if not r.is_baseline)
         assert "P(beats baseline) = 100%" in non_baseline.interpretation
@@ -506,7 +525,9 @@ class TestInterpretationSentences:
         ]
         results = compare_scenarios(
             _summary(spend_invariant_tv=False),
-            plans, seed=0, engine=DrawsStubEngine(),
+            plans,
+            seed=0,
+            engine=DrawsStubEngine(),
         )
         non_baseline = next(r for r in results if not r.is_baseline)
         assert "Lower expected outcome" in non_baseline.interpretation
@@ -519,7 +540,9 @@ class TestInterpretationSentences:
         ]
         results = compare_scenarios(
             _summary(spend_invariant_tv=False),
-            plans, seed=0, engine=DrawsStubEngine(),
+            plans,
+            seed=0,
+            engine=DrawsStubEngine(),
         )
         non_baseline = next(r for r in results if not r.is_baseline)
         assert "exceeds historical spend ranges" in non_baseline.interpretation
@@ -532,7 +555,9 @@ class TestInterpretationSentences:
         # tv is spend-invariant in this summary fixture.
         results = compare_scenarios(
             _summary(spend_invariant_tv=True),
-            plans, seed=0, engine=DrawsStubEngine(),
+            plans,
+            seed=0,
+            engine=DrawsStubEngine(),
         )
         non_baseline = next(r for r in results if not r.is_baseline)
         assert "spend-invariant" in non_baseline.interpretation
@@ -650,7 +675,9 @@ class TestNoBannedTerminology:
         for spend_invariant in (True, False):
             results = compare_scenarios(
                 _summary(spend_invariant_tv=spend_invariant),
-                plans, seed=0, engine=DrawsStubEngine(),
+                plans,
+                seed=0,
+                engine=DrawsStubEngine(),
             )
             for r in results:
                 lowered = r.interpretation.lower()

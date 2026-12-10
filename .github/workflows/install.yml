@@ -28,10 +28,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-13 is the last Intel runner image; macos-latest currently
-        # resolves to an Apple Silicon image. Keeping both ensures wheels
-        # exist for both arches before a release.
-        os: [ubuntu-latest, macos-13, macos-latest, windows-latest]
+        # macos-15-intel is the x86_64 Intel runner image (replacing the retired
+        # macos-13 image); macos-latest resolves to an Apple Silicon image.
+        # Keeping both ensures wheels exist for both arches before a release.
+        os: [ubuntu-latest, macos-15-intel, macos-latest, windows-latest]
 
     steps:
       - uses: actions/checkout@v4

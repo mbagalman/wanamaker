@@ -51,7 +51,9 @@ class TestSpendInvariantFlagging:
             _summary(
                 _channel("search", contribution=10000.0, roi_hdi=(1.95, 2.05)),
                 _channel(
-                    "tv", contribution=50.0, roi_hdi=(0.95, 1.05),
+                    "tv",
+                    contribution=50.0,
+                    roi_hdi=(0.95, 1.05),
                     spend_invariant=True,
                 ),
             )
@@ -60,9 +62,7 @@ class TestSpendInvariantFlagging:
         assert "tv" in names
 
     def test_invariant_rationale_explains_why(self) -> None:
-        flags = flag_channels(
-            _summary(_channel("tv", spend_invariant=True))
-        )
+        flags = flag_channels(_summary(_channel("tv", spend_invariant=True)))
         assert flags[0].rationale.startswith("Channel `tv` has invariant spend")
         assert "saturation cannot be estimated" in flags[0].rationale
         assert "controlled experiment" in flags[0].rationale
@@ -73,12 +73,16 @@ class TestSpendInvariantFlagging:
         flags = flag_channels(
             _summary(
                 _channel(
-                    "search", contribution=20000.0,
-                    roi_mean=2.0, roi_hdi=(0.5, 3.5),
+                    "search",
+                    contribution=20000.0,
+                    roi_mean=2.0,
+                    roi_hdi=(0.5, 3.5),
                 ),
                 _channel(
-                    "tv", contribution=50.0,
-                    roi_hdi=(0.95, 1.05), spend_invariant=True,
+                    "tv",
+                    contribution=50.0,
+                    roi_hdi=(0.95, 1.05),
+                    spend_invariant=True,
                 ),
             )
         )
@@ -97,8 +101,10 @@ class TestWidePosteriorRule:
         flags = flag_channels(
             _summary(
                 _channel(
-                    "search", contribution=10000.0,
-                    roi_mean=2.0, roi_hdi=(0.5, 3.5),  # width 3 / |2| = 1.5 > 0.5
+                    "search",
+                    contribution=10000.0,
+                    roi_mean=2.0,
+                    roi_hdi=(0.5, 3.5),  # width 3 / |2| = 1.5 > 0.5
                 ),
             )
         )
@@ -111,8 +117,10 @@ class TestWidePosteriorRule:
         flags = flag_channels(
             _summary(
                 _channel(
-                    "search", contribution=10000.0,
-                    roi_mean=2.0, roi_hdi=(1.95, 2.05),  # width 0.10 / 2 = 0.05
+                    "search",
+                    contribution=10000.0,
+                    roi_mean=2.0,
+                    roi_hdi=(1.95, 2.05),  # width 0.10 / 2 = 0.05
                 ),
             )
         )
@@ -124,12 +132,16 @@ class TestWidePosteriorRule:
         flags = flag_channels(
             _summary(
                 _channel(
-                    "search", contribution=10000.0,
-                    roi_mean=2.0, roi_hdi=(1.95, 2.05),
+                    "search",
+                    contribution=10000.0,
+                    roi_mean=2.0,
+                    roi_hdi=(1.95, 2.05),
                 ),
                 _channel(
-                    "tv", contribution=500.0,
-                    roi_mean=1.0, roi_hdi=(0.0, 2.0),
+                    "tv",
+                    contribution=500.0,
+                    roi_mean=1.0,
+                    roi_hdi=(0.0, 2.0),
                 ),
             )
         )
@@ -142,8 +154,10 @@ class TestWidePosteriorRule:
         flags = flag_channels(
             _summary(
                 _channel(
-                    "tv", contribution=500.0,
-                    roi_mean=1.0, roi_hdi=(0.0, 2.0),
+                    "tv",
+                    contribution=500.0,
+                    roi_mean=1.0,
+                    roi_hdi=(0.0, 2.0),
                 ),
             ),
             high_share_threshold=0.0,
@@ -165,12 +179,16 @@ class TestPrioritization:
         flags = flag_channels(
             _summary(
                 _channel(
-                    "small", contribution=8000.0,
-                    roi_mean=2.0, roi_hdi=(0.5, 3.5),
+                    "small",
+                    contribution=8000.0,
+                    roi_mean=2.0,
+                    roi_hdi=(0.5, 3.5),
                 ),
                 _channel(
-                    "big", contribution=20000.0,
-                    roi_mean=2.0, roi_hdi=(0.5, 3.5),
+                    "big",
+                    contribution=20000.0,
+                    roi_mean=2.0,
+                    roi_hdi=(0.5, 3.5),
                 ),
             )
         )
@@ -184,12 +202,16 @@ class TestPrioritization:
         flags = flag_channels(
             _summary(
                 _channel(
-                    "search", contribution=10000.0,
-                    roi_mean=2.0, roi_hdi=(0.5, 3.5),
+                    "search",
+                    contribution=10000.0,
+                    roi_mean=2.0,
+                    roi_hdi=(0.5, 3.5),
                 ),
                 _channel(
-                    "tv", contribution=10000.0,
-                    roi_mean=2.0, roi_hdi=(0.5, 3.5),
+                    "tv",
+                    contribution=10000.0,
+                    roi_mean=2.0,
+                    roi_hdi=(0.5, 3.5),
                 ),
             ),
             spend_by_channel={"search": 100000.0, "tv": 5000.0},
@@ -209,9 +231,11 @@ class TestRationaleText:
         flags = flag_channels(
             _summary(
                 _channel(
-                    "search", contribution=2000.0,
+                    "search",
+                    contribution=2000.0,
                     contribution_hdi=(1500.0, 2500.0),
-                    roi_mean=2.0, roi_hdi=(0.5, 3.5),
+                    roi_mean=2.0,
+                    roi_hdi=(0.5, 3.5),
                 ),
             ),
             spend_by_channel={"search": 75432.0},
@@ -227,8 +251,10 @@ class TestRationaleText:
         flags = flag_channels(
             _summary(
                 _channel(
-                    "search", contribution=2500.0,
-                    roi_mean=2.0, roi_hdi=(0.5, 3.5),
+                    "search",
+                    contribution=2500.0,
+                    roi_mean=2.0,
+                    roi_hdi=(0.5, 3.5),
                 ),
             ),
         )
@@ -259,9 +285,11 @@ class TestOutputShape:
         flags = flag_channels(
             _summary(
                 _channel(
-                    "search", contribution=5000.0,
+                    "search",
+                    contribution=5000.0,
                     contribution_hdi=(4000.0, 6000.0),
-                    roi_mean=2.0, roi_hdi=(0.5, 3.5),
+                    roi_mean=2.0,
+                    roi_hdi=(0.5, 3.5),
                 ),
             ),
             spend_by_channel={"search": 12345.0},

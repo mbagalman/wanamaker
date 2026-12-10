@@ -57,7 +57,7 @@ class TestBlendLognormal:
 
     def test_weight_one_returns_prev_posterior(self) -> None:
         """w=1 → full anchoring; output is the previous posterior in log-space."""
-        prev_mean, prev_sd = 4.0, 0.4   # cv = 0.1
+        prev_mean, prev_sd = 4.0, 0.4  # cv = 0.1
         cv2 = (prev_sd / prev_mean) ** 2
         expected_mu = math.log(prev_mean) - 0.5 * math.log1p(cv2)
         expected_sigma = math.sqrt(math.log1p(cv2))

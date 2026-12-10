@@ -109,7 +109,8 @@ def flag_channels(
     for contribution in contributions:
         spend_value = float(
             (spend_by_channel or {}).get(
-                contribution.channel, contribution.mean_contribution,
+                contribution.channel,
+                contribution.mean_contribution,
             )
         )
         ci = (float(contribution.hdi_low), float(contribution.hdi_high))
@@ -118,20 +119,17 @@ def flag_channels(
             flags.append((True, spend_value, _invariant_flag(contribution, spend_value, ci)))
             continue
 
-        share = (
-            contribution.mean_contribution / total_media if total_media > 0 else 0.0
-        )
+        share = contribution.mean_contribution / total_media if total_media > 0 else 0.0
         roi_uncertainty = _roi_uncertainty_ratio(contribution)
-        if (
-            share >= high_share_threshold
-            and roi_uncertainty >= uncertainty_threshold
-        ):
+        if share >= high_share_threshold and roi_uncertainty >= uncertainty_threshold:
             flags.append(
                 (
                     False,
                     spend_value,
                     _wide_posterior_flag(
-                        contribution, spend_value, ci,
+                        contribution,
+                        spend_value,
+                        ci,
                         spend_supplied=spend_by_channel is not None,
                     ),
                 )

@@ -48,7 +48,7 @@ References:
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -61,6 +61,7 @@ from wanamaker.engine.summary import PosteriorSummary, PredictiveSummary
 from wanamaker.forecast.posterior_predictive import (
     ExtrapolationFlag,
     PosteriorPredictiveEngine,
+    _control_columns_from_summary,
     load_plan,
 )
 from wanamaker.trust_card.card import TrustCard, TrustStatus
@@ -88,9 +89,7 @@ RampStatus = Literal["proceed", "stage", "test_first", "do_not_recommend"]
 # experiment or refresh would change the answer). When *only* these
 # gates fail, we route to ``test_first`` rather than
 # ``do_not_recommend``.
-_EVIDENCE_GATES: frozenset[str] = frozenset(
-    {"trust_card", "extrapolation", "fractional_kelly"}
-)
+_EVIDENCE_GATES: frozenset[str] = frozenset({"trust_card", "extrapolation", "fractional_kelly"})
 
 
 @dataclass(frozen=True)
@@ -298,9 +297,11 @@ def recommend_ramp(
         )
 
     required_channels = [c.channel for c in contributions]
-    baseline = load_plan(baseline_plan, required_channels)
-    target = load_plan(target_plan, required_channels)
+    control_columns = _control_columns_from_summary(posterior_summary)
+    baseline = load_plan(baseline_plan, required_channels, control_columns=control_columns)
+    target = load_plan(target_plan, required_channels, control_columns=control_columns)
     _validate_plans_align(baseline, target)
+    _validate_controls_match(baseline.data, target.data, required_channels)
 
     baseline_name = _plan_name(baseline_plan, "baseline")
     target_name = _plan_name(target_plan, "target")
@@ -311,7 +312,9 @@ def recommend_ramp(
     # those channels (FR-3.2), so the model is in no position to
     # endorse reallocating them.
     invariant_reallocated = _spend_invariant_reallocations(
-        contributions, baseline.data, target.data,
+        contributions,
+        baseline.data,
+        target.data,
     )
     if invariant_reallocated:
         names = ", ".join(sorted(invariant_reallocated))
@@ -347,7 +350,9 @@ def recommend_ramp(
     delta_full_s = target_draws.sum(axis=1) - baseline_outcome_s
 
     fractional_kelly = _fractional_kelly(
-        delta_full_s, baseline_outcome_s, trust_card,
+        delta_full_s,
+        baseline_outcome_s,
+        trust_card,
         override=risk_tolerance.kelly_multiplier_override,
     )
     ramp_cap = _trust_card_ramp_cap(trust_card)
@@ -368,7 +373,10 @@ def recommend_ramp(
         else:
             candidate_data = _interpolate_plan(baseline.data, target.data, fraction)
             candidate_predictive = _engine_call(
-                engine, posterior_summary, candidate_data, seed,
+                engine,
+                posterior_summary,
+                candidate_data,
+                seed,
             )
             draws = _draws_array(candidate_predictive, f"f={fraction}")
 
@@ -411,22 +419,62 @@ def _validate_plans_align(baseline: Any, target: Any) -> None:
         )
     if list(baseline.data.columns) != list(target.data.columns):
         raise ValueError(
-            "baseline and target plans must have identical channel columns "
-            "after normalisation."
+            "baseline and target plans must have identical channel columns after normalisation."
+        )
+
+
+def _validate_controls_match(
+    baseline: pd.DataFrame,
+    target: pd.DataFrame,
+    channels: Sequence[str],
+) -> None:
+    """Require identical control values in the baseline and target plans.
+
+    The ramp measures what happens when *spend* moves from the baseline plan
+    toward the target plan. If a control (a promotion flag, a price index)
+    also differs, the interpolated candidates would credit that change to
+    the spend ramp, and the recommendation would no longer answer the
+    question it claims to answer.
+
+    Raises:
+        ValueError: If any non-channel, non-period column differs between the
+            two plans, naming the columns and the first differing period.
+    """
+    channel_set = set(channels)
+    controls = [c for c in baseline.columns if c != "period" and c not in channel_set]
+    mismatched: list[str] = []
+    for control in controls:
+        base_values = baseline[control].to_numpy(dtype=float)
+        target_values = target[control].to_numpy(dtype=float)
+        if not np.allclose(base_values, target_values, rtol=0.0, atol=1e-12):
+            first = int(
+                np.flatnonzero(~np.isclose(base_values, target_values, rtol=0.0, atol=1e-12))[0]
+            )
+            mismatched.append(
+                f"{control!r} (first differs at period {baseline['period'].iloc[first]})"
+            )
+    if mismatched:
+        raise ValueError(
+            "baseline and target plans must use the same control values; the ramp only "
+            "evaluates changes in spend. Differing controls: "
+            + "; ".join(mismatched)
+            + ". Copy the control columns from one plan into the other, or compare the "
+            "two plans with 'wanamaker compare-scenarios' instead."
         )
 
 
 def _interpolate_plan(
-    baseline: pd.DataFrame, target: pd.DataFrame, fraction: float,
+    baseline: pd.DataFrame,
+    target: pd.DataFrame,
+    fraction: float,
 ) -> pd.DataFrame:
     """Linear interpolation ``x(f) = x0 + f * (x_star - x0)`` per channel."""
     out = baseline.copy()
     for column in baseline.columns:
         if column == "period":
             continue
-        out[column] = (
-            baseline[column].astype(float)
-            + fraction * (target[column].astype(float) - baseline[column].astype(float))
+        out[column] = baseline[column].astype(float) + fraction * (
+            target[column].astype(float) - baseline[column].astype(float)
         )
     return out
 
@@ -579,12 +627,13 @@ def _build_candidate(
     tail_mask = delta_s <= q05_increment
     cvar_5 = float(np.mean(delta_s[tail_mask])) if tail_mask.any() else q05_increment
 
+    channel_names = [c.channel for c in contributions]
     total_spend = {
         column: float(candidate_data[column].sum())
-        for column in candidate_data.columns
-        if column != "period"
+        for column in channel_names
+        if column in candidate_data.columns
     }
-    largest_move_share = _largest_move_share(baseline_data, candidate_data)
+    largest_move_share = _largest_move_share(baseline_data, candidate_data, channel_names)
     extrapolation_flags = _extrapolation_flags(candidate_data, contributions)
 
     failed: list[str] = []
@@ -621,19 +670,23 @@ def _build_candidate(
 
 
 def _largest_move_share(
-    baseline_data: pd.DataFrame, candidate_data: pd.DataFrame,
+    baseline_data: pd.DataFrame,
+    candidate_data: pd.DataFrame,
+    channels: list[str] | None = None,
 ) -> float:
     """Largest channel's share of the absolute moved budget.
 
     Reported, not gated, in v1. ``0.0`` for the do-nothing case.
     """
+    columns = (
+        [c for c in channels if c in baseline_data.columns]
+        if channels is not None
+        else [c for c in baseline_data.columns if c != "period"]
+    )
     moved = []
-    for column in baseline_data.columns:
-        if column == "period":
-            continue
+    for column in columns:
         diff = abs(
-            candidate_data[column].astype(float).sum()
-            - baseline_data[column].astype(float).sum()
+            candidate_data[column].astype(float).sum() - baseline_data[column].astype(float).sum()
         )
         moved.append(float(diff))
     total = sum(moved)
@@ -656,41 +709,46 @@ def _extrapolation_flags(
                 continue
             planned = float(row[channel])
             if planned > summary.observed_spend_max:
-                flags.append(ExtrapolationFlag(
-                    period=period, channel=channel, planned_spend=planned,
-                    observed_spend_min=summary.observed_spend_min,
-                    observed_spend_max=summary.observed_spend_max,
-                    direction="above_historical_max",
-                ))
+                flags.append(
+                    ExtrapolationFlag(
+                        period=period,
+                        channel=channel,
+                        planned_spend=planned,
+                        observed_spend_min=summary.observed_spend_min,
+                        observed_spend_max=summary.observed_spend_max,
+                        direction="above_historical_max",
+                    )
+                )
             elif planned < summary.observed_spend_min:
-                flags.append(ExtrapolationFlag(
-                    period=period, channel=channel, planned_spend=planned,
-                    observed_spend_min=summary.observed_spend_min,
-                    observed_spend_max=summary.observed_spend_max,
-                    direction="below_historical_min",
-                ))
+                flags.append(
+                    ExtrapolationFlag(
+                        period=period,
+                        channel=channel,
+                        planned_spend=planned,
+                        observed_spend_min=summary.observed_spend_min,
+                        observed_spend_max=summary.observed_spend_max,
+                        direction="below_historical_min",
+                    )
+                )
     return flags
 
 
 def _extrapolation_severe(
-    flags: list[ExtrapolationFlag], risk_tolerance: RiskTolerance,
+    flags: list[ExtrapolationFlag],
+    risk_tolerance: RiskTolerance,
 ) -> bool:
     cap = risk_tolerance.extrapolation_severity_cap
     for flag in flags:
         if (
             flag.direction == "above_historical_max"
             and flag.observed_spend_max > 0
-            and (flag.planned_spend - flag.observed_spend_max)
-            / flag.observed_spend_max
-            > cap
+            and (flag.planned_spend - flag.observed_spend_max) / flag.observed_spend_max > cap
         ):
             return True
         if (
             flag.direction == "below_historical_min"
             and flag.observed_spend_min > 0
-            and (flag.observed_spend_min - flag.planned_spend)
-            / flag.observed_spend_min
-            > cap
+            and (flag.observed_spend_min - flag.planned_spend) / flag.observed_spend_min > cap
         ):
             return True
     return False
@@ -741,7 +799,10 @@ def _build_recommendation(
             else:
                 status = "proceed"
         explanation = _explain_recommendation(
-            chosen, candidates, status, trust_card,
+            chosen,
+            candidates,
+            status,
+            trust_card,
         )
         return RampRecommendation(
             baseline_plan_name=baseline_name,

@@ -59,32 +59,45 @@ def _write_baseline_csv(tmp_path: Path, *, name: str = "baseline.csv") -> Path:
     return path
 
 
-def _summary(
-    *, spend_invariant: dict[str, bool] | None = None
-) -> PosteriorSummary:
+def _summary(*, spend_invariant: dict[str, bool] | None = None) -> PosteriorSummary:
     spend_invariant = spend_invariant or {}
     return PosteriorSummary(
         parameters=[],
         channel_contributions=[
             ChannelContributionSummary(
                 channel="search",
-                mean_contribution=500.0, hdi_low=400.0, hdi_high=600.0,
-                roi_mean=3.0, roi_hdi_low=2.0, roi_hdi_high=4.0,
-                observed_spend_min=10.0, observed_spend_max=200.0,
+                mean_contribution=500.0,
+                hdi_low=400.0,
+                hdi_high=600.0,
+                roi_mean=3.0,
+                roi_hdi_low=2.0,
+                roi_hdi_high=4.0,
+                observed_spend_min=10.0,
+                observed_spend_max=200.0,
                 spend_invariant=spend_invariant.get("search", False),
             ),
             ChannelContributionSummary(
                 channel="tv",
-                mean_contribution=200.0, hdi_low=150.0, hdi_high=250.0,
-                roi_mean=1.0, roi_hdi_low=0.5, roi_hdi_high=1.5,
-                observed_spend_min=10.0, observed_spend_max=200.0,
+                mean_contribution=200.0,
+                hdi_low=150.0,
+                hdi_high=250.0,
+                roi_mean=1.0,
+                roi_hdi_low=0.5,
+                roi_hdi_high=1.5,
+                observed_spend_min=10.0,
+                observed_spend_max=200.0,
                 spend_invariant=spend_invariant.get("tv", False),
             ),
             ChannelContributionSummary(
                 channel="affiliate",
-                mean_contribution=80.0, hdi_low=60.0, hdi_high=100.0,
-                roi_mean=0.3, roi_hdi_low=0.1, roi_hdi_high=0.5,
-                observed_spend_min=10.0, observed_spend_max=200.0,
+                mean_contribution=80.0,
+                hdi_low=60.0,
+                hdi_high=100.0,
+                roi_mean=0.3,
+                roi_hdi_low=0.1,
+                roi_hdi_high=0.5,
+                observed_spend_min=10.0,
+                observed_spend_max=200.0,
                 spend_invariant=spend_invariant.get("affiliate", False),
             ),
         ],
@@ -144,7 +157,10 @@ def _install_stub_engine(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return Posterior(raw=object())
 
     def _posterior_predictive(
-        self: Any, posterior: Any, new_data: Any, seed: int  # noqa: ARG001
+        self: Any,
+        posterior: Any,
+        new_data: Any,
+        seed: int,  # noqa: ARG001
     ) -> PredictiveSummary:
         captured["seeds"].append(seed)
         df = pd.DataFrame(new_data)
@@ -233,11 +249,11 @@ def test_suggest_scenarios_writes_candidate_csvs_and_report(
     assert "## Decision ranking" in report
 
 
-def test_suggest_scenarios_top_n_override(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_suggest_scenarios_top_n_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result, run_dir, _ = _invoke(
-        tmp_path, monkeypatch, extra_args=("--top-n", "2"),
+        tmp_path,
+        monkeypatch,
+        extra_args=("--top-n", "2"),
     )
 
     assert result.exit_code == 0, result.output
@@ -249,7 +265,8 @@ def test_suggest_scenarios_reports_blocked_spend_invariant_channel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     result, run_dir, _ = _invoke(
-        tmp_path, monkeypatch,
+        tmp_path,
+        monkeypatch,
         summary=_summary(spend_invariant={"affiliate": True}),
     )
 
@@ -265,10 +282,9 @@ def test_suggest_scenarios_no_candidates_exits_non_zero(
 ) -> None:
     """Block all three channels → no donor/recipient pair → exit code 1."""
     result, run_dir, _ = _invoke(
-        tmp_path, monkeypatch,
-        summary=_summary(
-            spend_invariant={"search": True, "tv": True, "affiliate": True}
-        ),
+        tmp_path,
+        monkeypatch,
+        summary=_summary(spend_invariant={"search": True, "tv": True, "affiliate": True}),
     )
 
     assert result.exit_code == 1
@@ -298,7 +314,9 @@ def test_suggest_scenarios_rejects_invalid_overrides(
     each surface as a non-zero exit with an actionable error.
     """
     result, run_dir, _ = _invoke(
-        tmp_path, monkeypatch, extra_args=(flag, value),
+        tmp_path,
+        monkeypatch,
+        extra_args=(flag, value),
     )
 
     assert result.exit_code == 1, result.output
@@ -306,9 +324,7 @@ def test_suggest_scenarios_rejects_invalid_overrides(
     assert "invalid scenario_generation override" in combined, combined
     assert match_substring in combined, combined
     # Generation must not have run: no candidate CSVs and no report.
-    assert not (run_dir / "candidates").exists() or not list(
-        (run_dir / "candidates").glob("*.csv")
-    )
+    assert not (run_dir / "candidates").exists() or not list((run_dir / "candidates").glob("*.csv"))
     assert not (run_dir / "scenario_suggestions.md").exists()
 
 
@@ -326,7 +342,9 @@ def test_suggest_scenarios_reads_yaml_constraint_block(
         """
     )
     result, run_dir, _ = _invoke(
-        tmp_path, monkeypatch, scenario_generation_yaml=yaml_block,
+        tmp_path,
+        monkeypatch,
+        scenario_generation_yaml=yaml_block,
     )
 
     assert result.exit_code == 0, result.output

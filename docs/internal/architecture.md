@@ -207,11 +207,11 @@ The most important architectural boundary in the codebase. All feature code must
 class Engine(Protocol):
     name: str  # "pymc"
 
-    def fit(self, model_spec: ModelSpec, data: DataFrame,
-            seed: int, runtime_mode: str) -> FitResult: ...
+    def fit(
+        self, model_spec: ModelSpec, data: DataFrame, seed: int, runtime_mode: str
+    ) -> FitResult: ...
 
-    def posterior_predictive(self, posterior: Posterior,
-                              new_data: Any, seed: int) -> Any: ...
+    def posterior_predictive(self, posterior: Posterior, new_data: Any, seed: int) -> Any: ...
 ```
 
 **`Posterior`** wraps the engine-native object in a stable, opaque container. Its `raw` field holds the engine-native object (e.g., ArviZ `InferenceData` for PyMC) for expert access. Core modules must not reach into `Posterior.raw`; they consume `PosteriorSummary` instead.

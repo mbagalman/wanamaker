@@ -34,7 +34,7 @@ def _summary(
 ) -> PosteriorSummary:
     return PosteriorSummary(
         convergence=convergence,
-        in_sample_predictive=predictive,
+        holdout_predictive=predictive,
         channel_contributions=contributions or [],
     )
 
@@ -151,6 +151,15 @@ class TestHoldoutAccuracyDimension:
         result = holdout_accuracy_dimension(_summary(), actuals=None)
 
         assert result.status == TrustStatus.MODERATE
+
+    def test_in_sample_predictions_are_not_holdout_evidence(self) -> None:
+        # A run with only in-sample predictions has no holdout to score, even
+        # if actuals for those same periods are available.
+        summary = PosteriorSummary(in_sample_predictive=_predictive([100.0, 100.0]))
+        result = holdout_accuracy_dimension(summary, actuals=[100.0, 100.0])
+
+        assert result.status == TrustStatus.MODERATE
+        assert "not evaluated" in result.explanation
 
     def test_weak_for_high_wape(self) -> None:
         result = holdout_accuracy_dimension(
@@ -279,8 +288,7 @@ class TestLiftTestConsistencyDimension:
 
         assert result.status == TrustStatus.MODERATE
         assert (
-            "search was pulled higher and should be treated as experiment-led"
-            in result.explanation
+            "search was pulled higher and should be treated as experiment-led" in result.explanation
         )
 
     def test_moderate_when_pulled_lower(self) -> None:
@@ -291,8 +299,7 @@ class TestLiftTestConsistencyDimension:
 
         assert result.status == TrustStatus.MODERATE
         assert (
-            "search was pulled lower and should be treated as experiment-led"
-            in result.explanation
+            "search was pulled lower and should be treated as experiment-led" in result.explanation
         )
 
     def test_weak_when_intervals_do_not_overlap(self) -> None:

@@ -96,7 +96,10 @@ def test_context_marks_recommended_fraction_as_selected() -> None:
     ]
     rec = _recommendation(cands, recommended_fraction=0.25, status="stage")
     ctx = build_ramp_recommendation_context(
-        rec, run_id="x", baseline_path="b.csv", target_path="t.csv",
+        rec,
+        run_id="x",
+        baseline_path="b.csv",
+        target_path="t.csv",
     )
 
     selected = [c for c in ctx["candidates"] if c["is_selected"]]
@@ -140,7 +143,10 @@ def test_historical_support_buckets() -> None:
     ]
     rec = _recommendation(cands, recommended_fraction=0.10, status="stage")
     ctx = build_ramp_recommendation_context(
-        rec, run_id="x", baseline_path="b.csv", target_path="t.csv",
+        rec,
+        run_id="x",
+        baseline_path="b.csv",
+        target_path="t.csv",
     )
     labels = [c["historical_support_label"] for c in ctx["candidates"]]
     assert labels == ["in range", "mild", "severe"]
@@ -174,7 +180,10 @@ def test_failure_reasons_translate_each_gate_into_plain_english() -> None:
     )
     rec = _recommendation([cand], recommended_fraction=0.0, status="do_not_recommend")
     ctx = build_ramp_recommendation_context(
-        rec, run_id="x", baseline_path="b.csv", target_path="t.csv",
+        rec,
+        run_id="x",
+        baseline_path="b.csv",
+        target_path="t.csv",
     )
     reasons = ctx["candidates"][0]["failure_reasons"]
     text = " | ".join(reasons)
@@ -198,7 +207,10 @@ def test_no_failure_reasons_for_passing_candidates() -> None:
     cand = _candidate(0.25)
     rec = _recommendation([cand], recommended_fraction=0.25, status="stage")
     ctx = build_ramp_recommendation_context(
-        rec, run_id="x", baseline_path="b.csv", target_path="t.csv",
+        rec,
+        run_id="x",
+        baseline_path="b.csv",
+        target_path="t.csv",
     )
     assert ctx["candidates"][0]["failure_reasons"] == []
 
@@ -212,7 +224,10 @@ def test_signed_int_formatting_for_expected_lift() -> None:
     ]
     rec = _recommendation(cands, recommended_fraction=0.10, status="stage")
     ctx = build_ramp_recommendation_context(
-        rec, run_id="x", baseline_path="b.csv", target_path="t.csv",
+        rec,
+        run_id="x",
+        baseline_path="b.csv",
+        target_path="t.csv",
     )
     labels = [c["expected_lift_label"] for c in ctx["candidates"]]
     assert labels == ["+1,235", "-1,500", "0"]
@@ -227,8 +242,7 @@ def test_decision_ladder_header_matches_spec() -> None:
     rec = _recommendation([_candidate(0.10)], recommended_fraction=0.10, status="stage")
     body = _render(rec)
     assert (
-        "| Ramp | Expected lift | Downside risk | Historical support | "
-        "Trust Card gate | Verdict |"
+        "| Ramp | Expected lift | Downside risk | Historical support | Trust Card gate | Verdict |"
     ) in body
 
 
@@ -342,7 +356,8 @@ def test_test_first_status_renders_with_evidence_gate_failures() -> None:
     trust_card, fractional_kelly) failed at higher fractions."""
     cands = [
         _candidate(
-            0.10, failed_gates=["extrapolation"],
+            0.10,
+            failed_gates=["extrapolation"],
             extrapolation_flags=[
                 ExtrapolationFlag(
                     period="2026-01-05",
@@ -357,15 +372,16 @@ def test_test_first_status_renders_with_evidence_gate_failures() -> None:
         _candidate(0.25, failed_gates=["trust_card"]),
     ]
     rec = _recommendation(
-        cands, recommended_fraction=0.0, status="test_first",
+        cands,
+        recommended_fraction=0.0,
+        status="test_first",
         explanation="Run an experiment first.",
     )
     body = _render(rec)
     assert "(`test_first`)" in body
     # The Trust Card gate column shows fail for the 25% row.
     twentyfive_line = next(
-        line for line in body.splitlines()
-        if line.startswith("| 25%") and "Verdict" not in line
+        line for line in body.splitlines() if line.startswith("| 25%") and "Verdict" not in line
     )
     assert "fail" in twentyfive_line
 
@@ -409,7 +425,7 @@ def test_extrapolation_driven_failure_appears_in_why_section() -> None:
     body = _render(rec)
 
     why_start = body.index("Why each fraction's verdict")
-    why_section = body[why_start:body.index("## How to use this", why_start)]
+    why_section = body[why_start : body.index("## How to use this", why_start)]
     assert "exceeds historical spend range" in why_section
 
 
@@ -423,7 +439,7 @@ def test_downside_risk_driven_failure_appears_in_why_section() -> None:
     body = _render(rec)
 
     why_start = body.index("Why each fraction's verdict")
-    why_section = body[why_start:body.index("## How to use this", why_start)]
+    why_section = body[why_start : body.index("## How to use this", why_start)]
     assert "downside risk too high" in why_section
     assert "30% chance of a material loss" in why_section
 
@@ -437,5 +453,5 @@ def test_trust_card_driven_failure_appears_in_why_section() -> None:
     body = _render(rec)
 
     why_start = body.index("Why each fraction's verdict")
-    why_section = body[why_start:body.index("## How to use this", why_start)]
+    why_section = body[why_start : body.index("## How to use this", why_start)]
     assert "Trust Card caps the move" in why_section

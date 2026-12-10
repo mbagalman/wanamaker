@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -34,7 +35,7 @@ def load_public_example() -> pd.DataFrame:
     return pd.read_csv(data_path, parse_dates=["week"])
 
 
-def load_public_example_metadata() -> dict:
+def load_public_example_metadata() -> dict[str, Any]:
     """Return metadata and ground-truth recipe for the public example dataset."""
     metadata_path = BENCHMARK_DIR / "public_example_metadata.json"
     if not metadata_path.exists():
@@ -42,10 +43,11 @@ def load_public_example_metadata() -> dict:
             f"public example metadata not found at {metadata_path}. "
             "Run benchmark_data/generate_phase1_benchmarks.py."
         )
-    return json.loads(metadata_path.read_text(encoding="utf-8"))
+    metadata: dict[str, Any] = json.loads(metadata_path.read_text(encoding="utf-8"))
+    return metadata
 
 
-def load_refresh_stability() -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+def load_refresh_stability() -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
     """Return the refresh-stability base data, extended data, and metadata.
 
     The base and extended files are generated from the same deterministic
@@ -58,11 +60,7 @@ def load_refresh_stability() -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     base_path = BENCHMARK_DIR / "refresh_stability_base.csv"
     extended_path = BENCHMARK_DIR / "refresh_stability_4_weeks_added.csv"
     metadata_path = BENCHMARK_DIR / "refresh_stability_metadata.json"
-    missing = [
-        str(path)
-        for path in (base_path, extended_path, metadata_path)
-        if not path.exists()
-    ]
+    missing = [str(path) for path in (base_path, extended_path, metadata_path) if not path.exists()]
     if missing:
         raise FileNotFoundError(
             "refresh-stability benchmark artifacts are missing: "
@@ -74,7 +72,7 @@ def load_refresh_stability() -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     return base, extended, metadata
 
 
-def load_synthetic_ground_truth() -> tuple[pd.DataFrame, dict]:
+def load_synthetic_ground_truth() -> tuple[pd.DataFrame, dict[str, Any]]:
     """Return (data, ground_truth_contributions)."""
     data_path = BENCHMARK_DIR / "synthetic_ground_truth.csv"
     truth_path = BENCHMARK_DIR / "synthetic_ground_truth_ground_truth.json"
@@ -93,7 +91,7 @@ def load_synthetic_ground_truth() -> tuple[pd.DataFrame, dict]:
     return data, truth
 
 
-def load_low_variation_channel() -> tuple[pd.DataFrame, dict]:
+def load_low_variation_channel() -> tuple[pd.DataFrame, dict[str, Any]]:
     """Return the low-variation-channel diagnostic dataset and its metadata.
 
     One spend column has CV well below 0.10, exercising
@@ -103,7 +101,7 @@ def load_low_variation_channel() -> tuple[pd.DataFrame, dict]:
     return _load_diagnostic_dataset("low_variation_channel")
 
 
-def load_collinearity() -> tuple[pd.DataFrame, dict]:
+def load_collinearity() -> tuple[pd.DataFrame, dict[str, Any]]:
     """Return the collinearity diagnostic dataset and its metadata.
 
     Two paid channels are constructed with absolute correlation > 0.95 so
@@ -112,7 +110,7 @@ def load_collinearity() -> tuple[pd.DataFrame, dict]:
     return _load_diagnostic_dataset("collinearity")
 
 
-def load_lift_test_calibration() -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+def load_lift_test_calibration() -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
     """Return the lift-test calibration dataset, its lift-test CSV, and metadata.
 
     Used to validate FR-1.3 (lift-test prior wiring) and FR-3.3 (recovered
@@ -122,9 +120,7 @@ def load_lift_test_calibration() -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     Returns:
         ``(data, lift_tests, metadata)``.
     """
-    data, metadata = _load_diagnostic_dataset(
-        "lift_test_calibration", parse_dates=["week"]
-    )
+    data, metadata = _load_diagnostic_dataset("lift_test_calibration", parse_dates=["week"])
     lift_tests_path = BENCHMARK_DIR / "lift_test_calibration_lift_tests.csv"
     if not lift_tests_path.exists():
         raise FileNotFoundError(
@@ -135,7 +131,7 @@ def load_lift_test_calibration() -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     return data, lift_tests, metadata
 
 
-def load_target_leakage() -> tuple[pd.DataFrame, dict]:
+def load_target_leakage() -> tuple[pd.DataFrame, dict[str, Any]]:
     """Return the target-leakage diagnostic dataset and its metadata.
 
     A control column is constructed as a near-perfect linear transform of
@@ -144,7 +140,7 @@ def load_target_leakage() -> tuple[pd.DataFrame, dict]:
     return _load_diagnostic_dataset("target_leakage")
 
 
-def load_structural_break() -> tuple[pd.DataFrame, dict]:
+def load_structural_break() -> tuple[pd.DataFrame, dict[str, Any]]:
     """Return the structural-break diagnostic dataset and its metadata.
 
     A deliberate step change in baseline at a known week index gives
@@ -157,7 +153,7 @@ def _load_diagnostic_dataset(
     name: str,
     *,
     parse_dates: list[str] | None = None,
-) -> tuple[pd.DataFrame, dict]:
+) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Shared loader for the diagnostic benchmark datasets (issue #25).
 
     Each dataset is a single CSV (``<name>.csv``) plus a metadata JSON

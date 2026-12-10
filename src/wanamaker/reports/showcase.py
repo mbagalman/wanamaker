@@ -81,9 +81,7 @@ def _trust_pill(trust_card: TrustCard) -> dict[str, str]:
         }
     statuses = {d.status for d in trust_card.dimensions}
     if TrustStatus.WEAK in statuses:
-        weak_names = [
-            d.name for d in trust_card.dimensions if d.status == TrustStatus.WEAK
-        ]
+        weak_names = [d.name for d in trust_card.dimensions if d.status == TrustStatus.WEAK]
         return {
             "status": "weak",
             "label": "Use with caution",
@@ -120,9 +118,7 @@ def _refresh_narrative(refresh_diff: RefreshDiff) -> Mapping[str, Any]:
     for movement in movements:
         if movement.movement_class is None:
             continue
-        classes[movement.movement_class.value] = (
-            classes.get(movement.movement_class.value, 0) + 1
-        )
+        classes[movement.movement_class.value] = classes.get(movement.movement_class.value, 0) + 1
     unexplained_count = classes.get(MovementClass.UNEXPLAINED.value, 0)
     return {
         "previous_run_id": refresh_diff.previous_run_id,
@@ -260,9 +256,7 @@ def build_showcase_context(
             "name": d["name"],
             "status": d["status"],
             "explanation": d["explanation"],
-            "decision_note": (
-                _DECISION_NOTES.get(d["name"]) if d["status"] == "weak" else None
-            ),
+            "decision_note": (_DECISION_NOTES.get(d["name"]) if d["status"] == "weak" else None),
         }
         for d in trust_ctx["dimensions"]
     ]
@@ -285,22 +279,16 @@ def build_showcase_context(
 
     scenario_block = _scenarios_block(forecasts_list, names_list)
     scenario_chart_svg = (
-        multi_scenario_overlay_svg(scenario_block["series"])
-        if scenario_block is not None
-        else ""
+        multi_scenario_overlay_svg(scenario_block["series"]) if scenario_block is not None else ""
     )
 
-    refresh_narrative = (
-        _refresh_narrative(refresh_diff) if refresh_diff is not None else None
-    )
+    refresh_narrative = _refresh_narrative(refresh_diff) if refresh_diff is not None else None
 
     response_curve_channels = _response_curve_channels(summary, exec_ctx["channels"])
     response_curves_chart_svg = response_curves_svg(response_curve_channels)
 
     non_media_baseline = _baseline_total(summary)
-    waterfall_chart_svg = contribution_waterfall_svg(
-        non_media_baseline, exec_ctx["channels"]
-    )
+    waterfall_chart_svg = contribution_waterfall_svg(non_media_baseline, exec_ctx["channels"])
 
     return {
         # Header / footer.
@@ -316,6 +304,7 @@ def build_showcase_context(
         "period_start": exec_ctx["period_start"],
         "period_end": exec_ctx["period_end"],
         "n_periods": exec_ctx["n_periods"],
+        "holdout_window": exec_ctx["holdout_window"],
         # Channels (already ranked + tagged).
         "channels": exec_ctx["channels"],
         "total_media_contribution": exec_ctx["total_media_contribution"],
@@ -349,9 +338,7 @@ def _baseline_total(summary: PosteriorSummary) -> float:
     if predictive is None or not predictive.mean:
         return 0.0
     total_predicted = float(sum(predictive.mean))
-    total_media = float(
-        sum(c.mean_contribution for c in summary.channel_contributions)
-    )
+    total_media = float(sum(c.mean_contribution for c in summary.channel_contributions))
     return max(total_predicted - total_media, 0.0)
 
 
@@ -393,11 +380,7 @@ def _read_stylesheet() -> str:
     Reading at render time (not import time) keeps the package import
     lazy and avoids any I/O on bare ``import wanamaker``.
     """
-    return (
-        files("wanamaker.reports.templates")
-        .joinpath("showcase.css")
-        .read_text(encoding="utf-8")
-    )
+    return files("wanamaker.reports.templates").joinpath("showcase.css").read_text(encoding="utf-8")
 
 
 def render_showcase(context: dict[str, Any]) -> str:

@@ -9,6 +9,7 @@ the local-first rules.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,7 +27,8 @@ from wanamaker.engine.summary import (
     PosteriorSummary,
     PredictiveSummary,
 )
-from wanamaker.model.priors import default_priors_for_category
+from wanamaker.model.priors import ChannelPriors, default_priors_for_category
+from wanamaker.seeding import derive_seed
 
 # Naming conventions for the ``pm.Data`` containers wired into the model graph
 # at fit time. These are stable and callers (forecast, scenario comparison) use
@@ -34,7 +36,23 @@ from wanamaker.model.priors import default_priors_for_category
 _CHANNEL_DATA_PREFIX = "data__channel__"
 _CONTROL_DATA_PREFIX = "data__control__"
 _TARGET_DATA_NAME = "data__target"
+_OBS_INDEX_DATA_NAME = "data__obs_index"
+_TREND_DATA_NAME = "data__trend"
+_FOURIER_DATA_NAME = "data__fourier"
 _TIME_COORD_NAME = "time"
+_FOURIER_COORD_NAME = "fourier"
+
+_SUPPORTED_ADSTOCK_FAMILIES: tuple[str, ...] = ("geometric", "weibull")
+_WEIBULL_SHAPE_PRIOR_MU: float = math.log(2.0)
+_WEIBULL_SHAPE_PRIOR_SIGMA: float = 0.45
+
+# Spend coefficient of variation below which a channel is treated as
+# spend-invariant automatically (in addition to explicit
+# ``ModelSpec.spend_invariant_channels``).  Matches FR-3.2 /
+# ``docs/references/adstock_and_saturation.md`` §7.5 while avoiding false
+# triggers on low-noise-but-varying series (e.g. CV ~ 0.09 in the refresh
+# stability benchmark).
+SPEND_INVARIANT_CV_THRESHOLD: float = 0.05
 
 RuntimeMode = Literal["quick", "standard", "full"]
 INTERVAL_MASS = 0.95
@@ -75,6 +93,19 @@ class PyMCRawPosterior:
     """Per-control training-data standard deviation used to scale new-plan
     controls. ``0.0`` means the control was constant in training and is left
     uncentered for forecasting (matches the fit-time guard)."""
+    train_start_timestamp: pd.Timestamp | None = None
+    """First training-period timestamp (when ``date_column`` parses as
+    datetimes). Used to continue trend and Fourier seasonality phases cleanly
+    into future forecast plans."""
+    train_time_scale: float = 1.0
+    """Elapsed weeks spanned by the training window (>= 1.0), used to scale
+    the optional linear trend term consistently across fit and forecast."""
+    n_train_periods: int = 0
+    """Number of periods on the fitted model's time axis, including any holdout
+    periods (fallback time origin when future plans omit parseable dates)."""
+    resolved_spend_invariant_channels: frozenset[str] = field(default_factory=frozenset)
+    """Channels whose adstock/saturation parameters were fixed at prior
+    medians during fitting (FR-3.2)."""
 
 
 RUNTIME_SETTINGS: dict[str, RuntimeSettings] = {
@@ -114,16 +145,38 @@ class PyMCEngine:
         settings = runtime_settings(runtime_mode)
         target_column = _target_column(model_spec, data)
         date_column = getattr(model_spec, "date_column", None) or None
-        period_labels: list[str] | None = (
-            data[date_column].astype(str).tolist()
-            if date_column and date_column in data.columns
-            else None
-        )
         _validate_columns(model_spec, data, target_column)
+        _validate_model_spec(model_spec)
+
+        # Holdout (FR-5.4): the model graph always spans the full, contiguous
+        # input window so adstock carries over across holdout boundaries; only
+        # the holdout rows' target observations are left out of the likelihood.
+        # This is validation conditional on known inputs: holdout-period spend
+        # and controls are used, holdout-period targets are not.
+        holdout_config = getattr(model_spec, "holdout_config", None)
+        observed_mask = _observed_mask(data, date_column, holdout_config)
+
+        # Contributions, ROI, and lift-test calibration all use the full input
+        # window, so the calibration spend check does too.
+        _validate_lift_test_spend(model_spec, data)
+
+        period_labels = _period_labels(data, date_column)
 
         pm, _, _, _ = _require_pymc_stack()
-        model, control_means, control_stds = self._build_model(
-            pm, model_spec, data, target_column
+        (
+            model,
+            control_means,
+            control_stds,
+            train_start_ts,
+            train_time_scale,
+            resolved_invariant,
+        ) = self._build_model(
+            pm,
+            model_spec,
+            data,
+            target_column,
+            date_column,
+            observed_mask=observed_mask,
         )
         with model:
             idata = pm.sample(
@@ -144,8 +197,38 @@ class PyMCEngine:
             period_labels=period_labels,
             control_means=control_means,
             control_stds=control_stds,
+            train_start_timestamp=train_start_ts,
+            train_time_scale=train_time_scale,
+            n_train_periods=len(data),
+            resolved_spend_invariant_channels=resolved_invariant,
         )
-        summary = summarize_inference_data(idata, model_spec, data, target_column, date_column)
+        summary = summarize_inference_data(
+            idata,
+            model_spec,
+            data,
+            target_column,
+            date_column,
+            spend_invariant_channels=resolved_invariant,
+            observed_mask=observed_mask,
+        )
+        if not observed_mask.all():
+            # One predictive pass over the full reporting window. Reports pair
+            # it with full-window contributions (same dates); the holdout
+            # rows alone feed the holdout accuracy score.
+            _, az, _, _ = _require_pymc_stack()
+            window = self._posterior_predictive_in_sample(raw, derive_seed(seed, "holdout"))
+            holdout_positions = np.flatnonzero(~observed_mask)
+            window_draws = np.asarray(window.draws, dtype=np.float64)
+            holdout_predictive = _predictive_summary(
+                window_draws[:, holdout_positions],
+                [window.periods[i] for i in holdout_positions],
+                az,
+            )
+            summary = dataclasses.replace(
+                summary,
+                in_sample_predictive=window,
+                holdout_predictive=holdout_predictive,
+            )
         diagnostics = {
             "engine": self.name,
             "runtime_mode": runtime_mode,
@@ -202,12 +285,17 @@ class PyMCEngine:
         pm, az, _, _ = _require_pymc_stack()
         # Restore training data coordinates and data in case the model was
         # mutated by a previous forecast call.
-        n_periods = raw.idata.posterior.sizes.get(_TIME_COORD_NAME, 0)
+        # The fitted window length. An intercept-only posterior has no
+        # time-dimensioned variables, so the posterior's sizes can't supply it.
+        n_periods = raw.n_train_periods or int(raw.idata.posterior.sizes.get(_TIME_COORD_NAME, 0))
         coord_updates = {_TIME_COORD_NAME: np.arange(n_periods, dtype=np.int64)}
         data_updates = {}
         for var_name in raw.idata.constant_data:
             data_updates[var_name] = raw.idata.constant_data[var_name].values
-        # Add target data explicitly (size must match coordinates)
+        # Predict every period of the fitted window, including holdout periods
+        # whose targets were withheld from the likelihood. The target's values
+        # are unused by sample_posterior_predictive, but its length must match.
+        data_updates[_OBS_INDEX_DATA_NAME] = np.arange(n_periods, dtype=np.int64)
         data_updates[_TARGET_DATA_NAME] = np.zeros(n_periods, dtype=np.float64)
 
         with raw.model:
@@ -243,21 +331,33 @@ class PyMCEngine:
         channels = list(getattr(raw.model_spec, "channels", []))
         control_columns = list(getattr(raw.model_spec, "control_columns", []))
 
-        data_updates: dict[str, NDArray[np.float64]] = {}
+        data_updates: dict[str, NDArray[Any]] = {}
         for channel in channels:
-            data_updates[f"{_CHANNEL_DATA_PREFIX}{channel.name}"] = (
-                new_data[channel.name].to_numpy(dtype=np.float64)
+            data_updates[f"{_CHANNEL_DATA_PREFIX}{channel.name}"] = new_data[channel.name].to_numpy(
+                dtype=np.float64
             )
         for control_column in control_columns:
             raw_values = new_data[control_column].to_numpy(dtype=np.float64)
             mean = raw.control_means.get(control_column, 0.0)
             std = raw.control_stds.get(control_column, 0.0)
-            data_updates[f"{_CONTROL_DATA_PREFIX}{control_column}"] = (
-                _apply_control_centering(raw_values, mean, std)
+            data_updates[f"{_CONTROL_DATA_PREFIX}{control_column}"] = _apply_control_centering(
+                raw_values, mean, std
             )
         # Target's observed values are not used by sample_posterior_predictive,
-        # but the dim has to match the new period count or PyMC raises.
+        # but the length has to match the new period count or PyMC raises.
         data_updates[_TARGET_DATA_NAME] = np.zeros(n_new, dtype=np.float64)
+        data_updates[_OBS_INDEX_DATA_NAME] = np.arange(n_new, dtype=np.int64)
+
+        seasonality = getattr(raw.model_spec, "seasonality", None)
+        if seasonality is not None:
+            future_weeks = _forecast_time_weeks(raw, new_data)
+            trend_vec, fourier_mat = _build_time_features(
+                future_weeks, seasonality, raw.train_time_scale
+            )
+            if trend_vec is not None:
+                data_updates[_TREND_DATA_NAME] = trend_vec
+            if fourier_mat is not None:
+                data_updates[_FOURIER_DATA_NAME] = fourier_mat
 
         coord_updates = {_TIME_COORD_NAME: np.arange(n_new, dtype=np.int64)}
 
@@ -315,6 +415,11 @@ class PyMCEngine:
 
         Raises:
             FileNotFoundError: If ``posterior.nc`` is missing from ``run_dir``.
+            IncompatiblePosteriorError: If the rebuilt graph does not match the
+                saved posterior (e.g. the run was fit by an older Wanamaker
+                version with a different model structure). Predicting from a
+                mismatched pair would make PyMC draw the missing parameters
+                from their priors, silently changing the run's results.
         """
         pm, az, _, _ = _require_pymc_stack()
 
@@ -328,16 +433,29 @@ class PyMCEngine:
 
         target_column = _target_column(model_spec, data)
         date_column = getattr(model_spec, "date_column", None) or None
-        period_labels: list[str] | None = (
-            data[date_column].astype(str).tolist()
-            if date_column and date_column in data.columns
-            else None
-        )
         _validate_columns(model_spec, data, target_column)
+        _validate_model_spec(model_spec)
 
-        model, control_means, control_stds = self._build_model(
-            pm, model_spec, data, target_column
+        holdout_config = getattr(model_spec, "holdout_config", None)
+        observed_mask = _observed_mask(data, date_column, holdout_config)
+        period_labels = _period_labels(data, date_column)
+
+        (
+            model,
+            control_means,
+            control_stds,
+            train_start_ts,
+            train_time_scale,
+            resolved_invariant,
+        ) = self._build_model(
+            pm,
+            model_spec,
+            data,
+            target_column,
+            date_column,
+            observed_mask=observed_mask,
         )
+        _check_posterior_matches_model(idata, model, n_periods=len(data), run_dir=run_dir)
         return Posterior(
             raw=PyMCRawPosterior(
                 idata=idata,
@@ -348,6 +466,10 @@ class PyMCEngine:
                 period_labels=period_labels,
                 control_means=control_means,
                 control_stds=control_stds,
+                train_start_timestamp=train_start_ts,
+                train_time_scale=train_time_scale,
+                n_train_periods=len(data),
+                resolved_spend_invariant_channels=resolved_invariant,
             )
         )
 
@@ -357,37 +479,82 @@ class PyMCEngine:
         model_spec: Any,
         data: pd.DataFrame,
         target_column: str,
-    ) -> tuple[Any, dict[str, float], dict[str, float]]:
+        date_column: str | None = None,
+        *,
+        observed_mask: NDArray[np.bool_] | None = None,
+    ) -> tuple[
+        Any,
+        dict[str, float],
+        dict[str, float],
+        pd.Timestamp | None,
+        float,
+        frozenset[str],
+    ]:
         """Build the PyMC model with mutable ``pm.Data`` containers.
 
-        Wrapping channel spend, control variables, and the target observation
-        in ``pm.Data`` lets ``posterior_predictive`` later swap in a future
-        plan via ``pm.set_data`` and re-sample without rebuilding the model.
+        Wrapping channel spend, control variables, time features, and the
+        target observation in ``pm.Data`` lets ``posterior_predictive`` later
+        swap in a future plan via ``pm.set_data`` and re-sample without
+        rebuilding the model.
+
+        Spend, controls, and time features always cover every row of
+        ``data`` so adstock runs over the unbroken timeline. The likelihood
+        only sees the rows selected by ``observed_mask`` (all rows when
+        ``None``), through the ``data__obs_index`` container. Holdout rows
+        (FR-5.4) are therefore withheld as target observations only: an
+        interior holdout is validation conditional on known inputs, not a
+        forward forecast test.
+
+        Which rows each data-derived quantity uses:
+
+        - Training rows only: target scale and intercept prior mean, control
+          centring, the spend-invariance check, the EC50 prior median, and
+          the trend origin and span (time features are then evaluated at every
+          row's actual date).
+        - Full input window: the lift-test calibration's model-implied ROI,
+          ``sum(contribution) / sum(spend)`` over all rows, matching the
+          reported aggregate ROI.
 
         Returns:
-            ``(model, control_means, control_stds)`` — the model plus the
-            training-time centring statistics needed to apply the same
-            centring to a future plan's controls.
+            ``(model, control_means, control_stds, train_start_timestamp,
+            train_time_scale, resolved_spend_invariant_channels)``.
         """
         pm, _, pt, pytensor = _require_pymc_stack()
 
+        if observed_mask is None:
+            observed_mask = np.ones(len(data), dtype=bool)
+        observed_positions = np.flatnonzero(observed_mask).astype(np.int64)
+        if observed_positions.size == 0:
+            raise ValueError("at least one observed (non-holdout) period is required to fit.")
+        observed = data.loc[observed_mask]
+
         n_periods = len(data)
-        coords = {_TIME_COORD_NAME: np.arange(n_periods, dtype=np.int64)}
+        coords: dict[str, Any] = {_TIME_COORD_NAME: np.arange(n_periods, dtype=np.int64)}
         channels = list(getattr(model_spec, "channels", []))
         control_columns = list(getattr(model_spec, "control_columns", []))
-        lift_test_priors = dict(getattr(model_spec, "lift_test_priors", {}))
+        lift_test_priors = dict(getattr(model_spec, "lift_test_priors", {}) or {})
+        explicit_invariant = set(getattr(model_spec, "spend_invariant_channels", set()) or set())
+        seasonality = getattr(model_spec, "seasonality", None)
+
+        # Trend origin and span come from the training rows; the features are
+        # then evaluated at every row's actual date. Moving a holdout boundary
+        # must not quietly rescale the prior on weekly trend.
+        time_weeks, train_start_ts, train_time_scale = _training_time_grid(
+            data, date_column, observed_mask=observed_mask
+        )
+        trend_vec: NDArray[np.float64] | None = None
+        fourier_mat: NDArray[np.float64] | None = None
+        if seasonality is not None:
+            trend_vec, fourier_mat = _build_time_features(time_weeks, seasonality, train_time_scale)
+            if fourier_mat is not None:
+                coords[_FOURIER_COORD_NAME] = np.arange(fourier_mat.shape[1], dtype=np.int64)
 
         # Data-adaptive scale for priors whose natural magnitude is proportional
         # to the target.  Using 2 × std for the intercept gives a weakly
         # informative prior that covers plausible baseline values without
-        # constraining the model.  The same scale is used for the channel
-        # coefficient so that a unit saturated-spend signal can produce a
-        # full-range contribution.
-        target_std = (
-            float(data[target_column].std())
-            or float(abs(data[target_column].mean()))
-            or 1.0
-        )
+        # constraining the model.  The same scale (1 × std) is used for channel
+        # coefficients, controls, and baseline time terms (Gelman et al. 2008).
+        target_std = _safe_target_std(observed[target_column].to_numpy(dtype=np.float64))
 
         anchor_priors = dict(getattr(model_spec, "anchor_priors", {}) or {})
 
@@ -399,77 +566,183 @@ class PyMCEngine:
         control_centered_arrays: dict[str, NDArray[np.float64]] = {}
         for control_column in control_columns:
             values = data[control_column].to_numpy(dtype=np.float64)
-            mean = float(values.mean())
-            std = float(values.std())
+            observed_values = values[observed_positions]
+            mean = float(observed_values.mean())
+            std = float(observed_values.std())
             control_means[control_column] = mean
             control_stds[control_column] = std
             control_centered_arrays[control_column] = _apply_control_centering(values, mean, std)
 
+        resolved_invariant: set[str] = set()
+
         with pm.Model(coords=coords) as model:
             intercept = pm.Normal(
                 "intercept",
-                mu=float(data[target_column].mean()),
+                mu=float(observed[target_column].mean()),
                 sigma=target_std * 2.0,
             )
             mu = intercept
 
+            if trend_vec is not None:
+                trend_data = pm.Data(_TREND_DATA_NAME, trend_vec, dims=_TIME_COORD_NAME)
+                beta_trend = pm.Normal("baseline__trend", mu=0.0, sigma=target_std)
+                mu = mu + beta_trend * trend_data
+
+            if fourier_mat is not None:
+                fourier_data = pm.Data(
+                    _FOURIER_DATA_NAME,
+                    fourier_mat,
+                    dims=(_TIME_COORD_NAME, _FOURIER_COORD_NAME),
+                )
+                beta_fourier = pm.Normal(
+                    "baseline__fourier",
+                    mu=0.0,
+                    sigma=target_std,
+                    dims=_FOURIER_COORD_NAME,
+                )
+                mu = mu + pt.dot(fourier_data, beta_fourier)
+
             for channel in channels:
                 spend_array = data[channel.name].to_numpy(dtype=np.float64)
+                observed_spend = spend_array[observed_positions]
                 spend_data = pm.Data(
                     f"{_CHANNEL_DATA_PREFIX}{channel.name}",
                     spend_array,
                     dims=_TIME_COORD_NAME,
                 )
-                priors = default_priors_for_category(channel.category)
+                priors = _resolve_channel_priors(model_spec, channel)
+                adstock_family = getattr(channel, "adstock_family", "geometric")
+                is_invariant = _is_spend_invariant(channel.name, observed_spend, explicit_invariant)
+                if is_invariant:
+                    resolved_invariant.add(channel.name)
 
-                # --- adstock half-life ---
-                ap_hl = anchor_priors.get(f"channel.{channel.name}.half_life")
-                if ap_hl is not None:
-                    mu_hl, sigma_hl = _blend_lognormal(
-                        priors.half_life_mu, priors.half_life_sigma,
-                        ap_hl.mean, ap_hl.sd, ap_hl.weight,
-                    )
+                # --- adstock (FR-3.1, FR-3.2, FR-3.4) ---
+                if adstock_family == "geometric":
+                    if is_invariant:
+                        # Prior-only treatment (FR-3.2 / adstock_and_saturation.md §7.5):
+                        # fix adstock at prior median; do not sample unidentifiable
+                        # carryover parameters from constant spend.
+                        decay: Any = float(0.5 ** (1.0 / math.exp(priors.half_life_mu)))
+                    else:
+                        ap_hl = anchor_priors.get(f"channel.{channel.name}.half_life")
+                        if ap_hl is not None:
+                            mu_hl, sigma_hl = _blend_lognormal(
+                                priors.half_life_mu,
+                                priors.half_life_sigma,
+                                ap_hl.mean,
+                                ap_hl.sd,
+                                ap_hl.weight,
+                            )
+                        else:
+                            mu_hl, sigma_hl = priors.half_life_mu, priors.half_life_sigma
+                        half_life = pm.LogNormal(
+                            f"channel__{channel.name}__half_life",
+                            mu=mu_hl,
+                            sigma=sigma_hl,
+                        )
+                        decay = pm.Deterministic(
+                            f"channel__{channel.name}__decay",
+                            pt.power(0.5, 1.0 / half_life),
+                        )
+                    adstocked = _geometric_adstock_tensor(pytensor, pt, spend_data, decay)
+                elif adstock_family == "weibull":
+                    # Weibull CDF adstock (Jin et al. 2017 §3;
+                    # docs/references/adstock_and_saturation.md §2.2).
+                    # Scale prior median is calibrated so the implied CDF
+                    # half-life at shape=2 matches the channel's half-life prior.
+                    mu_scale_default = _weibull_scale_prior_mu(priors.half_life_mu)
+                    if is_invariant:
+                        w_shape: Any = math.exp(_WEIBULL_SHAPE_PRIOR_MU)
+                        w_scale: Any = math.exp(mu_scale_default)
+                    else:
+                        ap_shape = anchor_priors.get(f"channel.{channel.name}.weibull_shape")
+                        if ap_shape is not None:
+                            mu_sh, sigma_sh = _blend_lognormal(
+                                _WEIBULL_SHAPE_PRIOR_MU,
+                                _WEIBULL_SHAPE_PRIOR_SIGMA,
+                                ap_shape.mean,
+                                ap_shape.sd,
+                                ap_shape.weight,
+                            )
+                        else:
+                            mu_sh, sigma_sh = (
+                                _WEIBULL_SHAPE_PRIOR_MU,
+                                _WEIBULL_SHAPE_PRIOR_SIGMA,
+                            )
+                        w_shape = pm.LogNormal(
+                            f"channel__{channel.name}__weibull_shape",
+                            mu=mu_sh,
+                            sigma=sigma_sh,
+                        )
+                        ap_scale = anchor_priors.get(f"channel.{channel.name}.weibull_scale")
+                        if ap_scale is not None:
+                            mu_sc, sigma_sc = _blend_lognormal(
+                                mu_scale_default,
+                                priors.half_life_sigma,
+                                ap_scale.mean,
+                                ap_scale.sd,
+                                ap_scale.weight,
+                            )
+                        else:
+                            mu_sc, sigma_sc = mu_scale_default, priors.half_life_sigma
+                        w_scale = pm.LogNormal(
+                            f"channel__{channel.name}__weibull_scale",
+                            mu=mu_sc,
+                            sigma=sigma_sc,
+                        )
+                        pm.Deterministic(
+                            f"channel__{channel.name}__half_life",
+                            w_scale * pt.power(math.log(2.0), 1.0 / w_shape),
+                        )
+                    adstocked = _weibull_cdf_adstock_tensor(pt, spend_data, w_shape, w_scale)
                 else:
-                    mu_hl, sigma_hl = priors.half_life_mu, priors.half_life_sigma
-                half_life = pm.LogNormal(
-                    f"channel__{channel.name}__half_life", mu=mu_hl, sigma=sigma_hl,
-                )
-
-                decay = pm.Deterministic(
-                    f"channel__{channel.name}__decay",
-                    pt.power(0.5, 1.0 / half_life),
-                )
-                adstocked = _geometric_adstock_tensor(pytensor, pt, spend_data, decay)
-
-                # --- Hill EC50 ---
-                # The prior centre uses the training-data spend median so the
-                # prior is on the same scale as the observed channel.
-                # Forecasts use this same prior — saturation is identifiable
-                # from data, not re-derived from the future plan.
-                ap_ec50 = anchor_priors.get(f"channel.{channel.name}.ec50")
-                if ap_ec50 is not None:
-                    mu_ec50, sigma_ec50 = _blend_lognormal(
-                        _log_positive_median(spend_array), 1.0,
-                        ap_ec50.mean, ap_ec50.sd, ap_ec50.weight,
+                    valid = ", ".join(_SUPPORTED_ADSTOCK_FAMILIES)
+                    raise ValueError(
+                        f"Unknown adstock_family {adstock_family!r} for channel "
+                        f"{channel.name!r}; expected one of: {valid}"
                     )
-                else:
-                    mu_ec50, sigma_ec50 = _log_positive_median(spend_array), 1.0
-                ec50 = pm.LogNormal(
-                    f"channel__{channel.name}__ec50", mu=mu_ec50, sigma=sigma_ec50,
-                )
 
-                # --- Hill slope ---
-                ap_slope = anchor_priors.get(f"channel.{channel.name}.slope")
-                if ap_slope is not None:
-                    mu_slope, sigma_slope = _blend_lognormal(
-                        priors.hill_alpha_mu, priors.hill_alpha_sigma,
-                        ap_slope.mean, ap_slope.sd, ap_slope.weight,
-                    )
+                # --- Hill saturation (FR-3.1, FR-3.2) ---
+                mu_ec50_default = _log_positive_median(observed_spend)
+                if is_invariant:
+                    # Fix Hill EC50 and slope at prior medians when spend does
+                    # not vary enough to identify curvature from data (FR-3.2).
+                    ec50: Any = math.exp(mu_ec50_default)
+                    slope: Any = math.exp(priors.hill_alpha_mu)
                 else:
-                    mu_slope, sigma_slope = priors.hill_alpha_mu, priors.hill_alpha_sigma
-                slope = pm.LogNormal(
-                    f"channel__{channel.name}__slope", mu=mu_slope, sigma=sigma_slope,
-                )
+                    ap_ec50 = anchor_priors.get(f"channel.{channel.name}.ec50")
+                    if ap_ec50 is not None:
+                        mu_ec50, sigma_ec50 = _blend_lognormal(
+                            mu_ec50_default,
+                            1.0,
+                            ap_ec50.mean,
+                            ap_ec50.sd,
+                            ap_ec50.weight,
+                        )
+                    else:
+                        mu_ec50, sigma_ec50 = mu_ec50_default, 1.0
+                    ec50 = pm.LogNormal(
+                        f"channel__{channel.name}__ec50",
+                        mu=mu_ec50,
+                        sigma=sigma_ec50,
+                    )
+
+                    ap_slope = anchor_priors.get(f"channel.{channel.name}.slope")
+                    if ap_slope is not None:
+                        mu_slope, sigma_slope = _blend_lognormal(
+                            priors.hill_alpha_mu,
+                            priors.hill_alpha_sigma,
+                            ap_slope.mean,
+                            ap_slope.sd,
+                            ap_slope.weight,
+                        )
+                    else:
+                        mu_slope, sigma_slope = priors.hill_alpha_mu, priors.hill_alpha_sigma
+                    slope = pm.LogNormal(
+                        f"channel__{channel.name}__slope",
+                        mu=mu_slope,
+                        sigma=sigma_slope,
+                    )
 
                 saturated = _hill_saturation_tensor(pt, adstocked, ec50, slope)
 
@@ -477,7 +750,6 @@ class PyMCEngine:
                 coefficient = _coefficient_prior(
                     pm=pm,
                     name=f"channel__{channel.name}__coefficient",
-                    lift_prior=lift_test_priors.get(channel.name),
                     anchor_prior=anchor_priors.get(f"channel.{channel.name}.coefficient"),
                     default_sigma=target_std,
                 )
@@ -488,29 +760,65 @@ class PyMCEngine:
                 )
                 mu = mu + contribution
 
+                # --- lift-test calibration on implied ROI (FR-1.3, FR-3.3) ---
+                # Calibrate total_contribution / total_spend directly in ROI
+                # units rather than placing an ROI-scale prior on ``coefficient``
+                # (which is in weekly target units).
+                lift_prior = lift_test_priors.get(channel.name)
+                if lift_prior is not None:
+                    # Full contiguous input window for both numerator and
+                    # denominator, matching the reported aggregate ROI.
+                    total_spend = float(np.sum(spend_array))
+                    implied_roi = pt.sum(contribution) / total_spend
+                    _add_lift_test_calibration(
+                        pm=pm,
+                        name=f"lift_test__{channel.name}",
+                        implied_roi=implied_roi,
+                        lift_prior=lift_prior,
+                    )
+
             for control_column in control_columns:
                 control_data = pm.Data(
                     f"{_CONTROL_DATA_PREFIX}{control_column}",
                     control_centered_arrays[control_column],
                     dims=_TIME_COORD_NAME,
                 )
-                beta = pm.Normal(f"control__{control_column}__coefficient", mu=0.0, sigma=1.0)
+                beta = _control_coefficient_prior(
+                    pm=pm,
+                    name=f"control__{control_column}__coefficient",
+                    target_std=target_std,
+                )
                 mu = mu + beta * control_data
 
-            sigma = pm.HalfNormal("sigma", sigma=float(data[target_column].std() or 1.0))
+            sigma = pm.HalfNormal("sigma", sigma=target_std)
+            # The likelihood covers only the observed periods. ``obs_index``
+            # picks them out of the full-timeline mean; forecasts reset it to
+            # every period of the new plan.
+            obs_index = pm.Data(_OBS_INDEX_DATA_NAME, observed_positions)
             target_data = pm.Data(
                 _TARGET_DATA_NAME,
-                data[target_column].to_numpy(dtype=np.float64),
-                dims=_TIME_COORD_NAME,
+                data[target_column].to_numpy(dtype=np.float64)[observed_positions],
+            )
+            mu_tensor = pt.as_tensor_variable(mu)
+            mu_observed = (
+                pt.alloc(mu_tensor, obs_index.shape[0])
+                if mu_tensor.ndim == 0
+                else mu_tensor[obs_index]
             )
             pm.Normal(
                 "target",
-                mu=mu,
+                mu=mu_observed,
                 sigma=sigma,
                 observed=target_data,
-                dims=_TIME_COORD_NAME,
             )
-        return model, control_means, control_stds
+        return (
+            model,
+            control_means,
+            control_stds,
+            train_start_ts,
+            train_time_scale,
+            frozenset(resolved_invariant),
+        )
 
 
 def runtime_settings(runtime_mode: str) -> RuntimeSettings:
@@ -534,8 +842,28 @@ def summarize_inference_data(
     data: pd.DataFrame,
     target_column: str,
     date_column: str | None,
+    *,
+    spend_invariant_channels: frozenset[str] | set[str] | None = None,
+    observed_mask: NDArray[np.bool_] | None = None,
 ) -> PosteriorSummary:
-    """Create a ``PosteriorSummary`` from PyMC / ArviZ inference data."""
+    """Create a ``PosteriorSummary`` from PyMC / ArviZ inference data.
+
+    Args:
+        idata: ArviZ ``InferenceData`` from ``pm.sample``.
+        model_spec: The ``ModelSpec`` that was fit.
+        data: The full input window the model graph spans (training and any
+            holdout rows). Contributions and spend are both summed over it, so
+            aggregate ROI pairs modelled contribution with spend from the same
+            dates.
+        target_column: Target column name.
+        date_column: Date column name, if any.
+        spend_invariant_channels: Channels fit with prior-only adstock and
+            saturation (FR-3.2).
+        observed_mask: Rows whose targets entered the fit (``None``: all
+            rows). Spend bounds used for extrapolation warnings and the
+            spend-invariance flag come from these rows only: the model never
+            saw outcomes at holdout-only spend levels.
+    """
     _, az, _, _ = _require_pymc_stack()
     posterior = idata.posterior
     az_summary = az.summary(idata, hdi_prob=INTERVAL_MASS)
@@ -563,7 +891,14 @@ def summarize_inference_data(
             )
         )
 
-    channel_contributions = _channel_contribution_summaries(posterior, model_spec, data, az)
+    channel_contributions = _channel_contribution_summaries(
+        posterior,
+        model_spec,
+        data,
+        az,
+        spend_invariant_channels=spend_invariant_channels,
+        observed_mask=observed_mask,
+    )
     convergence = _convergence_summary(az_summary, idata)
     predictive = _in_sample_predictive_summary(idata, data, date_column, az)
     return PosteriorSummary(
@@ -607,6 +942,305 @@ def _validate_columns(model_spec: Any, data: pd.DataFrame, target_column: str) -
         raise ValueError(f"data is missing columns required by ModelSpec: {missing}")
 
 
+def _validate_model_spec(model_spec: Any) -> None:
+    """Validate engine-supported ``ModelSpec`` fields before importing PyMC."""
+    for channel in getattr(model_spec, "channels", []):
+        family = getattr(channel, "adstock_family", "geometric")
+        if family not in _SUPPORTED_ADSTOCK_FAMILIES:
+            valid = ", ".join(_SUPPORTED_ADSTOCK_FAMILIES)
+            raise ValueError(
+                f"Unknown adstock_family {family!r} for channel {channel.name!r}; "
+                f"expected one of: {valid}"
+            )
+
+    seasonality = getattr(model_spec, "seasonality", None)
+    if seasonality is not None:
+        if seasonality.fourier_order < 0:
+            raise ValueError(
+                f"SeasonalitySpec.fourier_order must be >= 0; got {seasonality.fourier_order!r}"
+            )
+        if seasonality.period_weeks <= 0:
+            raise ValueError(
+                f"SeasonalitySpec.period_weeks must be > 0; got {seasonality.period_weeks!r}"
+            )
+
+
+def _validate_lift_test_spend(model_spec: Any, data: pd.DataFrame) -> None:
+    """Reject lift-test calibration on channels with zero spend in the input window.
+
+    The model-implied ROI used for calibration is
+    ``sum(contribution) / sum(spend)`` over the full input window (training
+    and holdout rows), so the zero-spend check covers the same window.
+    """
+    lift_test_priors = dict(getattr(model_spec, "lift_test_priors", {}) or {})
+    for channel_name in lift_test_priors:
+        if channel_name not in data.columns:
+            continue
+        total_spend = float(data[channel_name].to_numpy(dtype=np.float64).sum())
+        if total_spend <= 0.0:
+            raise ValueError(
+                f"Cannot apply lift-test calibration to channel {channel_name!r}: "
+                "total spend in the input window is zero."
+            )
+
+
+def _holdout_mask(
+    data: pd.DataFrame,
+    date_column: str | None,
+    holdout_config: Any,
+) -> NDArray[np.bool_]:
+    """Return a boolean mask marking the rows inside the holdout window.
+
+    Rows with dates in ``[start_date, end_date]`` (inclusive) are holdout
+    rows (FR-5.4).
+
+    Raises:
+        ValueError: If the date column is absent, the window is inverted, or
+            the window matches no rows or every row.
+    """
+    if not date_column or date_column not in data.columns:
+        raise ValueError("HoldoutConfig requires ModelSpec.date_column to be present in data.")
+    start = pd.to_datetime(holdout_config.start_date)
+    end = pd.to_datetime(holdout_config.end_date)
+    if end < start:
+        raise ValueError(
+            f"HoldoutConfig end_date ({holdout_config.end_date!r}) is before "
+            f"start_date ({holdout_config.start_date!r})."
+        )
+    dates = pd.to_datetime(data[date_column])
+    mask: NDArray[np.bool_] = np.asarray((dates >= start) & (dates <= end), dtype=bool)
+    n_holdout = int(mask.sum())
+    if n_holdout == 0:
+        raise ValueError(
+            f"HoldoutConfig [{holdout_config.start_date}, {holdout_config.end_date}] "
+            "matched 0 rows in data."
+        )
+    if n_holdout == len(data):
+        raise ValueError(
+            f"HoldoutConfig [{holdout_config.start_date}, {holdout_config.end_date}] "
+            "excluded every row; at least one training observation is required."
+        )
+    return mask
+
+
+def _observed_mask(
+    data: pd.DataFrame,
+    date_column: str | None,
+    holdout_config: Any | None,
+) -> NDArray[np.bool_]:
+    """Rows whose target enters the likelihood: everything outside the holdout."""
+    if holdout_config is None:
+        return np.ones(len(data), dtype=bool)
+    return ~_holdout_mask(data, date_column, holdout_config)
+
+
+class IncompatiblePosteriorError(ValueError):
+    """A saved posterior does not match the model graph rebuilt from its config."""
+
+
+def _check_posterior_matches_model(
+    idata: Any,
+    model: Any,
+    *,
+    n_periods: int,
+    run_dir: Path,
+) -> None:
+    """Reject a saved posterior that the rebuilt model graph cannot use as-is.
+
+    ``load_posterior`` rebuilds the graph with the current code. If a run was
+    fit with a different model structure (an older Wanamaker version, or a
+    config edited after fitting), ``pm.sample_posterior_predictive`` would
+    fill any parameter absent from the trace by drawing from its prior, and
+    the run's forecasts would change without warning. Refuse instead.
+
+    Raises:
+        IncompatiblePosteriorError: If the graph has free parameters missing
+            from the posterior, the posterior has variables the graph does
+            not define, or the fitted timeline length differs.
+    """
+    free = {rv.name for rv in model.free_RVs}
+    known = free | {d.name for d in model.deterministics}
+    saved = set(idata.posterior.data_vars)
+    missing = sorted(free - saved)
+    unexpected = sorted(saved - known)
+    saved_periods = idata.posterior.sizes.get(_TIME_COORD_NAME)
+    problems: list[str] = []
+    if missing:
+        problems.append(f"parameters the model needs but the run does not have: {missing}")
+    if unexpected:
+        problems.append(f"saved variables the model no longer defines: {unexpected}")
+    if saved_periods is not None and int(saved_periods) != n_periods:
+        problems.append(
+            f"the run covers {int(saved_periods)} periods but the model is built over {n_periods}"
+        )
+    if problems:
+        raise IncompatiblePosteriorError(
+            f"The saved posterior in {run_dir} does not match the model this version of "
+            "Wanamaker builds from the run's config ("
+            + "; ".join(problems)
+            + "). This usually means the run was fit by an earlier version or its config "
+            "was edited afterwards. Its saved summary and reports are still valid, but "
+            "forecasts from it would not be. Re-run 'wanamaker fit' to forecast from it."
+        )
+
+
+def _resolve_channel_priors(model_spec: Any, channel: Any) -> ChannelPriors:
+    """Return ``ModelSpec.channel_priors`` override if present, else taxonomy default."""
+    overrides: dict[str, ChannelPriors] = dict(getattr(model_spec, "channel_priors", None) or {})
+    if channel.name in overrides:
+        return overrides[channel.name]
+    return default_priors_for_category(channel.category)
+
+
+def _is_spend_invariant(
+    channel_name: str,
+    spend: NDArray[np.float64],
+    explicit_invariant_channels: set[str] | frozenset[str],
+    cv_threshold: float = SPEND_INVARIANT_CV_THRESHOLD,
+) -> bool:
+    """Determine whether a channel's spend lacks variation to learn saturation (FR-3.2).
+
+    A channel is spend-invariant if it is named in
+    ``ModelSpec.spend_invariant_channels``, has strictly constant or all-zero
+    spend, or has a coefficient of variation strictly below ``cv_threshold``.
+
+    Reference: FR-3.2 and ``docs/references/adstock_and_saturation.md`` §7.5.
+    """
+    if channel_name in explicit_invariant_channels:
+        return True
+    if spend.size == 0:
+        return True
+    mean_abs = float(abs(np.mean(spend)))
+    std = float(np.std(spend))
+    if mean_abs == 0.0 or std == 0.0:
+        return True
+    return (std / mean_abs) < cv_threshold
+
+
+def _weibull_scale_prior_mu(half_life_mu: float) -> float:
+    """Return log-scale prior median for Weibull CDF scale matching a half-life.
+
+    For Weibull CDF lag weights ``exp(-(lag / scale) ** shape)``, the half-life
+    ``h`` satisfies ``exp(-(h / scale) ** shape) = 0.5``, so
+    ``scale = h / (ln 2) ** (1 / shape)``. At the default prior median
+    ``shape = 2``, ``log(scale) = log(h) - 0.5 * log(ln 2)``.
+
+    Reference: Jin et al. (2017) §3; ``docs/references/adstock_and_saturation.md`` §2.2.
+    """
+    return half_life_mu - 0.5 * math.log(math.log(2.0))
+
+
+def _training_time_grid(
+    data: pd.DataFrame,
+    date_column: str | None,
+    *,
+    observed_mask: NDArray[np.bool_] | None = None,
+) -> tuple[NDArray[np.float64], pd.Timestamp | None, float]:
+    """Compute the elapsed-week time grid for baseline trend and Fourier seasonality.
+
+    The origin (``t0``) and span are taken from the training rows
+    (``observed_mask``; all rows when ``None``). Elapsed weeks are then
+    evaluated at every row's actual date, so holdout rows before the first
+    training row get negative values. Forecasts reuse the same origin and
+    span, which keeps the prior on weekly trend fixed when a holdout boundary
+    moves.
+
+    Returns:
+        ``(weeks_for_every_row, t0, span_in_weeks)``; ``span >= 1``.
+    """
+    n = len(data)
+    if n == 0:
+        return np.zeros(0, dtype=np.float64), None, 1.0
+    if observed_mask is None:
+        observed_mask = np.ones(n, dtype=bool)
+    observed_positions = np.flatnonzero(observed_mask)
+    first, last = int(observed_positions[0]), int(observed_positions[-1])
+    if date_column and date_column in data.columns:
+        try:
+            dates = pd.to_datetime(data[date_column])
+            t0 = pd.Timestamp(dates.iloc[first])
+            weeks: NDArray[np.float64] = np.asarray(
+                (dates - t0) / pd.Timedelta(days=7), dtype=np.float64
+            )
+            span = max(float(weeks[last] - weeks[first]), 1.0)
+            return weeks, t0, span
+        except (ValueError, TypeError):
+            pass
+    fallback_weeks: NDArray[np.float64] = np.arange(n, dtype=np.float64) - first
+    span = max(float(last - first), 1.0)
+    return fallback_weeks, None, span
+
+
+def _period_labels(data: pd.DataFrame, date_column: str | None) -> list[str] | None:
+    """Period labels for every row of the input window, or ``None`` without dates."""
+    if date_column and date_column in data.columns:
+        return data[date_column].astype(str).tolist()
+    return None
+
+
+def _forecast_time_weeks(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> NDArray[np.float64]:
+    """Compute elapsed-week positions for ``new_data`` relative to training start."""
+    n_new = len(new_data)
+    date_candidates = [c for c in (raw.date_column, "period") if c and c in new_data.columns]
+    if raw.train_start_timestamp is not None:
+        for col in date_candidates:
+            try:
+                dates = pd.to_datetime(new_data[col])
+                return np.asarray(
+                    (dates - raw.train_start_timestamp) / pd.Timedelta(days=7),
+                    dtype=np.float64,
+                )
+            except (ValueError, TypeError):
+                continue
+    start = _last_fitted_week(raw) + 1.0
+    return np.asarray(start + np.arange(n_new, dtype=np.float64), dtype=np.float64)
+
+
+def _last_fitted_week(raw: PyMCRawPosterior) -> float:
+    """Elapsed week of the last fitted period on the fitted time grid.
+
+    The grid's origin is the first training date, which may follow leading
+    holdout rows, so the row count alone does not locate the last period.
+    Undated forecast plans continue one week after this value.
+    """
+    if raw.train_start_timestamp is not None and raw.period_labels:
+        try:
+            last = pd.Timestamp(raw.period_labels[-1])
+            return float((last - raw.train_start_timestamp) / pd.Timedelta(days=7))
+        except (ValueError, TypeError):
+            pass
+    return float(raw.n_train_periods - 1)
+
+
+def _build_time_features(
+    time_weeks: NDArray[np.float64],
+    seasonality: Any,
+    time_scale: float,
+) -> tuple[NDArray[np.float64] | None, NDArray[np.float64] | None]:
+    """Build centered linear-trend and Fourier seasonality design matrices.
+
+    Follows the standard Prophet / Bayesian time-series Fourier formulation
+    (Taylor & Letham, 2018): pairs of ``sin(2πk t / P)`` and
+    ``cos(2πk t / P)`` for ``k = 1..fourier_order``.
+    """
+    trend_vec: NDArray[np.float64] | None = None
+    if getattr(seasonality, "include_trend", False):
+        scale = max(float(time_scale), 1.0)
+        trend_vec = (time_weeks / scale) - 0.5
+
+    fourier_mat: NDArray[np.float64] | None = None
+    order = int(getattr(seasonality, "fourier_order", 0))
+    period = float(getattr(seasonality, "period_weeks", 365.25 / 7.0))
+    if order > 0:
+        cols: list[NDArray[np.float64]] = []
+        for k in range(1, order + 1):
+            angle = 2.0 * math.pi * k * time_weeks / period
+            cols.append(np.sin(angle))
+            cols.append(np.cos(angle))
+        fourier_mat = np.column_stack(cols).astype(np.float64)
+    return trend_vec, fourier_mat
+
+
 def _as_pymc_raw(posterior: Posterior) -> PyMCRawPosterior:
     raw = posterior.raw
     if not isinstance(raw, PyMCRawPosterior):
@@ -628,9 +1262,7 @@ def _validate_new_data(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> None:
     required = [channel.name for channel in channels] + list(control_columns)
     missing = [column for column in required if column not in new_data.columns]
     if missing:
-        raise ValueError(
-            f"new_data is missing columns required by the fitted ModelSpec: {missing}"
-        )
+        raise ValueError(f"new_data is missing columns required by the fitted ModelSpec: {missing}")
     for column in required:
         if new_data[column].isna().any():
             raise ValueError(f"new_data has missing values in column {column!r}")
@@ -692,11 +1324,47 @@ def _geometric_adstock_tensor(pytensor: Any, pt: Any, spend: Any, decay: Any) ->
     return result
 
 
+def _weibull_cdf_adstock_tensor(pt: Any, spend: Any, shape: Any, scale: Any) -> Any:
+    """Weibull CDF adstock as a dynamic lower-triangular convolution in PyTensor.
+
+    Matches ``wanamaker.transforms.adstock.weibull_adstock(..., variant="cdf")``
+    exact lag weights ``w_k = exp(-(k / scale) ** shape)`` for ``k >= 0``
+    without truncation, and adapts automatically to variable-length ``pm.Data``
+    containers during posterior predictive forecasting.
+
+    ``lag == 0`` is masked before calling ``pt.power`` so PyTensor never
+    differentiates ``0 ** shape`` with respect to ``shape``.
+
+    Reference: Jin et al. (2017) §3; ``docs/references/adstock_and_saturation.md`` §2.2.
+    """
+    spend_tensor = pt.as_tensor_variable(spend, dtype="float64")
+    n = spend_tensor.shape[0]
+    idx = pt.arange(n)
+    lag_matrix = idx[:, None] - idx[None, :]
+    safe_lags = pt.maximum(lag_matrix, 1).astype("float64")
+    raw_weights = pt.exp(-pt.power(safe_lags / scale, shape))
+    weights = pt.where(
+        pt.eq(lag_matrix, 0),
+        1.0,
+        pt.where(lag_matrix > 0, raw_weights, 0.0),
+    )
+    return pt.dot(weights, spend_tensor)
+
+
 def _hill_saturation_tensor(pt: Any, spend: Any, ec50: Any, slope: Any) -> Any:
-    positive_spend = pt.maximum(spend, 0.0)
-    numerator = pt.power(positive_spend, slope)
-    denominator = numerator + pt.power(ec50, slope) + 1e-12
-    return numerator / denominator
+    """Log-space Hill saturation matching ``wanamaker.transforms.saturation.hill_saturation``.
+
+    Computes ``S(x) = sigmoid(slope * (log(x) - log(ec50)))`` for ``x > 0``
+    and ``0`` for ``x <= 0``, avoiding float64 overflow from ``x ** slope``
+    and keeping gradients finite at ``x == 0``.
+
+    Reference: Jin et al. (2017) §4; ``docs/references/adstock_and_saturation.md`` §3.1, §7.1.
+    """
+    positive = spend > 0.0
+    safe_spend = pt.where(positive, spend, 1.0)
+    safe_ec50 = pt.maximum(ec50, 1e-12)
+    log_ratio = slope * (pt.log(safe_spend) - pt.log(safe_ec50))
+    return pt.where(positive, pt.sigmoid(log_ratio), 0.0)
 
 
 def _blend_lognormal(
@@ -741,34 +1409,93 @@ def _blend_lognormal(
 def _coefficient_prior(
     pm: Any,
     name: str,
-    lift_prior: Any | None,
     anchor_prior: Any | None,
     default_sigma: float,
 ) -> Any:
-    """Return the channel coefficient prior.
+    """Return the channel coefficient prior in target-units-per-period scale.
 
-    Priority (highest to lowest):
-    1. Lift-test prior — explicit informative ROI constraint from an experiment.
-    2. Anchor prior — mixture of default and previous posterior (FR-4.4).
-    3. Default HalfNormal — uninformative, first-run baseline.
+    Implements FR-4.4 marginal posterior anchoring for channel coefficients:
+    - ``anchor_prior is None`` or ``weight <= 0``: unanchored
+      ``HalfNormal(sigma=default_sigma)``.
+    - ``weight >= 1``: ``TruncatedNormal(mu=prev_mean, sigma=prev_sd, lower=0)``.
+    - ``0 < weight < 1``: exact two-component ``pm.Mixture`` combining
+      ``(1 - w) * HalfNormal(sigma=default_sigma)`` with
+      ``w * TruncatedNormal(mu=prev_mean, sigma=prev_sd, lower=0)``.
+
+    Lift-test calibration is applied separately in ROI units via
+    ``_add_lift_test_calibration`` so ROI constraints are never confused with
+    target-scale channel coefficients.
+
+    Reference: BRD/PRD FR-4.4; ``docs/references/adstock_and_saturation.md`` §7.4.
     """
-    if lift_prior is not None:
-        return pm.TruncatedNormal(
-            name,
-            mu=float(lift_prior.mean_roi),
-            sigma=float(lift_prior.sd_roi),
-            lower=0.0,
-        )
     if anchor_prior is not None:
-        # Blend: default HalfNormal has effective mu=0; anchored component pulls
-        # toward the previous posterior mean with weight w.
         w = float(anchor_prior.weight)
-        blended_mu = w * float(anchor_prior.mean)
-        blended_sigma = max(
-            (1.0 - w) * default_sigma + w * float(anchor_prior.sd), 1e-6
-        )
-        return pm.TruncatedNormal(name, mu=blended_mu, sigma=blended_sigma, lower=0.0)
+        prev_mu = max(float(anchor_prior.mean), 0.0)
+        prev_sd = max(float(anchor_prior.sd), 1e-6)
+        if w >= 1.0:
+            return pm.TruncatedNormal(name, mu=prev_mu, sigma=prev_sd, lower=0.0)
+        if w > 0.0:
+            # Use TruncatedNormal(mu=0, lower=0) for the default component
+            # (mathematically identical to HalfNormal(sigma=default_sigma)) so
+            # both mixture components share the exact same support and default
+            # positivity transform in PyMC — avoiding MixtureTransformWarning
+            # and untransformed NUTS rejections at coefficient < 0.
+            return pm.Mixture(
+                name,
+                w=[1.0 - w, w],
+                comp_dists=[
+                    pm.TruncatedNormal.dist(mu=0.0, sigma=default_sigma, lower=0.0),
+                    pm.TruncatedNormal.dist(mu=prev_mu, sigma=prev_sd, lower=0.0),
+                ],
+            )
     return pm.HalfNormal(name, sigma=default_sigma)
+
+
+def _add_lift_test_calibration(
+    pm: Any,
+    name: str,
+    implied_roi: Any,
+    lift_prior: Any,
+) -> Any:
+    """Attach a Gaussian ROI calibration observation from a lift test (FR-1.3, FR-3.3).
+
+    Places ``Normal(mu=implied_roi, sigma=lift_prior.sd_roi, observed=lift_prior.mean_roi)``
+    on the model-implied channel ROI ``sum(contribution) / sum(spend)``. This
+    operates in exact dimensionless ROI units regardless of spend or target
+    scale and leaves adstock and saturation priors untouched.
+
+    Reference: Jin et al. (2017); Meridian / PyMC-Marketing lift-test
+    calibration; BRD/PRD FR-1.3 and FR-3.3.
+    """
+    return pm.Normal(
+        name,
+        mu=implied_roi,
+        sigma=float(lift_prior.sd_roi),
+        observed=float(lift_prior.mean_roi),
+    )
+
+
+def _control_coefficient_prior(pm: Any, name: str, target_std: float) -> Any:
+    """Weakly informative Normal prior for a standardized control predictor.
+
+    Controls are z-scored to mean 0, std 1 while the target stays in raw units,
+    so the prior scale must be proportional to ``target_std`` (Gelman et al.
+    2008) rather than unit scale.
+    """
+    return pm.Normal(name, mu=0.0, sigma=float(target_std))
+
+
+def _safe_target_std(values: NDArray[np.float64]) -> float:
+    """Return a finite, strictly positive target scale (safe for 1-row or constant targets)."""
+    if values.size == 0:
+        return 1.0
+    std = float(np.std(values, ddof=1)) if values.size > 1 else 0.0
+    if math.isfinite(std) and std > 0.0:
+        return std
+    mean_abs = float(abs(np.mean(values)))
+    if math.isfinite(mean_abs) and mean_abs > 0.0:
+        return mean_abs
+    return 1.0
 
 
 def _log_positive_median(values: NDArray[np.float64]) -> float:
@@ -782,8 +1509,16 @@ def _channel_contribution_summaries(
     model_spec: Any,
     data: pd.DataFrame,
     az: Any,
+    *,
+    spend_invariant_channels: frozenset[str] | set[str] | None = None,
+    observed_mask: NDArray[np.bool_] | None = None,
 ) -> list[ChannelContributionSummary]:
     channels = list(getattr(model_spec, "channels", []))
+    explicit_invariant = (
+        set(spend_invariant_channels)
+        if spend_invariant_channels is not None
+        else set(getattr(model_spec, "spend_invariant_channels", set()) or set())
+    )
     totals_by_channel: dict[str, NDArray[np.float64]] = {}
     mean_totals = []
     for channel in channels:
@@ -803,7 +1538,10 @@ def _channel_contribution_summaries(
         if totals is None:
             continue
         hdi_low, hdi_high = _hdi_1d(totals, az)
+        # Totals and ROI: full input window. Spend bounds and invariance: rows
+        # whose targets entered the fit.
         spend = data[channel.name].to_numpy(dtype=np.float64)
+        fitted_spend = spend if observed_mask is None else spend[observed_mask]
         total_spend = float(np.sum(spend))
         roi_samples = totals / total_spend if total_spend > 0 else np.zeros_like(totals)
         roi_hdi_low, roi_hdi_high = _hdi_1d(roi_samples, az)
@@ -819,9 +1557,9 @@ def _channel_contribution_summaries(
                 roi_mean=float(np.mean(roi_samples)),
                 roi_hdi_low=float(roi_hdi_low),
                 roi_hdi_high=float(roi_hdi_high),
-                observed_spend_min=float(np.min(spend)) if spend.size else 0.0,
-                observed_spend_max=float(np.max(spend)) if spend.size else 0.0,
-                spend_invariant=bool(np.std(spend) == 0.0),
+                observed_spend_min=float(np.min(fitted_spend)) if fitted_spend.size else 0.0,
+                observed_spend_max=float(np.max(fitted_spend)) if fitted_spend.size else 0.0,
+                spend_invariant=_is_spend_invariant(channel.name, fitted_spend, explicit_invariant),
             )
         )
     return out
@@ -869,6 +1607,23 @@ def _in_sample_predictive_summary(
         hdi_high=hdi[:, 1].tolist(),
         interval_mass=INTERVAL_MASS,
         draws=target.tolist(),
+    )
+
+
+def _predictive_summary(
+    draws: NDArray[np.float64],
+    periods: list[str],
+    az: Any,
+) -> PredictiveSummary:
+    """Build a ``PredictiveSummary`` from a ``(n_draws, n_periods)`` array."""
+    hdi = _hdi_2d(draws, az)
+    return PredictiveSummary(
+        periods=periods,
+        mean=draws.mean(axis=0).tolist(),
+        hdi_low=hdi[:, 0].tolist(),
+        hdi_high=hdi[:, 1].tolist(),
+        interval_mass=INTERVAL_MASS,
+        draws=draws.tolist(),
     )
 
 

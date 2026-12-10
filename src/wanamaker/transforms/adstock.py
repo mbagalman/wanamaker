@@ -57,7 +57,7 @@ def half_life_to_decay(half_life: float) -> float:
     """
     if half_life <= 0:
         raise ValueError(f"half_life must be strictly positive; got {half_life!r}")
-    return 0.5 ** (1.0 / half_life)
+    return float(0.5 ** (1.0 / half_life))
 
 
 def geometric_adstock(spend: NDArray[np.float64], decay: float) -> NDArray[np.float64]:
@@ -194,8 +194,8 @@ def _weibull_pdf_weights(
 ) -> NDArray[np.float64]:
     """Return normalized discrete Weibull PDF weights for lagged carryover."""
     lags = np.arange(1, n_periods + 1, dtype=np.float64)
-    weights = (shape / scale) * np.power(lags / scale, shape - 1) * np.exp(
-        -np.power(lags / scale, shape)
+    weights = (
+        (shape / scale) * np.power(lags / scale, shape - 1) * np.exp(-np.power(lags / scale, shape))
     )
     max_weight = float(np.max(weights))
     if max_weight == 0.0:

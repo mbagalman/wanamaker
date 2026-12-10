@@ -100,6 +100,8 @@ def _write_summary_sheet(
     metadata: WorkbookMetadata,
 ) -> None:
     ws = wb.active
+    if ws is None:
+        ws = wb.create_sheet("Summary")
     ws.title = "Summary"
 
     rows: list[tuple[str, Any]] = [
@@ -120,10 +122,12 @@ def _write_summary_sheet(
     ]
 
     total_media = sum(c.mean_contribution for c in summary.channel_contributions)
-    rows.extend([
-        ("Total media contribution", float(total_media)),
-        ("Trust Card verdict", _verdict_label(trust_card)),
-    ])
+    rows.extend(
+        [
+            ("Total media contribution", float(total_media)),
+            ("Trust Card verdict", _verdict_label(trust_card)),
+        ]
+    )
     if summary.channel_contributions:
         ranked = sorted(
             summary.channel_contributions,
@@ -131,12 +135,14 @@ def _write_summary_sheet(
             reverse=True,
         )
         top = ranked[0]
-        rows.append((
-            "Top channel by contribution",
-            f"{top.channel} ({top.mean_contribution / total_media:.0%} of media)"
-            if total_media > 0
-            else top.channel,
-        ))
+        rows.append(
+            (
+                "Top channel by contribution",
+                f"{top.channel} ({top.mean_contribution / total_media:.0%} of media)"
+                if total_media > 0
+                else top.channel,
+            )
+        )
 
     for idx, (label, value) in enumerate(rows, start=1):
         ws.cell(row=idx, column=1, value=label)
@@ -176,9 +182,7 @@ def _write_channels_sheet(wb: Workbook, summary: PosteriorSummary) -> None:
         reverse=True,
     )
     for r, channel in enumerate(ranked, start=2):
-        share = (
-            channel.mean_contribution / total_media if total_media > 0 else 0.0
-        )
+        share = channel.mean_contribution / total_media if total_media > 0 else 0.0
         values = [
             channel.channel,
             float(channel.mean_contribution),
@@ -237,7 +241,8 @@ def _write_parameters_sheet(wb: Workbook, summary: PosteriorSummary) -> None:
         ws.cell(row=r, column=5, value=float(param.hdi_high))
         ws.cell(row=r, column=6, value=float(param.r_hat) if param.r_hat is not None else None)
         ws.cell(
-            row=r, column=7,
+            row=r,
+            column=7,
             value=float(param.ess_bulk) if param.ess_bulk is not None else None,
         )
 
@@ -270,7 +275,8 @@ def _write_refresh_sheet(wb: Workbook, refresh_diff: RefreshDiff) -> None:
         ws.cell(row=r, column=6, value=float(m.current_ci[0]))
         ws.cell(row=r, column=7, value=float(m.current_ci[1]))
         ws.cell(
-            row=r, column=8,
+            row=r,
+            column=8,
             value=m.movement_class.value if m.movement_class is not None else "",
         )
 
@@ -301,14 +307,16 @@ def _write_scenarios_sheet(
     means = [float(sum(f.mean)) for f in forecasts]
     baseline_total = means[0] if means else 0.0
     for r, (name, forecast, mean_total) in enumerate(
-        zip(plan_names, forecasts, means, strict=True), start=2,
+        zip(plan_names, forecasts, means, strict=True),
+        start=2,
     ):
         ws.cell(row=r, column=1, value=name)
         ws.cell(row=r, column=2, value=mean_total)
         ws.cell(row=r, column=3, value=float(sum(forecast.hdi_low)))
         ws.cell(row=r, column=4, value=float(sum(forecast.hdi_high)))
         ws.cell(
-            row=r, column=5,
+            row=r,
+            column=5,
             value=mean_total - baseline_total if r > 2 else 0.0,
         )
         ws.cell(row=r, column=6, value=len(forecast.extrapolation_flags))

@@ -198,6 +198,7 @@ wanamaker refresh --config benchmark_data/public_example.yaml --anchor-strength 
 |---|---|---|---|
 | `--config`, `-c` | path | required | YAML config file. |
 | `--anchor-strength` | `none`, `light`, `medium`, `heavy`, or float | config value | Override refresh anchoring strength for this run. |
+| `--previous-run-id` | string | auto (latest matching CSV) | Explicit prior run ID to anchor and diff against when the refreshed CSV has a new path. |
 | `--skip-validation` | flag | false | Hidden expert flag. Bypasses readiness checks and records the skip in artifacts. |
 
 ## YAML Config Reference

@@ -66,7 +66,8 @@ class TestChannelSetMismatch:
         cal = _summary(_channel("search"))
         with pytest.raises(ChannelSetMismatchError, match="Only in uncalibrated"):
             compare_calibration(
-                uncal, cal,
+                uncal,
+                cal,
                 uncalibrated_run_id="u",
                 calibrated_run_id="c",
                 calibrated_channels=["search"],
@@ -77,7 +78,8 @@ class TestChannelSetMismatch:
         cal = _summary(_channel("search"), _channel("tv"))
         with pytest.raises(ChannelSetMismatchError, match="only in calibrated"):
             compare_calibration(
-                uncal, cal,
+                uncal,
+                cal,
                 uncalibrated_run_id="u",
                 calibrated_run_id="c",
                 calibrated_channels=["search"],
@@ -95,8 +97,10 @@ class TestClassifier:
         uncal = _summary(_channel("search", roi_mean=2.0, roi_low=1.5, roi_high=2.5))
         cal = _summary(_channel("search", roi_mean=2.05, roi_low=1.6, roi_high=2.5))
         result = compare_calibration(
-            uncal, cal,
-            uncalibrated_run_id="u", calibrated_run_id="c",
+            uncal,
+            cal,
+            uncalibrated_run_id="u",
+            calibrated_run_id="c",
             calibrated_channels=["search"],
         )
         ch = result.channels[0]
@@ -109,8 +113,10 @@ class TestClassifier:
         uncal = _summary(_channel("search", roi_mean=2.0, roi_low=1.0, roi_high=3.0))
         cal = _summary(_channel("search", roi_mean=2.0, roi_low=1.85, roi_high=2.15))
         result = compare_calibration(
-            uncal, cal,
-            uncalibrated_run_id="u", calibrated_run_id="c",
+            uncal,
+            cal,
+            uncalibrated_run_id="u",
+            calibrated_run_id="c",
             calibrated_channels=["search"],
         )
         assert result.channels[0].classification == "experiment-dominant"
@@ -122,8 +128,10 @@ class TestClassifier:
         uncal = _summary(_channel("search", roi_mean=2.0, roi_low=1.6, roi_high=2.4))
         cal = _summary(_channel("search", roi_mean=1.0, roi_low=0.7, roi_high=1.3))
         result = compare_calibration(
-            uncal, cal,
-            uncalibrated_run_id="u", calibrated_run_id="c",
+            uncal,
+            cal,
+            uncalibrated_run_id="u",
+            calibrated_run_id="c",
             calibrated_channels=["search"],
         )
         ch = result.channels[0]
@@ -137,8 +145,10 @@ class TestClassifier:
         uncal = _summary(_channel("search", roi_mean=2.0, roi_low=1.5, roi_high=2.5))
         cal = _summary(_channel("search", roi_mean=2.02, roi_low=1.51, roi_high=2.5))
         result = compare_calibration(
-            uncal, cal,
-            uncalibrated_run_id="u", calibrated_run_id="c",
+            uncal,
+            cal,
+            uncalibrated_run_id="u",
+            calibrated_run_id="c",
             calibrated_channels=["search"],
         )
         assert result.channels[0].classification == "history-dominant"
@@ -156,8 +166,10 @@ class TestClassifier:
             _channel("tv", roi_mean=1.0, roi_low=0.8, roi_high=1.2),
         )
         result = compare_calibration(
-            uncal, cal,
-            uncalibrated_run_id="u", calibrated_run_id="c",
+            uncal,
+            cal,
+            uncalibrated_run_id="u",
+            calibrated_run_id="c",
             calibrated_channels=["search"],
         )
         tv_row = next(c for c in result.channels if c.channel == "tv")
@@ -174,8 +186,10 @@ class TestClassifier:
             _channel("tv", roi_mean=1.55, roi_low=1.35, roi_high=1.75),
         )
         result = compare_calibration(
-            uncal, cal,
-            uncalibrated_run_id="u", calibrated_run_id="c",
+            uncal,
+            cal,
+            uncalibrated_run_id="u",
+            calibrated_run_id="c",
             calibrated_channels=["search"],
         )
         tv_row = next(c for c in result.channels if c.channel == "tv")
@@ -193,7 +207,10 @@ class TestSummarySentence:
         uncal = _summary(_channel("search", roi_mean=2.0, roi_low=1.0, roi_high=3.0))
         cal = _summary(_channel("search", roi_mean=2.0, roi_low=1.9, roi_high=2.1))
         result = compare_calibration(
-            uncal, cal, uncalibrated_run_id="u", calibrated_run_id="c",
+            uncal,
+            cal,
+            uncalibrated_run_id="u",
+            calibrated_run_id="c",
             calibrated_channels=["search"],
         )
         assert "experiment-led" in result.summary_sentence.lower()
@@ -203,7 +220,10 @@ class TestSummarySentence:
         uncal = _summary(_channel("search", roi_mean=2.0, roi_low=1.6, roi_high=2.4))
         cal = _summary(_channel("search", roi_mean=1.0, roi_low=0.7, roi_high=1.3))
         result = compare_calibration(
-            uncal, cal, uncalibrated_run_id="u", calibrated_run_id="c",
+            uncal,
+            cal,
+            uncalibrated_run_id="u",
+            calibrated_run_id="c",
             calibrated_channels=["search"],
         )
         assert "uncalibrated credible interval" in result.summary_sentence.lower()
@@ -212,7 +232,10 @@ class TestSummarySentence:
         uncal = _summary(_channel("search", roi_mean=2.0, roi_low=1.5, roi_high=2.5))
         cal = _summary(_channel("search", roi_mean=2.02, roi_low=1.51, roi_high=2.5))
         result = compare_calibration(
-            uncal, cal, uncalibrated_run_id="u", calibrated_run_id="c",
+            uncal,
+            cal,
+            uncalibrated_run_id="u",
+            calibrated_run_id="c",
             calibrated_channels=["search"],
         )
         assert "did not materially move" in result.summary_sentence.lower()
@@ -221,7 +244,10 @@ class TestSummarySentence:
         uncal = _summary(_channel("search", roi_mean=2.0, roi_low=1.5, roi_high=2.5))
         cal = _summary(_channel("search", roi_mean=1.95, roi_low=1.85, roi_high=2.05))
         result = compare_calibration(
-            uncal, cal, uncalibrated_run_id="u", calibrated_run_id="c",
+            uncal,
+            cal,
+            uncalibrated_run_id="u",
+            calibrated_run_id="c",
             calibrated_channels=[],  # no calibrated channels
         )
         assert "no material change" in result.summary_sentence.lower()
@@ -245,7 +271,10 @@ class TestStructuralProperties:
             _channel("medium", contribution=900.0),
         )
         result = compare_calibration(
-            uncal, cal, uncalibrated_run_id="u", calibrated_run_id="c",
+            uncal,
+            cal,
+            uncalibrated_run_id="u",
+            calibrated_run_id="c",
             calibrated_channels=[],
         )
         assert [c.channel for c in result.channels] == ["big", "medium", "small"]
@@ -260,7 +289,10 @@ class TestStructuralProperties:
             _channel("b", contribution=180.0),
         )
         result = compare_calibration(
-            uncal, cal, uncalibrated_run_id="u", calibrated_run_id="c",
+            uncal,
+            cal,
+            uncalibrated_run_id="u",
+            calibrated_run_id="c",
             calibrated_channels=[],
         )
         assert result.total_media_uncal == 500.0
@@ -283,7 +315,10 @@ class TestMarkdownRender:
             _channel("tv", roi_mean=1.5, roi_low=1.3, roi_high=1.7),
         )
         comparison = compare_calibration(
-            uncal, cal, uncalibrated_run_id="u", calibrated_run_id="c",
+            uncal,
+            cal,
+            uncalibrated_run_id="u",
+            calibrated_run_id="c",
             calibrated_channels=["search"],
         )
         ctx = build_calibration_comparison_context(comparison)
@@ -314,16 +349,21 @@ class TestMarkdownRender:
         # additional check belts-and-suspenders the rendered output for
         # a real-world configuration.
         banned = (
-            "optimized budget", "optimal allocation", "best budget",
-            "guaranteed lift", "maximize roi",
+            "optimized budget",
+            "optimal allocation",
+            "best budget",
+            "guaranteed lift",
+            "maximize roi",
         )
         uncal = _summary(_channel("search", roi_mean=2.0, roi_low=1.0, roi_high=3.0))
         cal = _summary(_channel("search", roi_mean=2.0, roi_low=1.9, roi_high=2.1))
         body = render_calibration_comparison(
             build_calibration_comparison_context(
                 compare_calibration(
-                    uncal, cal,
-                    uncalibrated_run_id="u", calibrated_run_id="c",
+                    uncal,
+                    cal,
+                    uncalibrated_run_id="u",
+                    calibrated_run_id="c",
                     calibrated_channels=["search"],
                 )
             )
@@ -395,9 +435,12 @@ class TestCliMismatchErrors:
             app,
             [
                 "compare-calibration",
-                "--uncalibrated-run", "does_not_exist",
-                "--calibrated-run", "also_missing",
-                "--artifact-dir", str(artifact_dir),
+                "--uncalibrated-run",
+                "does_not_exist",
+                "--calibrated-run",
+                "also_missing",
+                "--artifact-dir",
+                str(artifact_dir),
             ],
         )
         assert result.exit_code == 1
@@ -415,9 +458,12 @@ class TestCliMismatchErrors:
             app,
             [
                 "compare-calibration",
-                "--uncalibrated-run", "uncal_run",
-                "--calibrated-run", "cal_run",
-                "--artifact-dir", str(artifact_dir),
+                "--uncalibrated-run",
+                "uncal_run",
+                "--calibrated-run",
+                "cal_run",
+                "--artifact-dir",
+                str(artifact_dir),
             ],
         )
         assert result.exit_code == 1
@@ -435,9 +481,12 @@ class TestCliMismatchErrors:
             app,
             [
                 "compare-calibration",
-                "--uncalibrated-run", "u",
-                "--calibrated-run", "c",
-                "--artifact-dir", str(artifact_dir),
+                "--uncalibrated-run",
+                "u",
+                "--calibrated-run",
+                "c",
+                "--artifact-dir",
+                str(artifact_dir),
             ],
         )
         assert result.exit_code == 1
@@ -455,9 +504,12 @@ class TestCliMismatchErrors:
             app,
             [
                 "compare-calibration",
-                "--uncalibrated-run", "u",
-                "--calibrated-run", "c",
-                "--artifact-dir", str(artifact_dir),
+                "--uncalibrated-run",
+                "u",
+                "--calibrated-run",
+                "c",
+                "--artifact-dir",
+                str(artifact_dir),
             ],
         )
         assert result.exit_code == 1
@@ -479,9 +531,12 @@ class TestCliMismatchErrors:
             app,
             [
                 "compare-calibration",
-                "--uncalibrated-run", "uncal_label",
-                "--calibrated-run", "cal_label",
-                "--artifact-dir", str(artifact_dir),
+                "--uncalibrated-run",
+                "uncal_label",
+                "--calibrated-run",
+                "cal_label",
+                "--artifact-dir",
+                str(artifact_dir),
             ],
         )
         assert result.exit_code == 1

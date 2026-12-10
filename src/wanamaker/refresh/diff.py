@@ -39,7 +39,7 @@ class ParameterMovement:
     current_mean: float
     previous_ci: tuple[float, float]
     current_ci: tuple[float, float]
-    movement_class: "MovementClass | None" = field(default=None)
+    movement_class: MovementClass | None = field(default=None)
     """Classification of the movement. ``None`` for diffs produced before
     classification was implemented (schema v1 artifacts)."""
 
@@ -54,16 +54,22 @@ class RefreshDiff:
 
 
 def compute_diff(
-    previous_summary: "PosteriorSummary",
-    current_summary: "PosteriorSummary",
+    previous_summary: PosteriorSummary,
+    current_summary: PosteriorSummary,
     previous_run_id: str,
     current_run_id: str,
+    *,
+    config_changed: bool = False,
 ) -> RefreshDiff:
     """Compute the movement of every shared parameter between two model fits.
 
     Iterates over the intersection of parameters present in both summaries,
     builds a ``ParameterMovement`` for each, and classifies the movement
     using ``classify.classify_movement``.
+
+    When ``config_changed`` is ``True``, movements that would otherwise be
+    classified as ``UNEXPLAINED`` are promoted to ``USER_INDUCED`` per FR-4.3
+    (the user intentionally altered configuration or priors between runs).
 
     Channel contributions are included under the name
     ``"channel.<channel>.contribution"`` so they appear alongside scalar
@@ -74,12 +80,14 @@ def compute_diff(
         current_summary: ``PosteriorSummary`` from the later run.
         previous_run_id: Storage key for the earlier run.
         current_run_id: Storage key for the later run.
+        config_changed: Whether the analytical configuration changed between
+            the two runs (triggers ``USER_INDUCED`` for out-of-CI shifts).
 
     Returns:
         A frozen ``RefreshDiff`` with one ``ParameterMovement`` per shared
         parameter, each carrying its ``MovementClass``.
     """
-    from wanamaker.refresh.classify import classify_movement
+    from wanamaker.refresh.classify import MovementClass, classify_movement
 
     # --- scalar parameters ---
     prev_params = {p.name: p for p in previous_summary.parameters}
@@ -96,6 +104,8 @@ def compute_diff(
             curr.mean,
             (curr.hdi_low, curr.hdi_high),
         )
+        if config_changed and cls == MovementClass.UNEXPLAINED:
+            cls = MovementClass.USER_INDUCED
         movements.append(
             ParameterMovement(
                 name=name,
@@ -111,22 +121,24 @@ def compute_diff(
     prev_contribs = {c.channel: c for c in previous_summary.channel_contributions}
     curr_contribs = {c.channel: c for c in current_summary.channel_contributions}
 
-    for channel, curr in curr_contribs.items():
-        prev = prev_contribs.get(channel)
-        if prev is None:
+    for channel, curr_contrib in curr_contribs.items():
+        prev_contrib = prev_contribs.get(channel)
+        if prev_contrib is None:
             continue
         cls = classify_movement(
-            (prev.hdi_low, prev.hdi_high),
-            curr.mean_contribution,
-            (curr.hdi_low, curr.hdi_high),
+            (prev_contrib.hdi_low, prev_contrib.hdi_high),
+            curr_contrib.mean_contribution,
+            (curr_contrib.hdi_low, curr_contrib.hdi_high),
         )
+        if config_changed and cls == MovementClass.UNEXPLAINED:
+            cls = MovementClass.USER_INDUCED
         movements.append(
             ParameterMovement(
                 name=f"channel.{channel}.contribution",
-                previous_mean=prev.mean_contribution,
-                current_mean=curr.mean_contribution,
-                previous_ci=(prev.hdi_low, prev.hdi_high),
-                current_ci=(curr.hdi_low, curr.hdi_high),
+                previous_mean=prev_contrib.mean_contribution,
+                current_mean=curr_contrib.mean_contribution,
+                previous_ci=(prev_contrib.hdi_low, prev_contrib.hdi_high),
+                current_ci=(curr_contrib.hdi_low, curr_contrib.hdi_high),
                 movement_class=cls,
             )
         )

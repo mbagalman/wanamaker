@@ -127,9 +127,7 @@ def build_executive_summary_context(
     total_media = sum(c.mean_contribution for c in contributions) or 0.0
 
     channels = [_channel_view(c, total_media) for c in contributions]
-    channels_ranked = sorted(
-        channels, key=lambda c: c["contribution_mean"], reverse=True
-    )
+    channels_ranked = sorted(channels, key=lambda c: c["contribution_mean"], reverse=True)
 
     period_start, period_end = _period_range(summary, period_labels)
 
@@ -144,9 +142,7 @@ def build_executive_summary_context(
         if d.status == TrustStatus.MODERATE
     ]
 
-    refresh_narrative = (
-        _refresh_narrative(refresh_diff) if refresh_diff is not None else None
-    )
+    refresh_narrative = _refresh_narrative(refresh_diff) if refresh_diff is not None else None
 
     return {
         "period_start": period_start,
@@ -158,6 +154,7 @@ def build_executive_summary_context(
             if summary.in_sample_predictive is not None
             else 0
         ),
+        "holdout_window": holdout_window(summary),
         "total_media_contribution": float(total_media),
         "channels": channels_ranked,
         "trust_card": trust_card,
@@ -241,30 +238,30 @@ def build_ramp_recommendation_context(
         failed = list(candidate.failed_gates)
         extrap_count = len(candidate.extrapolation_flags)
         is_selected = abs(float(candidate.fraction) - recommended_fraction) < 1e-9
-        candidates.append({
-            "fraction": float(candidate.fraction),
-            "fraction_label": f"{candidate.fraction:.0%}",
-            "expected_increment": float(candidate.expected_increment),
-            "expected_lift_label": _signed_int(candidate.expected_increment),
-            "probability_positive": float(candidate.probability_positive),
-            "probability_material_loss": float(candidate.probability_material_loss),
-            "downside_risk_label": f"{candidate.probability_material_loss:.0%}",
-            "q05_increment": float(candidate.q05_increment),
-            "cvar_5": float(candidate.cvar_5),
-            "largest_move_share": float(candidate.largest_move_share),
-            "fractional_kelly": float(candidate.fractional_kelly),
-            "passes": bool(candidate.passes),
-            "failed_gates": failed,
-            "failed_gates_label": (
-                ", ".join(failed) if failed else "none"
-            ),
-            "extrapolation_count": extrap_count,
-            "historical_support_label": _historical_support_label(failed, extrap_count),
-            "trust_card_gate_label": "fail" if "trust_card" in failed else "pass",
-            "verdict_label": "pass" if candidate.passes else "fail",
-            "is_selected": is_selected,
-            "failure_reasons": _failure_reasons(failed, candidate),
-        })
+        candidates.append(
+            {
+                "fraction": float(candidate.fraction),
+                "fraction_label": f"{candidate.fraction:.0%}",
+                "expected_increment": float(candidate.expected_increment),
+                "expected_lift_label": _signed_int(candidate.expected_increment),
+                "probability_positive": float(candidate.probability_positive),
+                "probability_material_loss": float(candidate.probability_material_loss),
+                "downside_risk_label": f"{candidate.probability_material_loss:.0%}",
+                "q05_increment": float(candidate.q05_increment),
+                "cvar_5": float(candidate.cvar_5),
+                "largest_move_share": float(candidate.largest_move_share),
+                "fractional_kelly": float(candidate.fractional_kelly),
+                "passes": bool(candidate.passes),
+                "failed_gates": failed,
+                "failed_gates_label": (", ".join(failed) if failed else "none"),
+                "extrapolation_count": extrap_count,
+                "historical_support_label": _historical_support_label(failed, extrap_count),
+                "trust_card_gate_label": "fail" if "trust_card" in failed else "pass",
+                "verdict_label": "pass" if candidate.passes else "fail",
+                "is_selected": is_selected,
+                "failure_reasons": _failure_reasons(failed, candidate),
+            }
+        )
 
     return {
         "run_id": run_id,
@@ -289,15 +286,12 @@ def build_ramp_recommendation_context(
 
 
 def _channel_view(
-    contribution: ChannelContributionSummary, total_media: float,
+    contribution: ChannelContributionSummary,
+    total_media: float,
 ) -> dict[str, Any]:
     """Per-channel context entry, with confidence pre-computed."""
     confidence = _channel_confidence(contribution)
-    share = (
-        contribution.mean_contribution / total_media
-        if total_media > 0
-        else 0.0
-    )
+    share = contribution.mean_contribution / total_media if total_media > 0 else 0.0
     return {
         "name": contribution.channel,
         "contribution_mean": float(contribution.mean_contribution),
@@ -335,8 +329,30 @@ def _channel_confidence(contribution: ChannelContributionSummary) -> str:
     return "weak"
 
 
+def holdout_window(summary: PosteriorSummary) -> dict[str, Any] | None:
+    """Describe the held-out periods for labelling the reporting window.
+
+    Contributions and ROI are summed over the full input window, holdout
+    periods included; only the holdout accuracy score is restricted to the
+    held-out targets. Reports use this to say so next to the period line.
+
+    Returns:
+        ``{"start", "end", "n_periods"}`` for the holdout, or ``None`` when the
+        run had no holdout.
+    """
+    predictive = summary.holdout_predictive
+    if predictive is None or not predictive.periods:
+        return None
+    return {
+        "start": str(predictive.periods[0]),
+        "end": str(predictive.periods[-1]),
+        "n_periods": len(predictive.periods),
+    }
+
+
 def _period_range(
-    summary: PosteriorSummary, period_labels: Sequence[str] | None,
+    summary: PosteriorSummary,
+    period_labels: Sequence[str] | None,
 ) -> tuple[str, str]:
     """Pick the period range string for the headline."""
     if period_labels:
@@ -355,9 +371,7 @@ def _refresh_narrative(refresh_diff: RefreshDiff) -> Mapping[str, Any]:
     for movement in movements:
         if movement.movement_class is None:
             continue
-        classes[movement.movement_class.value] = classes.get(
-            movement.movement_class.value, 0
-        ) + 1
+        classes[movement.movement_class.value] = classes.get(movement.movement_class.value, 0) + 1
     unexplained_count = classes.get(MovementClass.UNEXPLAINED.value, 0)
     return {
         "previous_run_id": refresh_diff.previous_run_id,
@@ -421,21 +435,15 @@ def _failure_reasons(failed_gates: list[str], candidate: Any) -> list[str]:
         base = _GATE_EXPLANATIONS.get(gate, gate)
         if gate == "p_material_loss":
             reasons.append(
-                f"{base} ({candidate.probability_material_loss:.0%} chance of "
-                "a material loss)"
+                f"{base} ({candidate.probability_material_loss:.0%} chance of a material loss)"
             )
         elif gate == "p_positive":
-            reasons.append(
-                f"{base} (P(beats baseline) = "
-                f"{candidate.probability_positive:.0%})"
-            )
+            reasons.append(f"{base} (P(beats baseline) = {candidate.probability_positive:.0%})")
         elif gate == "extrapolation":
             n = len(candidate.extrapolation_flags)
             reasons.append(f"{base} ({n} cell(s) outside training range)")
         elif gate == "fractional_kelly":
-            reasons.append(
-                f"{base} (sizing cap = {candidate.fractional_kelly:.0%})"
-            )
+            reasons.append(f"{base} (sizing cap = {candidate.fractional_kelly:.0%})")
         else:
             reasons.append(base)
     return reasons

@@ -41,7 +41,6 @@ from wanamaker.engine.summary import (
 from wanamaker.refresh.diff import ParameterMovement, RefreshDiff
 from wanamaker.trust_card.card import TrustCard, TrustDimension, TrustStatus
 
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -324,9 +323,7 @@ class TestTrustCardRoundTrip:
 
     def test_all_trust_statuses_round_trip(self) -> None:
         for status in TrustStatus:
-            card = TrustCard(
-                dimensions=[TrustDimension(name="x", status=status, explanation="")]
-            )
+            card = TrustCard(dimensions=[TrustDimension(name="x", status=status, explanation="")])
             restored = deserialize_trust_card(serialize_trust_card(card))
             assert restored.dimensions[0].status == status
 

@@ -32,8 +32,7 @@ class TestLowVariationDatasetTriggersSpendVariation:
 
         invariant = metadata["low_variation_channel"]
         flagged = [
-            r for r in results
-            if r.severity == CheckSeverity.WARNING and invariant in r.message
+            r for r in results if r.severity == CheckSeverity.WARNING and invariant in r.message
         ]
         assert flagged, (
             f"Expected check_spend_variation to warn about {invariant!r}; "
@@ -44,7 +43,9 @@ class TestLowVariationDatasetTriggersSpendVariation:
         df, metadata = load_low_variation_channel()
         results = check_spend_variation(df, metadata["spend_columns"])
         flagged_columns = {
-            col for r in results for col in metadata["spend_columns"]
+            col
+            for r in results
+            for col in metadata["spend_columns"]
             if col in r.message and r.severity == CheckSeverity.WARNING
         }
         invariant = metadata["low_variation_channel"]
@@ -59,9 +60,9 @@ class TestCollinearityDatasetTriggersCollinearityCheck:
 
         left, right = metadata["collinear_pair"]
         flagged = [
-            r for r in results
-            if r.severity == CheckSeverity.WARNING
-            and left in r.message and right in r.message
+            r
+            for r in results
+            if r.severity == CheckSeverity.WARNING and left in r.message and right in r.message
         ]
         assert flagged, (
             f"Expected check_collinearity to warn about {left!r}/{right!r}; "
@@ -73,13 +74,14 @@ class TestTargetLeakageDatasetTriggersTargetLeakageCheck:
     def test_warning_fires_for_derived_control(self) -> None:
         df, metadata = load_target_leakage()
         results = check_target_leakage(
-            df, metadata["target_column"], metadata["control_columns"],
+            df,
+            metadata["target_column"],
+            metadata["control_columns"],
         )
 
         leakage_col = metadata["leakage_control"]
         flagged = [
-            r for r in results
-            if r.severity == CheckSeverity.WARNING and leakage_col in r.message
+            r for r in results if r.severity == CheckSeverity.WARNING and leakage_col in r.message
         ]
         assert flagged, (
             f"Expected check_target_leakage to warn about {leakage_col!r}; "
@@ -91,7 +93,9 @@ class TestStructuralBreakDatasetTriggersStructuralBreakCheck:
     def test_at_least_one_break_detected(self) -> None:
         df, metadata = load_structural_break()
         results = check_structural_breaks(
-            df, metadata["target_column"], metadata["date_column"],
+            df,
+            metadata["target_column"],
+            metadata["date_column"],
         )
         assert results, (
             "Expected check_structural_breaks to detect the engineered "

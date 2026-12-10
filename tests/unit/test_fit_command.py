@@ -12,9 +12,7 @@ unless the engine extra is installed.
 
 from __future__ import annotations
 
-import dataclasses
 import json
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -34,8 +32,7 @@ from wanamaker.engine.summary import (
     PosteriorSummary,
 )
 from wanamaker.model.builder import build_model_spec
-from wanamaker.model.spec import ChannelSpec, ModelSpec
-
+from wanamaker.model.spec import ModelSpec
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -118,6 +115,7 @@ class TestBuildModelSpec:
         assert "search" in spec.channel_priors
         assert "tv" in spec.channel_priors
         import math
+
         assert math.exp(spec.channel_priors["tv"].half_life_mu) == pytest.approx(6.0, rel=1e-6)
 
     def test_adstock_family_preserved(self, tmp_path: Path) -> None:
@@ -368,10 +366,12 @@ class TestAnalyticalConfigHash:
             channels=[ChannelConfig(name="search", category="paid_search")],
             run=RunConfig(seed=99),
         )
+
         def _hash(cfg: WanamakerConfig) -> str:
             d = cfg.model_dump()
             d.get("run", {}).pop("artifact_dir", None)
             return hash_config(d)
+
         assert _hash(cfg1) != _hash(cfg2)
 
     def test_different_artifact_dir_same_hash(self, tmp_path: Path) -> None:
@@ -387,8 +387,117 @@ class TestAnalyticalConfigHash:
             channels=[ChannelConfig(name="search", category="paid_search")],
             run=RunConfig(seed=0, artifact_dir=Path("/tmp/other_dir")),
         )
+
         def _hash(cfg: WanamakerConfig) -> str:
             d = cfg.model_dump()
             d.get("run", {}).pop("artifact_dir", None)
             return hash_config(d)
+
         assert _hash(cfg1) == _hash(cfg2)
+
+
+# ---------------------------------------------------------------------------
+# FR-2.4: fit blocks on NOT_RECOMMENDED data and --skip-validation flags card
+# ---------------------------------------------------------------------------
+
+
+class TestFitReadinessGate:
+    def test_fit_blocks_on_not_recommended_data_and_skip_validation_flags_trust_card(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import textwrap
+
+        from typer.testing import CliRunner
+
+        from wanamaker.cli import app
+        from wanamaker.engine.base import FitResult, Posterior
+
+        csv_path = _dummy_csv(tmp_path)  # 2 rows -> < 26 weeks -> BLOCKER
+        artifact_dir = tmp_path / ".wanamaker"
+        cfg_path = tmp_path / "config.yaml"
+        cfg_path.write_text(
+            textwrap.dedent(
+                f"""\
+                data:
+                  csv_path: {csv_path.as_posix()}
+                  date_column: week
+                  target_column: revenue
+                  spend_columns: [search, tv]
+                channels:
+                  - {{name: search, category: paid_search}}
+                  - {{name: tv, category: linear_tv}}
+                run:
+                  seed: 0
+                  runtime_mode: quick
+                  artifact_dir: {artifact_dir.as_posix()}
+                """
+            )
+        )
+
+        called = {"fit": False}
+
+        def _stub_fit(self, *, model_spec, data, seed, runtime_mode):  # type: ignore[no-untyped-def]
+            called["fit"] = True
+            return FitResult(
+                posterior=Posterior(raw=object()),
+                summary=PosteriorSummary(
+                    channel_contributions=[
+                        ChannelContributionSummary(
+                            channel="search",
+                            mean_contribution=50.0,
+                            hdi_low=40.0,
+                            hdi_high=60.0,
+                            roi_mean=2.0,
+                            roi_hdi_low=1.8,
+                            roi_hdi_high=2.2,
+                            observed_spend_min=10.0,
+                            observed_spend_max=12.0,
+                        ),
+                        ChannelContributionSummary(
+                            channel="tv",
+                            mean_contribution=40.0,
+                            hdi_low=30.0,
+                            hdi_high=50.0,
+                            roi_mean=0.8,
+                            roi_hdi_low=0.6,
+                            roi_hdi_high=1.0,
+                            observed_spend_min=50.0,
+                            observed_spend_max=55.0,
+                        ),
+                    ],
+                    convergence=ConvergenceSummary(
+                        max_r_hat=1.005,
+                        min_ess_bulk=500.0,
+                        n_divergences=0,
+                        n_chains=4,
+                        n_draws=1000,
+                    ),
+                ),
+                diagnostics={},
+            )
+
+        monkeypatch.setattr("wanamaker.engine.pymc.PyMCEngine.fit", _stub_fit)
+
+        runner = CliRunner()
+        blocked = runner.invoke(app, ["fit", "--config", str(cfg_path)])
+        assert blocked.exit_code == 1
+        assert "not_recommended" in blocked.output.lower()
+        assert called["fit"] is False
+
+        # Explicit --skip-validation overrides and records skip_validation=True.
+        allowed = runner.invoke(app, ["fit", "--config", str(cfg_path), "--skip-validation"])
+        assert allowed.exit_code == 0, allowed.output
+        assert called["fit"] is True
+        run_dir = next((artifact_dir / "runs").iterdir())
+        manifest = json.loads((run_dir / "manifest.json").read_text())
+        assert manifest["skip_validation"] is True
+
+        # Report surfaces the bypassed validation as a weak Trust Card dimension.
+        rep = runner.invoke(
+            app,
+            ["report", "--run-id", run_dir.name, "--artifact-dir", str(artifact_dir)],
+        )
+        assert rep.exit_code == 0, rep.output
+        report_md = (run_dir / "report.md").read_text(encoding="utf-8")
+        assert "data_validation" in report_md
+        assert "--skip-validation" in report_md

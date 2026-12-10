@@ -3,6 +3,7 @@
    Required context keys (built by build_trust_card_one_pager_context):
      - title, run_id, generated_at, package_version, run_fingerprint
      - period_start, period_end, n_periods
+     - holdout_window (optional): start, end, n_periods of held-out periods
      - verdict: {status, label, sentence}
      - dimensions: list of {name_label, status, sentence}
      - decisions: list of {dimension_label, sentence}  (only weak ones)
@@ -28,7 +29,10 @@
   <h1>{{ title }}</h1>
   <p class="wmk-meta">
     Period <strong>{{ period_start }}</strong> – <strong>{{ period_end }}</strong>
-    ({{ n_periods }} periods) · Generated {{ generated_at }}
+    ({{ n_periods }} periods)
+    {%- if holdout_window %}, including {{ holdout_window.n_periods }} held-out
+    ({{ holdout_window.start }} – {{ holdout_window.end }}){%- endif %}
+    · Generated {{ generated_at }}
   </p>
 </header>
 

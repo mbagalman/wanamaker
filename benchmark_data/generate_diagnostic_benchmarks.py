@@ -94,7 +94,10 @@ def _generate_low_variation() -> None:
             "date_column": DATE_COLUMN,
             "target_column": TARGET_COLUMN,
             "spend_columns": [
-                "paid_search", "paid_social", "linear_tv", "static_display",
+                "paid_search",
+                "paid_social",
+                "linear_tv",
+                "static_display",
             ],
             "control_columns": [],
             "low_variation_channel": "static_display",
@@ -155,7 +158,10 @@ def _generate_collinearity() -> None:
             "date_column": DATE_COLUMN,
             "target_column": TARGET_COLUMN,
             "spend_columns": [
-                "paid_search", "linear_tv", "display_a", "display_b",
+                "paid_search",
+                "linear_tv",
+                "display_a",
+                "display_b",
             ],
             "control_columns": [],
             "collinear_pair": ["display_a", "display_b"],
@@ -213,9 +219,7 @@ def _generate_lift_test_calibration() -> None:
             "roi_ci_upper": [lift_high],
         }
     )
-    lift_tests.to_csv(
-        _OUTPUT_DIR / "lift_test_calibration_lift_tests.csv", index=False
-    )
+    lift_tests.to_csv(_OUTPUT_DIR / "lift_test_calibration_lift_tests.csv", index=False)
 
     _write_json(
         _OUTPUT_DIR / "lift_test_calibration_metadata.json",
@@ -254,12 +258,7 @@ def _generate_target_leakage() -> None:
     paid_search = rng.uniform(800.0, 1500.0, size=N_WEEKS)
     linear_tv = rng.uniform(2500.0, 4500.0, size=N_WEEKS)
 
-    revenue = (
-        50000.0
-        + 1.5 * paid_search
-        + 0.4 * linear_tv
-        + rng.normal(0.0, 1500.0, size=N_WEEKS)
-    )
+    revenue = 50000.0 + 1.5 * paid_search + 0.4 * linear_tv + rng.normal(0.0, 1500.0, size=N_WEEKS)
     # Leakage: 'derived_index' is a near-perfect transform of revenue with
     # only tiny noise, which the target_leakage check catches at r >= 0.95.
     derived_index = revenue / 1000.0 + rng.normal(0.0, 0.5, size=N_WEEKS)
@@ -315,12 +314,7 @@ def _generate_structural_break() -> None:
     post_baseline = 80000.0
     baseline = np.where(np.arange(N_WEEKS) < break_index, pre_baseline, post_baseline)
 
-    revenue = (
-        baseline
-        + 1.5 * paid_search
-        + 0.4 * linear_tv
-        + rng.normal(0.0, 1500.0, size=N_WEEKS)
-    )
+    revenue = baseline + 1.5 * paid_search + 0.4 * linear_tv + rng.normal(0.0, 1500.0, size=N_WEEKS)
 
     df = pd.DataFrame(
         {
@@ -356,9 +350,7 @@ def _generate_structural_break() -> None:
 
 
 def _write_json(path: Path, payload: dict) -> None:
-    path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

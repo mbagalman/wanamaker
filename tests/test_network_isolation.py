@@ -88,11 +88,7 @@ def _toy_dataset(n_weeks: int = 60) -> pd.DataFrame:
     tv = rng.uniform(2500.0, 5000.0, size=n_weeks)
     promo = (rng.random(n_weeks) > 0.7).astype(float)
     revenue = (
-        50000.0
-        + 1.8 * search
-        + 0.6 * tv
-        + 6000.0 * promo
-        + rng.normal(0.0, 1500.0, size=n_weeks)
+        50000.0 + 1.8 * search + 0.6 * tv + 6000.0 * promo + rng.normal(0.0, 1500.0, size=n_weeks)
     )
     return pd.DataFrame(
         {
@@ -130,7 +126,11 @@ def _write_config(tmp_path: Path, csv_path: Path, artifact_dir: Path) -> Path:
 
 
 def _write_plan(
-    tmp_path: Path, name: str, *, search: float, tv: float,
+    tmp_path: Path,
+    name: str,
+    *,
+    search: float,
+    tv: float,
 ) -> Path:
     """A two-period future plan with the channels and control the model needs."""
     path = tmp_path / name
@@ -176,9 +176,7 @@ def test_primary_core_workflow_in_network_isolation(tmp_path: Path) -> None:
     config = _write_config(tmp_path, csv_path, artifact_dir)
 
     # 1. diagnose
-    result = runner.invoke(
-        app, ["diagnose", str(csv_path), "--config", str(config)]
-    )
+    result = runner.invoke(app, ["diagnose", str(csv_path), "--config", str(config)])
     assert result.exit_code == 0, f"diagnose failed:\n{result.output}"
     assert "Readiness:" in result.output
 
@@ -188,8 +186,12 @@ def test_primary_core_workflow_in_network_isolation(tmp_path: Path) -> None:
     run_id = _extract_run_id(result.output)
     run_dir = artifact_dir / "runs" / run_id
     for name in (
-        "manifest.json", "config.yaml", "summary.json",
-        "posterior.nc", "data_hash.txt", "engine.txt",
+        "manifest.json",
+        "config.yaml",
+        "summary.json",
+        "posterior.nc",
+        "data_hash.txt",
+        "engine.txt",
     ):
         assert (run_dir / name).exists(), f"fit did not write {name}"
 
@@ -197,8 +199,11 @@ def test_primary_core_workflow_in_network_isolation(tmp_path: Path) -> None:
     result = runner.invoke(
         app,
         [
-            "report", "--run-id", run_id,
-            "--artifact-dir", str(artifact_dir),
+            "report",
+            "--run-id",
+            run_id,
+            "--artifact-dir",
+            str(artifact_dir),
         ],
     )
     assert result.exit_code == 0, f"report failed:\n{result.output}"
@@ -213,8 +218,13 @@ def test_primary_core_workflow_in_network_isolation(tmp_path: Path) -> None:
     result = runner.invoke(
         app,
         [
-            "forecast", "--run-id", run_id, "--plan", str(plan_a),
-            "--artifact-dir", str(artifact_dir),
+            "forecast",
+            "--run-id",
+            run_id,
+            "--plan",
+            str(plan_a),
+            "--artifact-dir",
+            str(artifact_dir),
         ],
     )
     assert result.exit_code == 0, f"forecast failed:\n{result.output}"
@@ -226,22 +236,24 @@ def test_primary_core_workflow_in_network_isolation(tmp_path: Path) -> None:
     result = runner.invoke(
         app,
         [
-            "compare-scenarios", "--run-id", run_id,
-            "--plans", str(plan_a), "--plans", str(plan_b),
-            "--artifact-dir", str(artifact_dir),
+            "compare-scenarios",
+            "--run-id",
+            run_id,
+            "--plans",
+            str(plan_a),
+            "--plans",
+            str(plan_b),
+            "--artifact-dir",
+            str(artifact_dir),
         ],
     )
-    assert result.exit_code == 0, (
-        f"compare-scenarios failed:\n{result.output}"
-    )
+    assert result.exit_code == 0, f"compare-scenarios failed:\n{result.output}"
     assert (run_dir / "scenario_comparison.md").exists()
 
     # 6. refresh — uses the fit's run as the prior; produces a new run dir.
     result = runner.invoke(app, ["refresh", "--config", str(config)])
     assert result.exit_code == 0, f"refresh failed:\n{result.output}"
-    new_runs = [
-        p for p in (artifact_dir / "runs").iterdir() if p.name != run_id
-    ]
+    new_runs = [p for p in (artifact_dir / "runs").iterdir() if p.name != run_id]
     assert len(new_runs) == 1, (
         f"refresh did not create a new run dir; existing dirs: "
         f"{[p.name for p in (artifact_dir / 'runs').iterdir()]}"

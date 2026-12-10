@@ -52,7 +52,5 @@ class TrustCard:
     def weak_dimension_names(self) -> list[str]:
         """Names of dimensions with ``weak`` status, for report templates."""
         return [
-            dimension.name
-            for dimension in self.dimensions
-            if dimension.status == TrustStatus.WEAK
+            dimension.name for dimension in self.dimensions if dimension.status == TrustStatus.WEAK
         ]

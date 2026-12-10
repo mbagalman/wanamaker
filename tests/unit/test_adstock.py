@@ -33,10 +33,10 @@ class TestHalfLifeToDecay:
 
     def test_half_life_2(self) -> None:
         # theta = 0.5 ** (1/2) = sqrt(0.5)
-        assert half_life_to_decay(2.0) == pytest.approx(0.5 ** 0.5)
+        assert half_life_to_decay(2.0) == pytest.approx(0.5**0.5)
 
     def test_half_life_4(self) -> None:
-        assert half_life_to_decay(4.0) == pytest.approx(0.5 ** 0.25)
+        assert half_life_to_decay(4.0) == pytest.approx(0.5**0.25)
 
     def test_half_life_8(self) -> None:
         assert half_life_to_decay(8.0) == pytest.approx(0.5 ** (1 / 8))
@@ -145,8 +145,7 @@ class TestGeometricAdstockKnownOutputs:
             spend[0] = 1.0
             result = geometric_adstock(spend, decay=decay)
             assert result[half_life] == pytest.approx(0.5, rel=1e-6), (
-                f"half_life={half_life}: expected 0.5 at t={half_life}, "
-                f"got {result[half_life]}"
+                f"half_life={half_life}: expected 0.5 at t={half_life}, got {result[half_life]}"
             )
 
     def test_three_period_manual(self) -> None:
@@ -294,11 +293,13 @@ class TestWeibullAdstockKnownOutputs:
         spend = np.array([1.0, 1.0, 0.0])
         weights = np.exp(-np.array([0.0, 0.25, 1.0]))
         result = weibull_adstock(spend, shape=2.0, scale=2.0)
-        expected = np.array([
-            1.0,
-            1.0 + weights[1],
-            weights[1] + weights[2],
-        ])
+        expected = np.array(
+            [
+                1.0,
+                1.0 + weights[1],
+                weights[1] + weights[2],
+            ]
+        )
         np.testing.assert_allclose(result, expected)
 
 

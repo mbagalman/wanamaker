@@ -31,6 +31,7 @@ from wanamaker.reports._trust_card_translations import (
     decision_for,
     label_for,
 )
+from wanamaker.reports.render import holdout_window
 from wanamaker.trust_card.card import TrustCard, TrustStatus
 
 # Verdict line text — one per status. Fixed phrasing wins over varied
@@ -40,8 +41,7 @@ _VERDICT_TEXT: dict[str, dict[str, str]] = {
     "pass": {
         "label": "Trust Card clean",
         "sentence": (
-            "Every check on the model passed. The analysis can be acted "
-            "on with normal caution."
+            "Every check on the model passed. The analysis can be acted on with normal caution."
         ),
     },
     "moderate": {
@@ -130,6 +130,7 @@ def build_trust_card_one_pager_context(
         "period_start": period_start,
         "period_end": period_end,
         "n_periods": n_periods,
+        "holdout_window": holdout_window(summary),
         "verdict": _verdict_for(trust_card),
         "dimensions": dimensions,
         "decisions": decisions,

@@ -33,6 +33,7 @@ DIMENSION_LABELS: Final[dict[str, str]] = {
     "prior_sensitivity": "Data-driven vs. assumption-driven",
     "saturation_identifiability": "Diminishing-returns curves",
     "lift_test_consistency": "Agreement with experiments",
+    "data_validation": "Pre-fit data checks",
 }
 
 
@@ -40,8 +41,7 @@ DIMENSION_LABELS: Final[dict[str, str]] = {
 # Missing entries fall back to the status label only.
 _CONSEQUENCES: Final[dict[tuple[str, TrustStatus], str]] = {
     ("convergence", TrustStatus.PASS): (
-        "The math behind the model settled cleanly. Estimates are stable "
-        "across re-runs."
+        "The math behind the model settled cleanly. Estimates are stable across re-runs."
     ),
     ("convergence", TrustStatus.MODERATE): (
         "The math behind the model settled, with minor irregularities. "
@@ -55,12 +55,10 @@ _CONSEQUENCES: Final[dict[tuple[str, TrustStatus], str]] = {
         "The model's recent forecasts have been tracking actuals well."
     ),
     ("holdout_accuracy", TrustStatus.MODERATE): (
-        "The model's recent forecasts are roughly tracking actuals, with some "
-        "misses worth noting."
+        "The model's recent forecasts are roughly tracking actuals, with some misses worth noting."
     ),
     ("holdout_accuracy", TrustStatus.WEAK): (
-        "The model is not predicting recent weeks well. Be cautious about "
-        "forward forecasts."
+        "The model is not predicting recent weeks well. Be cautious about forward forecasts."
     ),
     ("refresh_stability", TrustStatus.PASS): (
         "When new data arrives, historical estimates stay stable. Decisions "
@@ -79,8 +77,7 @@ _CONSEQUENCES: Final[dict[tuple[str, TrustStatus], str]] = {
         "influence on the result."
     ),
     ("prior_sensitivity", TrustStatus.MODERATE): (
-        "The data is doing most of the work, but built-in assumptions matter "
-        "on a few estimates."
+        "The data is doing most of the work, but built-in assumptions matter on a few estimates."
     ),
     ("prior_sensitivity", TrustStatus.WEAK): (
         "The data is not pinning down the answer. Built-in assumptions are "
@@ -103,12 +100,15 @@ _CONSEQUENCES: Final[dict[tuple[str, TrustStatus], str]] = {
         "The model agrees with the field experiments you provided."
     ),
     ("lift_test_consistency", TrustStatus.MODERATE): (
-        "The model and field experiments are mostly aligned, with minor "
-        "disagreements worth noting."
+        "The model and field experiments are mostly aligned, with minor disagreements worth noting."
     ),
     ("lift_test_consistency", TrustStatus.WEAK): (
         "The model disagrees with one or more field experiments. Reconcile "
         "the two before acting on either."
+    ),
+    ("data_validation", TrustStatus.WEAK): (
+        "Standard pre-fit data checks were skipped for this run. Data quality "
+        "issues may be affecting the estimates."
     ),
 }
 
@@ -117,8 +117,7 @@ _CONSEQUENCES: Final[dict[tuple[str, TrustStatus], str]] = {
 # dimension is weak. Missing entry falls back to a generic caveat.
 _DECISIONS: Final[dict[str, str]] = {
     "convergence": (
-        "Treat channel estimates as approximate; small reallocation calls are "
-        "OK, big bets are not."
+        "Treat channel estimates as approximate; small reallocation calls are OK, big bets are not."
     ),
     "holdout_accuracy": (
         "Use the model's directional read, not its point predictions, for "
@@ -140,6 +139,10 @@ _DECISIONS: Final[dict[str, str]] = {
     "lift_test_consistency": (
         "Reconcile the model and the experiment before acting on either. "
         "Default to trusting the experiment when in doubt."
+    ),
+    "data_validation": (
+        "Run the data readiness check and resolve any blockers before relying "
+        "on these estimates for budget decisions."
     ),
 }
 

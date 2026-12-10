@@ -202,11 +202,11 @@ def compare_calibration(
                 contribution_cal=float(cal.mean_contribution),
                 share_uncal=(
                     float(uncal.mean_contribution / total_media_uncal)
-                    if total_media_uncal > 0 else 0.0
+                    if total_media_uncal > 0
+                    else 0.0
                 ),
                 share_cal=(
-                    float(cal.mean_contribution / total_media_cal)
-                    if total_media_cal > 0 else 0.0
+                    float(cal.mean_contribution / total_media_cal) if total_media_cal > 0 else 0.0
                 ),
                 classification=classification,
             )
@@ -349,7 +349,8 @@ def build_calibration_comparison_context(
                 "is_calibrated": c.is_calibrated,
                 "classification": c.classification,
                 "classification_label": _CLASSIFICATION_LABELS.get(
-                    c.classification, c.classification,
+                    c.classification,
+                    c.classification,
                 ),
                 "roi_mean_uncal": c.roi_mean_uncal,
                 "roi_hdi_uncal": (c.roi_hdi_low_uncal, c.roi_hdi_high_uncal),

@@ -41,11 +41,7 @@ def _toy_dataset() -> pd.DataFrame:
     tv = rng.uniform(2500.0, 5000.0, size=n_weeks)
     promo = (rng.random(size=n_weeks) > 0.7).astype(float)
     revenue = (
-        50000.0
-        + 1.8 * search
-        + 0.6 * tv
-        + 6000.0 * promo
-        + rng.normal(0.0, 1500.0, size=n_weeks)
+        50000.0 + 1.8 * search + 0.6 * tv + 6000.0 * promo + rng.normal(0.0, 1500.0, size=n_weeks)
     )
     return pd.DataFrame(
         {
@@ -115,9 +111,7 @@ def test_new_data_returns_predictive_summary_over_plan_periods(fitted_posterior)
     assert len(result.hdi_low) == 4
     assert len(result.hdi_high) == 4
     # HDI bounds bracket the mean.
-    for low, mean, high in zip(
-        result.hdi_low, result.mean, result.hdi_high, strict=True
-    ):
+    for low, mean, high in zip(result.hdi_low, result.mean, result.hdi_high, strict=True):
         assert low <= mean <= high
     # Periods come from the plan's date column.
     assert result.periods[0].startswith("2024-09")

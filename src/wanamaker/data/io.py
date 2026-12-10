@@ -60,8 +60,7 @@ def load_input_csv(config: DataConfig) -> pd.DataFrame:
     missing = {config.date_column, config.target_column} - set(df.columns)
     if missing:
         raise ValueError(
-            f"input CSV {config.csv_path} is missing required columns: "
-            f"{sorted(missing)}"
+            f"input CSV {config.csv_path} is missing required columns: {sorted(missing)}"
         )
     df[config.date_column] = pd.to_datetime(df[config.date_column])
     return df.sort_values(config.date_column).reset_index(drop=True)
@@ -139,9 +138,7 @@ def load_lift_test_csv(path: Path) -> pd.DataFrame:
             out[col] = pd.to_numeric(out[col], errors="raise")
         # Ensure incremental_spend is positive before dividing
         if bool((out["incremental_spend"] <= 0).any()):
-             raise ValueError(
-                f"lift-test CSV {path} has non-positive incremental_spend"
-            )
+            raise ValueError(f"lift-test CSV {path} has non-positive incremental_spend")
         out["roi_estimate"] = out["incremental_outcome"] / out["incremental_spend"]
         out["roi_ci_lower"] = out["ci_lower_outcome"] / out["incremental_spend"]
         out["roi_ci_upper"] = out["ci_upper_outcome"] / out["incremental_spend"]

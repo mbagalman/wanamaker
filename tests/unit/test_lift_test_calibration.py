@@ -17,7 +17,7 @@ from wanamaker.config import (
     WanamakerConfig,
 )
 from wanamaker.data.io import load_lift_test_csv
-from wanamaker.engine.pymc import _coefficient_prior
+from wanamaker.engine.pymc import _add_lift_test_calibration, _coefficient_prior
 from wanamaker.model.builder import build_model_spec, pool_lift_priors
 from wanamaker.model.spec import LiftPrior
 
@@ -231,9 +231,7 @@ def test_build_model_spec_uses_calibration_config_priors(tmp_path: Path) -> None
             spend_columns=["search"],
         ),
         channels=[ChannelConfig(name="search", category="paid_search")],
-        calibration=CalibrationConfig(
-            lift_tests=LiftTestCalibrationConfig(path=lift_csv)
-        ),
+        calibration=CalibrationConfig(lift_tests=LiftTestCalibrationConfig(path=lift_csv)),
     )
 
     spec = build_model_spec(cfg)
@@ -259,9 +257,7 @@ def test_cli_lift_prior_helper_uses_calibration_config(tmp_path: Path) -> None:
             spend_columns=["search"],
         ),
         channels=[ChannelConfig(name="search", category="paid_search")],
-        calibration=CalibrationConfig(
-            lift_tests=LiftTestCalibrationConfig(path=lift_csv)
-        ),
+        calibration=CalibrationConfig(lift_tests=LiftTestCalibrationConfig(path=lift_csv)),
     )
 
     priors = _load_lift_priors_if_any(cfg)
@@ -291,9 +287,7 @@ def test_config_rejects_conflicting_lift_test_paths(tmp_path: Path) -> None:
                 lift_test_csv=lift_csv,
             ),
             channels=[ChannelConfig(name="search", category="paid_search")],
-            calibration=CalibrationConfig(
-                lift_tests=LiftTestCalibrationConfig(path=lift_csv)
-            ),
+            calibration=CalibrationConfig(lift_tests=LiftTestCalibrationConfig(path=lift_csv)),
         )
 
 
@@ -323,18 +317,23 @@ def test_lift_tests_do_not_modify_adstock_or_saturation_priors(tmp_path: Path) -
 
 class _FakePM:
     def __init__(self) -> None:
-        self.calls: list[tuple[str, str, dict[str, float]]] = []
+        self.calls: list[tuple[str, str, dict[str, object]]] = []
 
-    def HalfNormal(self, name: str, **kwargs: float) -> str:  # noqa: N802
+    def HalfNormal(self, name: str, **kwargs: object) -> str:  # noqa: N802
         self.calls.append(("HalfNormal", name, kwargs))
         return "half-normal"
 
-    def TruncatedNormal(self, name: str, **kwargs: float) -> str:  # noqa: N802
+    def TruncatedNormal(self, name: str, **kwargs: object) -> str:  # noqa: N802
         self.calls.append(("TruncatedNormal", name, kwargs))
         return "truncated-normal"
 
+    def Normal(self, name: str, **kwargs: object) -> str:  # noqa: N802
+        self.calls.append(("Normal", name, kwargs))
+        return "normal"
 
-def test_pymc_coefficient_prior_uses_lift_prior_when_present(tmp_path: Path) -> None:
+
+def test_pymc_lift_test_calibration_observes_implied_roi(tmp_path: Path) -> None:
+    """Lift-test calibration attaches a Normal likelihood on implied ROI, not on coefficient."""
     lift_csv = _write_lift_csv(
         tmp_path,
         "channel,test_start,test_end,roi_estimate,roi_ci_lower,roi_ci_upper\n"
@@ -343,39 +342,39 @@ def test_pymc_coefficient_prior_uses_lift_prior_when_present(tmp_path: Path) -> 
     spec = build_model_spec(_config(tmp_path, lift_csv))
     fake_pm = _FakePM()
 
-    result = _coefficient_prior(
+    result = _add_lift_test_calibration(
         pm=fake_pm,
-        name="channel__search__coefficient",
+        name="lift_test__search",
+        implied_roi="implied_roi_tensor",
         lift_prior=spec.lift_test_priors["search"],
-        anchor_prior=None,
-        default_sigma=99.0,
     )
 
-    assert result == "truncated-normal"
+    assert result == "normal"
     assert fake_pm.calls == [
         (
-            "TruncatedNormal",
-            "channel__search__coefficient",
-            {"mu": pytest.approx(2.0), "sigma": pytest.approx(0.4), "lower": 0.0},
+            "Normal",
+            "lift_test__search",
+            {
+                "mu": "implied_roi_tensor",
+                "sigma": pytest.approx(0.4),
+                "observed": pytest.approx(2.0),
+            },
         )
     ]
 
 
-def test_pymc_coefficient_prior_uses_default_without_lift_prior() -> None:
+def test_pymc_coefficient_prior_uses_default_without_anchor() -> None:
     fake_pm = _FakePM()
 
     result = _coefficient_prior(
         pm=fake_pm,
         name="channel__tv__coefficient",
-        lift_prior=None,
         anchor_prior=None,
         default_sigma=10.0,
     )
 
     assert result == "half-normal"
-    assert fake_pm.calls == [
-        ("HalfNormal", "channel__tv__coefficient", {"sigma": 10.0})
-    ]
+    assert fake_pm.calls == [("HalfNormal", "channel__tv__coefficient", {"sigma": 10.0})]
 
 
 # ---------------------------------------------------------------------------
@@ -425,10 +424,12 @@ class TestPoolLiftPriors:
 
     def test_pooled_n_tests_sums_inputs(self) -> None:
         """Pooling already-pooled priors keeps ``n_tests`` cumulative."""
-        a = pool_lift_priors([
-            LiftPrior(mean_roi=2.0, sd_roi=0.5),
-            LiftPrior(mean_roi=2.5, sd_roi=0.5),
-        ])
+        a = pool_lift_priors(
+            [
+                LiftPrior(mean_roi=2.0, sd_roi=0.5),
+                LiftPrior(mean_roi=2.5, sd_roi=0.5),
+            ]
+        )
         b = LiftPrior(mean_roi=1.5, sd_roi=0.3)
         combined = pool_lift_priors([a, b])
         assert a.n_tests == 2
@@ -471,7 +472,8 @@ class TestMultipleLiftTestsPerChannel:
         assert single_prior.mean_roi == pytest.approx(double_prior.mean_roi)
         # Pooled sd is √2 times tighter (two equal-precision tests).
         assert double_prior.sd_roi == pytest.approx(
-            single_prior.sd_roi / math.sqrt(2), rel=1e-6,
+            single_prior.sd_roi / math.sqrt(2),
+            rel=1e-6,
         )
         # n_tests reflects both rows.
         assert single_prior.n_tests == 1

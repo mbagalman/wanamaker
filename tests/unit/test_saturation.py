@@ -1,7 +1,8 @@
-
 import numpy as np
 import pytest
+
 from wanamaker.transforms.saturation import hill_saturation
+
 
 def test_hill_saturation_basic():
     spend = np.array([0.0, 10.0, 50.0, 100.0, 1000.0])
@@ -17,8 +18,9 @@ def test_hill_saturation_basic():
 
     out = hill_saturation(spend, ec50, slope)
 
-    expected = np.array([0.0, 10/60, 0.5, 100/150, 1000/1050])
+    expected = np.array([0.0, 10 / 60, 0.5, 100 / 150, 1000 / 1050])
     np.testing.assert_allclose(out, expected, rtol=1e-6)
+
 
 def test_hill_saturation_slope():
     spend = np.array([10.0, 50.0, 100.0])
@@ -31,8 +33,9 @@ def test_hill_saturation_slope():
     # 100 -> 10000 / 12500 = 0.8
 
     out = hill_saturation(spend, ec50, slope)
-    expected = np.array([1/26, 0.5, 0.8])
+    expected = np.array([1 / 26, 0.5, 0.8])
     np.testing.assert_allclose(out, expected, rtol=1e-6)
+
 
 def test_hill_saturation_invalid_params():
     spend = np.array([10.0, 20.0])

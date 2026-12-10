@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import textwrap
 from pathlib import Path
 
@@ -41,20 +42,33 @@ def _summary() -> PosteriorSummary:
         channel_contributions=[
             ChannelContributionSummary(
                 channel="search",
-                mean_contribution=300.0, hdi_low=270.0, hdi_high=330.0,
-                roi_mean=2.0, roi_hdi_low=1.85, roi_hdi_high=2.15,
-                observed_spend_min=10.0, observed_spend_max=15.0,
+                mean_contribution=300.0,
+                hdi_low=270.0,
+                hdi_high=330.0,
+                roi_mean=2.0,
+                roi_hdi_low=1.85,
+                roi_hdi_high=2.15,
+                observed_spend_min=10.0,
+                observed_spend_max=15.0,
             ),
             ChannelContributionSummary(
                 channel="tv",
-                mean_contribution=600.0, hdi_low=400.0, hdi_high=800.0,
-                roi_mean=0.6, roi_hdi_low=0.4, roi_hdi_high=0.8,
-                observed_spend_min=50.0, observed_spend_max=60.0,
+                mean_contribution=600.0,
+                hdi_low=400.0,
+                hdi_high=800.0,
+                roi_mean=0.6,
+                roi_hdi_low=0.4,
+                roi_hdi_high=0.8,
+                observed_spend_min=50.0,
+                observed_spend_max=60.0,
             ),
         ],
         convergence=ConvergenceSummary(
-            max_r_hat=1.005, min_ess_bulk=500.0,
-            n_divergences=0, n_chains=4, n_draws=1000,
+            max_r_hat=1.005,
+            min_ess_bulk=500.0,
+            n_divergences=0,
+            n_chains=4,
+            n_draws=1000,
         ),
         in_sample_predictive=PredictiveSummary(
             periods=["2024-01-01", "2024-01-08", "2024-01-15", "2024-01-22"],
@@ -114,8 +128,10 @@ class TestReportErrors:
             app,
             [
                 "report",
-                "--run-id", "does_not_exist",
-                "--artifact-dir", str(tmp_path / ".wanamaker"),
+                "--run-id",
+                "does_not_exist",
+                "--artifact-dir",
+                str(tmp_path / ".wanamaker"),
             ],
         )
         assert result.exit_code == 1
@@ -125,7 +141,9 @@ class TestReportErrors:
         artifact_dir = tmp_path / ".wanamaker"
         csv = _write_data_csv(tmp_path)
         _write_run(
-            tmp_path, csv_path=csv, artifact_dir=artifact_dir,
+            tmp_path,
+            csv_path=csv,
+            artifact_dir=artifact_dir,
             summary_present=False,
         )
         from wanamaker.cli import app
@@ -134,8 +152,10 @@ class TestReportErrors:
             app,
             [
                 "report",
-                "--run-id", "00000000_20260101T000000Z",
-                "--artifact-dir", str(artifact_dir),
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--artifact-dir",
+                str(artifact_dir),
             ],
         )
         assert result.exit_code == 1
@@ -148,9 +168,7 @@ class TestReportErrors:
 
 
 class TestReportHappyPath:
-    def test_writes_self_contained_report_with_both_sections(
-        self, tmp_path: Path
-    ) -> None:
+    def test_writes_self_contained_report_with_both_sections(self, tmp_path: Path) -> None:
         artifact_dir = tmp_path / ".wanamaker"
         csv = _write_data_csv(tmp_path)
         run_dir = _write_run(tmp_path, csv_path=csv, artifact_dir=artifact_dir)
@@ -161,8 +179,10 @@ class TestReportHappyPath:
             app,
             [
                 "report",
-                "--run-id", "00000000_20260101T000000Z",
-                "--artifact-dir", str(artifact_dir),
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--artifact-dir",
+                str(artifact_dir),
             ],
         )
         assert result.exit_code == 0, result.output
@@ -188,14 +208,19 @@ class TestReportHappyPath:
             movements=[
                 ParameterMovement(
                     name="channel.search.coefficient",
-                    previous_mean=2.0, current_mean=2.05,
-                    previous_ci=(1.8, 2.2), current_ci=(1.85, 2.25),
+                    previous_mean=2.0,
+                    current_mean=2.05,
+                    previous_ci=(1.8, 2.2),
+                    current_ci=(1.85, 2.25),
                     movement_class=MovementClass.WITHIN_PRIOR_CI,
                 ),
             ],
         )
         run_dir = _write_run(
-            tmp_path, csv_path=csv, artifact_dir=artifact_dir, refresh_diff=diff,
+            tmp_path,
+            csv_path=csv,
+            artifact_dir=artifact_dir,
+            refresh_diff=diff,
         )
 
         from wanamaker.cli import app
@@ -204,8 +229,10 @@ class TestReportHappyPath:
             app,
             [
                 "report",
-                "--run-id", "00000000_20260101T000000Z",
-                "--artifact-dir", str(artifact_dir),
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--artifact-dir",
+                str(artifact_dir),
             ],
         )
         assert result.exit_code == 0, result.output
@@ -226,9 +253,12 @@ class TestReportHappyPath:
             app,
             [
                 "report",
-                "--run-id", "00000000_20260101T000000Z",
-                "--artifact-dir", str(artifact_dir),
-                "--output", str(custom),
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--artifact-dir",
+                str(artifact_dir),
+                "--output",
+                str(custom),
             ],
         )
         assert result.exit_code == 0, result.output
@@ -237,7 +267,8 @@ class TestReportHappyPath:
         assert "# Executive summary" in body and "# Model Trust Card" in body
 
     def test_advisor_rationale_appears_for_wide_posterior_channel(
-        self, tmp_path: Path,
+        self,
+        tmp_path: Path,
     ) -> None:
         """A high-share, wide-HDI channel must surface the advisor's
         rationale in the Recommended actions section, with real spend
@@ -248,18 +279,29 @@ class TestReportHappyPath:
             channel_contributions=[
                 ChannelContributionSummary(
                     channel="search",
-                    mean_contribution=300.0, hdi_low=100.0, hdi_high=500.0,
-                    roi_mean=2.0, roi_hdi_low=0.5, roi_hdi_high=3.5,
-                    observed_spend_min=10.0, observed_spend_max=15.0,
+                    mean_contribution=300.0,
+                    hdi_low=100.0,
+                    hdi_high=500.0,
+                    roi_mean=2.0,
+                    roi_hdi_low=0.5,
+                    roi_hdi_high=3.5,
+                    observed_spend_min=10.0,
+                    observed_spend_max=15.0,
                 ),
             ],
             convergence=ConvergenceSummary(
-                max_r_hat=1.005, min_ess_bulk=500.0,
-                n_divergences=0, n_chains=4, n_draws=1000,
+                max_r_hat=1.005,
+                min_ess_bulk=500.0,
+                n_divergences=0,
+                n_chains=4,
+                n_draws=1000,
             ),
         )
         run_dir = _write_run(
-            tmp_path, csv_path=csv, artifact_dir=artifact_dir, summary=weak_summary,
+            tmp_path,
+            csv_path=csv,
+            artifact_dir=artifact_dir,
+            summary=weak_summary,
         )
 
         from wanamaker.cli import app
@@ -268,8 +310,10 @@ class TestReportHappyPath:
             app,
             [
                 "report",
-                "--run-id", "00000000_20260101T000000Z",
-                "--artifact-dir", str(artifact_dir),
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--artifact-dir",
+                str(artifact_dir),
             ],
         )
         assert result.exit_code == 0, result.output
@@ -280,3 +324,53 @@ class TestReportHappyPath:
         # Spend phrase quotes real spend from the training data
         # (search column sums to 51 in the toy CSV).
         assert "significant spend (51)" in body
+
+    def test_report_wires_spend_cv_and_holdout_actuals_into_trust_card(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Healthy varying spend + matched holdout periods evaluate to PASS.
+
+        Holdout accuracy reads ``holdout_predictive`` only; the fixture's
+        in-sample predictive must not count as holdout evidence.
+        """
+        artifact_dir = tmp_path / ".wanamaker"
+        csv = tmp_path / "varying.csv"
+        csv.write_text(
+            textwrap.dedent(
+                """\
+                week,revenue,search,tv
+                2024-01-01,100,10,40
+                2024-01-08,110,15,60
+                2024-01-15,120,20,80
+                2024-01-22,118,12,50
+                """
+            )
+        )
+        summary = dataclasses.replace(
+            _summary(),
+            holdout_predictive=PredictiveSummary(
+                periods=["2024-01-15", "2024-01-22"],
+                mean=[120, 118],
+                hdi_low=[110, 108],
+                hdi_high=[130, 128],
+            ),
+        )
+        run_dir = _write_run(tmp_path, csv_path=csv, artifact_dir=artifact_dir, summary=summary)
+
+        from wanamaker.cli import app
+
+        result = runner.invoke(
+            app,
+            [
+                "report",
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--artifact-dir",
+                str(artifact_dir),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        body = (run_dir / "report.md").read_text(encoding="utf-8")
+        assert "Holdout WAPE is 0.0%." in body
+        assert "All channel spend series have enough variation for saturation checks." in body

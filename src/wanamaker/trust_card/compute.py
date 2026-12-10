@@ -53,14 +53,14 @@ def build_trust_card(
     spend_cv_by_channel: Mapping[str, float] | None = None,
     lift_test_priors: Mapping[str, LiftPrior] | None = None,
     spend_by_channel: Mapping[str, float] | None = None,
+    validation_skipped: bool = False,
 ) -> TrustCard:
     """Build a v1 Trust Card from completed fit artifacts.
 
     Args:
         summary: Engine-neutral posterior summary from the completed fit.
         holdout_actuals: Actual target values for the same periods as
-            ``summary.in_sample_predictive`` when that predictive summary is
-            being used as a held-out-period prediction.
+            ``summary.holdout_predictive``.
         refresh_diff: Optional diff against a previous run. When absent, the
             refresh-stability dimension is omitted.
         prior_sensitivity: Optional prior sensitivity result. When absent, the
@@ -72,6 +72,9 @@ def build_trust_card(
             absent or empty, the lift-test consistency dimension is omitted.
         spend_by_channel: Optional total spend per channel. Used to calculate
             the percentage of media spend covered by lift tests.
+        validation_skipped: When ``True`` (the run used ``--skip-validation``),
+            includes a ``weak`` ``data_validation`` dimension flagging that
+            pre-fit readiness checks were bypassed (FR-2.4).
 
     Returns:
         Trust card with deterministic v1 dimensions.
@@ -89,6 +92,17 @@ def build_trust_card(
         dimensions.append(
             lift_test_consistency_dimension(
                 summary.channel_contributions, lift_test_priors, spend_by_channel
+            )
+        )
+    if validation_skipped:
+        dimensions.append(
+            TrustDimension(
+                name="data_validation",
+                status=TrustStatus.WEAK,
+                explanation=(
+                    "Pre-fit data readiness validation was bypassed (--skip-validation). "
+                    "Inspect data quality before using these results for decisions."
+                ),
             )
         )
 
@@ -150,8 +164,13 @@ def holdout_accuracy_dimension(
     summary: PosteriorSummary,
     actuals: Sequence[float] | None,
 ) -> TrustDimension:
-    """Assess held-out predictive accuracy using WAPE."""
-    predictive = summary.in_sample_predictive
+    """Assess held-out predictive accuracy using WAPE.
+
+    Reads only ``summary.holdout_predictive``. In-sample predictions are fit
+    to the same observations they would be scored against, so they are never
+    treated as holdout evidence.
+    """
+    predictive = summary.holdout_predictive
     if predictive is None or actuals is None:
         return TrustDimension(
             name="holdout_accuracy",
@@ -204,9 +223,7 @@ def refresh_stability_dimension(refresh_diff: RefreshDiff) -> TrustDimension:
     return TrustDimension(
         name="refresh_stability",
         status=status,
-        explanation=(
-            f"{fraction:.1%} of {n_movements} parameter movement(s) were unexplained."
-        ),
+        explanation=(f"{fraction:.1%} of {n_movements} parameter movement(s) were unexplained."),
     )
 
 
@@ -340,8 +357,7 @@ def lift_test_consistency_dimension(
         coverage_str = f" covering {coverage_pct:.0%} of media spend"
 
     base_explanation = (
-        f"Calibrated with {num_tests} lift test{'s' if num_tests != 1 else ''}"
-        f"{coverage_str}."
+        f"Calibrated with {num_tests} lift test{'s' if num_tests != 1 else ''}{coverage_str}."
     )
 
     parts = []

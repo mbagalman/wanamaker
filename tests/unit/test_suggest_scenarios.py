@@ -185,14 +185,16 @@ def test_every_candidate_passes_validate_candidate_spend(tmp_path) -> None:
     summary = _summary()
 
     result = suggest_scenarios(
-        summary, baseline, constraints, seed=0,
+        summary,
+        baseline,
+        constraints,
+        seed=0,
         engine=_LinearEngine({"search": 3.0, "tv": 1.0, "affiliate": 0.5}),
     )
 
     assert result.candidates, "expected at least one candidate"
     baseline_totals = {
-        channel: float(baseline[channel].sum())
-        for channel in ("search", "tv", "affiliate")
+        channel: float(baseline[channel].sum()) for channel in ("search", "tv", "affiliate")
     }
     for candidate in result.candidates:
         candidate_totals = {
@@ -217,7 +219,10 @@ def test_hold_total_preserved_across_every_candidate(tmp_path) -> None:
     baseline_total = baseline[["search", "tv", "affiliate"]].sum().sum()
 
     result = suggest_scenarios(
-        _summary(), baseline, constraints, seed=0,
+        _summary(),
+        baseline,
+        constraints,
+        seed=0,
         engine=_LinearEngine({"search": 3.0, "tv": 1.0, "affiliate": 0.5}),
     )
 
@@ -241,7 +246,10 @@ def test_max_channel_change_respected_per_channel(tmp_path) -> None:
     baseline = _baseline()
 
     result = suggest_scenarios(
-        _summary(), baseline, constraints, seed=0,
+        _summary(),
+        baseline,
+        constraints,
+        seed=0,
         engine=_LinearEngine({"search": 3.0, "tv": 1.0, "affiliate": 0.5}),
     )
 
@@ -274,7 +282,10 @@ def test_locked_channel_never_changes(tmp_path) -> None:
     baseline = _baseline()
 
     result = suggest_scenarios(
-        _summary(), baseline, constraints, seed=0,
+        _summary(),
+        baseline,
+        constraints,
+        seed=0,
         engine=_LinearEngine({"search": 3.0, "tv": 1.0, "affiliate": 0.5}),
     )
 
@@ -300,7 +311,10 @@ def test_excluded_channel_never_used(tmp_path) -> None:
         )
     )
     result = suggest_scenarios(
-        _summary(), _baseline(), constraints, seed=0,
+        _summary(),
+        _baseline(),
+        constraints,
+        seed=0,
         engine=_LinearEngine({"search": 3.0, "tv": 1.0, "affiliate": 0.5}),
     )
 
@@ -324,7 +338,10 @@ def test_spend_invariant_channel_blocked_with_explanation(tmp_path) -> None:
     summary = _summary(spend_invariant={"affiliate": True})
 
     result = suggest_scenarios(
-        summary, _baseline(), constraints, seed=0,
+        summary,
+        _baseline(),
+        constraints,
+        seed=0,
         engine=_LinearEngine({"search": 3.0, "tv": 1.0, "affiliate": 0.5}),
     )
 
@@ -348,7 +365,10 @@ def test_zero_baseline_channel_blocked(tmp_path) -> None:
     baseline = _baseline(affiliate=0.0)
 
     result = suggest_scenarios(
-        _summary(), baseline, constraints, seed=0,
+        _summary(),
+        baseline,
+        constraints,
+        seed=0,
         engine=_LinearEngine({"search": 3.0, "tv": 1.0, "affiliate": 0.5}),
     )
 
@@ -374,7 +394,10 @@ def test_no_candidates_when_only_one_eligible_channel(tmp_path) -> None:
     )
 
     result = suggest_scenarios(
-        _summary(), _baseline(), constraints, seed=0,
+        _summary(),
+        _baseline(),
+        constraints,
+        seed=0,
         engine=_LinearEngine({"search": 3.0, "tv": 1.0, "affiliate": 0.5}),
     )
 
@@ -401,7 +424,10 @@ def test_distinct_candidates_no_duplicates(tmp_path) -> None:
     )
 
     result = suggest_scenarios(
-        _summary(), _baseline(), constraints, seed=0,
+        _summary(),
+        _baseline(),
+        constraints,
+        seed=0,
         engine=_LinearEngine({"search": 3.0, "tv": 1.0, "affiliate": 0.5}),
     )
 
@@ -428,7 +454,10 @@ def test_top_n_is_a_hard_cap(tmp_path) -> None:
     )
 
     result = suggest_scenarios(
-        _summary(), _baseline(), constraints, seed=0,
+        _summary(),
+        _baseline(),
+        constraints,
+        seed=0,
         engine=_LinearEngine({"search": 3.0, "tv": 1.0, "affiliate": 0.5}),
     )
 
@@ -462,7 +491,10 @@ def test_historical_support_gate_records_rejection(tmp_path) -> None:
     )
 
     result = suggest_scenarios(
-        summary, _baseline(), constraints, seed=0,
+        summary,
+        _baseline(),
+        constraints,
+        seed=0,
         engine=_LinearEngine({"search": 3.0, "tv": 1.0, "affiliate": 0.5}),
     )
 
@@ -493,16 +525,17 @@ def test_historical_support_disabled_allows_extrapolation(tmp_path) -> None:
     )
 
     result = suggest_scenarios(
-        summary, _baseline(), constraints, seed=0,
+        summary,
+        _baseline(),
+        constraints,
+        seed=0,
         engine=_LinearEngine({"search": 3.0, "tv": 1.0, "affiliate": 0.5}),
     )
 
     assert result.candidates, (
         "with historical support disabled, candidates should still be produced"
     )
-    historical_rejections = [
-        r for r in result.rejections if "historical" in r.reason.lower()
-    ]
+    historical_rejections = [r for r in result.rejections if "historical" in r.reason.lower()]
     assert historical_rejections == []
 
 
@@ -524,7 +557,10 @@ def test_rankings_use_candidate_labels_not_plan_n(tmp_path) -> None:
     )
 
     result = suggest_scenarios(
-        _summary(), _baseline(), constraints, seed=0,
+        _summary(),
+        _baseline(),
+        constraints,
+        seed=0,
         engine=_LinearEngine({"search": 3.0, "tv": 1.0, "affiliate": 0.5}),
         baseline_label="baseline_plan",
     )
@@ -532,9 +568,9 @@ def test_rankings_use_candidate_labels_not_plan_n(tmp_path) -> None:
     ranking_names = {ranked.plan_name for ranked in result.rankings}
     expected = {"baseline_plan", *(c.label for c in result.candidates)}
     assert ranking_names == expected
-    assert all(
-        not name.startswith("Plan ") for name in ranking_names
-    ), "candidate ranking still has the placeholder 'Plan N' labels"
+    assert all(not name.startswith("Plan ") for name in ranking_names), (
+        "candidate ranking still has the placeholder 'Plan N' labels"
+    )
 
 
 def test_baseline_present_in_ranking_with_is_baseline_flag(tmp_path) -> None:
@@ -550,7 +586,10 @@ def test_baseline_present_in_ranking_with_is_baseline_flag(tmp_path) -> None:
     )
 
     result = suggest_scenarios(
-        _summary(), _baseline(), constraints, seed=0,
+        _summary(),
+        _baseline(),
+        constraints,
+        seed=0,
         engine=_LinearEngine({"search": 3.0, "tv": 1.0, "affiliate": 0.5}),
         baseline_label="baseline_plan",
     )
@@ -575,7 +614,9 @@ def test_higher_roi_recipient_is_preferred(tmp_path) -> None:
 
     result = suggest_scenarios(
         _summary(rois={"search": 5.0, "tv": 1.0, "affiliate": 0.2}),
-        _baseline(), constraints, seed=0,
+        _baseline(),
+        constraints,
+        seed=0,
         engine=_LinearEngine({"search": 5.0, "tv": 1.0, "affiliate": 0.2}),
     )
 
@@ -602,18 +643,16 @@ def test_empty_when_no_eligible_pair_records_no_rejections(tmp_path) -> None:
             ),
         )
     )
-    summary = _summary(
-        spend_invariant={"search": True, "tv": True, "affiliate": True}
-    )
+    summary = _summary(spend_invariant={"search": True, "tv": True, "affiliate": True})
 
     result = suggest_scenarios(
-        summary, _baseline(), constraints, seed=0,
+        summary,
+        _baseline(),
+        constraints,
+        seed=0,
         engine=_LinearEngine({"search": 1.0, "tv": 1.0, "affiliate": 1.0}),
     )
 
     assert result.candidates == []
     assert result.rejections == []
-    assert all(
-        reason == "spend_invariant"
-        for reason in result.blocked_channels.values()
-    )
+    assert all(reason == "spend_invariant" for reason in result.blocked_channels.values())

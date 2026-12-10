@@ -499,8 +499,7 @@ def recommend_ramp(
     engine: PosteriorPredictiveEngine,
     trust_card: TrustCard | None = None,
     risk_tolerance: RiskTolerance | None = None,
-) -> RampRecommendation:
-    ...
+) -> RampRecommendation: ...
 ```
 
 `risk_tolerance` can be deferred. The first version can use a fixed conservative

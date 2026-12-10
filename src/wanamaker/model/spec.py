@@ -80,28 +80,25 @@ class ChannelSpec:
 
 @dataclass(frozen=True)
 class LiftPrior:
-    """Informative ROI prior derived from a lift test result.
+    """Informative ROI calibration constraint derived from a lift test result.
 
-    When a channel has a lift test, the measured incremental lift replaces
-    the default uninformative coefficient prior with a Normal prior centred
-    at the observed ROI estimate.
+    When a channel has a lift test, the measured incremental ROI calibrates
+    the model-implied channel ROI (``sum(contribution) / sum(spend)``) via a
+    Gaussian observation centred at ``mean_roi`` with standard deviation
+    ``sd_roi``. Adstock and saturation parameters continue to use their
+    configured priors.
 
-    The prior is placed on the channel *coefficient* (revenue per unit of
-    transformed spend), not directly on adstock or saturation parameters,
-    which continue to use their default priors.
-
-    Reference: FR-1.3 — lift-test calibration.
+    Reference: FR-1.3, FR-3.3 — lift-test calibration.
 
     Attributes:
         mean_roi: Point estimate of revenue per unit of spend from the
-            lift test (e.g. roi_estimate). Used as the mean of the Normal
-            coefficient prior.
+            lift test (e.g. ``roi_estimate``).
         sd_roi: Standard deviation of the ROI estimate from the lift test.
-            Wider intervals result in a less informative calibration prior.
-            Must be strictly positive.
+            Wider intervals result in a less informative calibration
+            constraint. Must be strictly positive.
         confidence: Nominal confidence level of the lift test interval
-            (e.g. 0.95).  Stored for auditing; not used in the prior
-            directly (the sd already encodes the uncertainty).
+            (e.g. 0.95).  Stored for auditing; not used directly (``sd_roi``
+            already encodes the uncertainty).
         n_tests: Number of underlying lift-test rows that contributed to
             this prior. ``1`` for a single-test prior. When multiple
             tests for the same channel are pooled (#78), this records
@@ -184,7 +181,7 @@ class SeasonalitySpec:
     """
 
     fourier_order: int = 2
-    period_weeks: float = 365.25 / 7.0   # ≈ 52.18 weeks
+    period_weeks: float = 365.25 / 7.0  # ≈ 52.18 weeks
     include_trend: bool = False
 
 

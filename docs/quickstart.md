@@ -251,7 +251,7 @@ wanamaker forecast --run-id <run_id> --plan path/to/plan.csv
 Compare multiple plans:
 
 ```bash
-wanamaker compare-scenarios --run-id <run_id> --plans path/to/base.csv path/to/test.csv
+wanamaker compare-scenarios --run-id <run_id> --plans path/to/base.csv --plans path/to/test.csv
 ```
 
 Scenario comparison is not automatic optimization. You provide the candidate

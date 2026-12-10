@@ -18,7 +18,9 @@ the refresh stability dimension of the Trust Card (FR-4.5).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from enum import StrEnum
+from typing import Any
 
 
 class MovementClass(StrEnum):
@@ -78,7 +80,7 @@ def classify_movement(
     return MovementClass.UNEXPLAINED
 
 
-def unexplained_fraction(movements: list) -> float:
+def unexplained_fraction(movements: Sequence[Any]) -> float:
     """Return the fraction of movements classified as UNEXPLAINED.
 
     This is the headline refresh-stability metric fed to the Trust Card
@@ -94,7 +96,6 @@ def unexplained_fraction(movements: list) -> float:
     if not movements:
         return 0.0
     n_unexplained = sum(
-        1 for m in movements
-        if getattr(m, "movement_class", None) == MovementClass.UNEXPLAINED
+        1 for m in movements if getattr(m, "movement_class", None) == MovementClass.UNEXPLAINED
     )
     return n_unexplained / len(movements)

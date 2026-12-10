@@ -85,7 +85,7 @@ synthetic data.
 ## Step 3 — Compare the two plans
 
 ```bash
-wanamaker compare-scenarios --run-id "$RUN_ID" --plans baseline.csv tv_to_ctv.csv
+wanamaker compare-scenarios --run-id "$RUN_ID" --plans baseline.csv --plans tv_to_ctv.csv
 ```
 
 The output ranks the plans by expected outcome with credible intervals.

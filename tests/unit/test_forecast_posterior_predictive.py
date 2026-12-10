@@ -98,8 +98,7 @@ def test_forecast_flags_periods_above_historical_max() -> None:
     result = forecast(_summary(), _wide_plan(), seed=0, engine=FakeEngine())
 
     above_max = [
-        flag for flag in result.extrapolation_flags
-        if flag.direction == "above_historical_max"
+        flag for flag in result.extrapolation_flags if flag.direction == "above_historical_max"
     ]
     assert [(flag.period, flag.channel) for flag in above_max] == [
         ("2026-01-12", "search"),
@@ -112,12 +111,9 @@ def test_forecast_flags_periods_below_historical_min() -> None:
     result = forecast(_summary(), _wide_plan(), seed=0, engine=FakeEngine())
 
     below_min = [
-        flag for flag in result.extrapolation_flags
-        if flag.direction == "below_historical_min"
+        flag for flag in result.extrapolation_flags if flag.direction == "below_historical_min"
     ]
-    assert [(flag.period, flag.channel) for flag in below_min] == [
-        ("2026-01-19", "search")
-    ]
+    assert [(flag.period, flag.channel) for flag in below_min] == [("2026-01-19", "search")]
 
 
 def test_forecast_records_spend_invariant_channels() -> None:
@@ -227,3 +223,82 @@ def test_forecast_validates_engine_output_length() -> None:
 
     with pytest.raises(ValueError, match="do not match"):
         forecast(_summary(), _wide_plan(), seed=0, engine=BadEngine())
+
+
+def test_forecast_and_load_plan_accept_and_preserve_control_columns() -> None:
+    """Plans may include control columns fitted in the model (including negatives)."""
+    from types import SimpleNamespace
+
+    from wanamaker.cli import _PosteriorBoundEngine
+    from wanamaker.engine.summary import ParameterSummary
+
+    summary = PosteriorSummary(
+        parameters=[
+            ParameterSummary(
+                name="control.promo_flag.coefficient",
+                mean=5000.0,
+                sd=500.0,
+                hdi_low=4000.0,
+                hdi_high=6000.0,
+            ),
+            ParameterSummary(
+                name="control.macro_index.coefficient",
+                mean=1000.0,
+                sd=200.0,
+                hdi_low=600.0,
+                hdi_high=1400.0,
+            ),
+        ],
+        channel_contributions=_summary().channel_contributions,
+    )
+    plan_with_controls = pd.DataFrame(
+        {
+            "period": ["2026-01-05", "2026-01-12"],
+            "search": [20.0, 30.0],
+            "tv": [100.0, 120.0],
+            "promo_flag": [0.0, 1.0],
+            "macro_index": [-0.25, 0.15],
+        }
+    )
+
+    seen: list[pd.DataFrame] = []
+
+    class CapturingEngine:
+        def posterior_predictive(
+            self, posterior: object, new_data: pd.DataFrame, seed: int
+        ) -> PredictiveSummary:
+            del posterior, seed
+            seen.append(new_data.copy())
+            return PredictiveSummary(
+                periods=new_data["period"].astype(str).tolist(),
+                mean=[100.0] * len(new_data),
+                hdi_low=[90.0] * len(new_data),
+                hdi_high=[110.0] * len(new_data),
+            )
+
+    raw = SimpleNamespace(
+        model_spec=SimpleNamespace(control_columns=["promo_flag", "macro_index"]),
+        control_means={"promo_flag": 0.2, "macro_index": 0.05},
+    )
+    bound = _PosteriorBoundEngine(CapturingEngine(), Posterior(raw=raw))
+
+    # Case 1: explicit controls preserved verbatim.
+    forecast(summary, plan_with_controls, seed=7, engine=bound)
+    assert list(seen[-1]["promo_flag"]) == [0.0, 1.0]
+    assert list(seen[-1]["macro_index"]) == pytest.approx([-0.25, 0.15])
+
+    # Case 2: spend-only plan gets omitted controls filled with training means.
+    forecast(summary, _wide_plan(), seed=7, engine=bound)
+    assert list(seen[-1]["promo_flag"]) == pytest.approx([0.2, 0.2, 0.2])
+    assert list(seen[-1]["macro_index"]) == pytest.approx([0.05, 0.05, 0.05])
+
+    # Case 3: unknown non-control column is still rejected.
+    bad_plan = _wide_plan().assign(mystery_col=[1.0, 2.0, 3.0])
+    with pytest.raises(ValueError, match="unrecognized columns"):
+        forecast(summary, bad_plan, seed=7, engine=bound)
+
+    # Case 4: NaN in a supplied control column is rejected.
+    nan_plan = plan_with_controls.copy()
+    nan_plan.loc[0, "promo_flag"] = float("nan")
+    with pytest.raises(ValueError, match="missing values for control"):
+        forecast(summary, nan_plan, seed=7, engine=bound)

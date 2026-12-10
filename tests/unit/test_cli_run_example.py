@@ -38,7 +38,12 @@ def stub_pymc_engine(monkeypatch: pytest.MonkeyPatch) -> None:
     """
 
     def _fit(
-        self: Any, *, model_spec: Any, data: Any, seed: int, runtime_mode: str,  # noqa: ARG001
+        self: Any,
+        *,
+        model_spec: Any,
+        data: Any,
+        seed: int,
+        runtime_mode: str,  # noqa: ARG001
     ) -> FitResult:
         contributions = [
             ChannelContributionSummary(
@@ -57,8 +62,11 @@ def stub_pymc_engine(monkeypatch: pytest.MonkeyPatch) -> None:
         summary = PosteriorSummary(
             channel_contributions=contributions,
             convergence=ConvergenceSummary(
-                max_r_hat=1.005, min_ess_bulk=500.0,
-                n_divergences=0, n_chains=4, n_draws=1000,
+                max_r_hat=1.005,
+                min_ess_bulk=500.0,
+                n_divergences=0,
+                n_chains=4,
+                n_draws=1000,
             ),
             in_sample_predictive=PredictiveSummary(
                 periods=data["week"].astype(str).tolist(),
@@ -77,9 +85,7 @@ def stub_pymc_engine(monkeypatch: pytest.MonkeyPatch) -> None:
         return Posterior(raw=object())
 
     monkeypatch.setattr("wanamaker.engine.pymc.PyMCEngine.fit", _fit)
-    monkeypatch.setattr(
-        "wanamaker.engine.pymc.PyMCEngine.load_posterior", _load_posterior
-    )
+    monkeypatch.setattr("wanamaker.engine.pymc.PyMCEngine.load_posterior", _load_posterior)
 
 
 # ---------------------------------------------------------------------------
@@ -117,8 +123,10 @@ class TestRunExampleErrors:
             app,
             [
                 "run",
-                "--example", "not_a_thing",
-                "--artifact-dir", str(tmp_path / ".wanamaker"),
+                "--example",
+                "not_a_thing",
+                "--artifact-dir",
+                str(tmp_path / ".wanamaker"),
             ],
         )
         assert result.exit_code == 2
@@ -133,7 +141,9 @@ class TestRunExampleErrors:
 
 class TestRunExampleHappyPath:
     def test_chains_diagnose_fit_report_and_writes_report_md(
-        self, tmp_path: Path, stub_pymc_engine: None,
+        self,
+        tmp_path: Path,
+        stub_pymc_engine: None,
     ) -> None:
         from wanamaker.cli import app
 
@@ -143,8 +153,10 @@ class TestRunExampleHappyPath:
             app,
             [
                 "run",
-                "--example", "public_benchmark",
-                "--artifact-dir", str(artifact_dir),
+                "--example",
+                "public_benchmark",
+                "--artifact-dir",
+                str(artifact_dir),
             ],
         )
         assert result.exit_code == 0, result.output
@@ -160,8 +172,12 @@ class TestRunExampleHappyPath:
         assert len(runs) == 1
         run_dir = runs[0]
         for name in (
-            "manifest.json", "config.yaml", "summary.json",
-            "data_hash.txt", "engine.txt", "report.md",
+            "manifest.json",
+            "config.yaml",
+            "summary.json",
+            "data_hash.txt",
+            "engine.txt",
+            "report.md",
         ):
             assert (run_dir / name).exists(), f"missing {name}"
 
@@ -170,8 +186,10 @@ class TestRunExampleHappyPath:
         materialised = artifact_dir / "_example_public_benchmark_config.yaml"
         assert materialised.exists()
         body = materialised.read_text()
-        assert "wanamaker/_examples/public_benchmark/public_example.csv" in body \
+        assert (
+            "wanamaker/_examples/public_benchmark/public_example.csv" in body
             or "wanamaker\\_examples\\public_benchmark\\public_example.csv" in body
+        )
 
         # The report content is printed to stdout at the end.
         report_body = (run_dir / "report.md").read_text(encoding="utf-8")
@@ -179,7 +197,13 @@ class TestRunExampleHappyPath:
         assert "# Model Trust Card" in report_body
         # Every spend channel from the bundled config appears in the report.
         for channel in (
-            "paid_search", "paid_social", "linear_tv", "ctv",
-            "online_video", "display", "affiliate", "email",
+            "paid_search",
+            "paid_social",
+            "linear_tv",
+            "ctv",
+            "online_video",
+            "display",
+            "affiliate",
+            "email",
         ):
             assert f"`{channel}`" in report_body

@@ -140,4 +140,11 @@ class PosteriorSummary:
     channel_contributions: list[ChannelContributionSummary] = field(default_factory=list)
     convergence: ConvergenceSummary | None = None
     in_sample_predictive: PredictiveSummary | None = None
-    """Posterior predictive over the training period (for holdout accuracy)."""
+    """Posterior predictive over the reporting window: every period of the
+    input data, including any holdout periods. This is the same window that
+    ``channel_contributions`` and ROI are summed over, so reports can pair the
+    two (e.g. the waterfall baseline) and use it for the period range."""
+    holdout_predictive: PredictiveSummary | None = None
+    """Out-of-sample posterior predictive over the holdout periods (FR-5.4),
+    or ``None`` when no holdout was configured. The Trust Card's holdout
+    accuracy dimension reads this field and nothing else."""

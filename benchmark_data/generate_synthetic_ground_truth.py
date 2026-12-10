@@ -187,10 +187,14 @@ def _make_controls(
     week_index: NDArray[np.float64],
     rng: np.random.Generator,
 ) -> dict[str, NDArray[np.float64]]:
-    price_index = 1.0 + 0.025 * np.sin(2.0 * np.pi * week_index / 26.0) + rng.normal(
-        0.0,
-        0.01,
-        size=N_WEEKS,
+    price_index = (
+        1.0
+        + 0.025 * np.sin(2.0 * np.pi * week_index / 26.0)
+        + rng.normal(
+            0.0,
+            0.01,
+            size=N_WEEKS,
+        )
     )
     promo_flag = np.zeros(N_WEEKS, dtype=np.float64)
     promo_flag[rng.choice(np.arange(N_WEEKS), size=12, replace=False)] = 1.0

@@ -138,7 +138,10 @@ def _install_stub_engine(monkeypatch: pytest.MonkeyPatch, mode: str) -> dict[str
         return Posterior(raw=object())
 
     def _posterior_predictive(
-        self: Any, posterior: Any, new_data: Any, seed: int  # noqa: ARG001
+        self: Any,
+        posterior: Any,
+        new_data: Any,
+        seed: int,  # noqa: ARG001
     ) -> PredictiveSummary:
         captured["seeds"].append(seed)
         df = pd.DataFrame(new_data)
@@ -170,10 +173,12 @@ def _draws_for_mode(mode: str, search: np.ndarray, *, n_periods: int) -> np.ndar
     if mode == "proceed":
         fraction = max(0.0, min(1.0, (first_search - 10.0) / 10.0))
         if fraction > 0.50:
-            delta = np.concatenate([
-                np.full(70, 100.0 * fraction),
-                np.full(30, -10.0 * fraction),
-            ])
+            delta = np.concatenate(
+                [
+                    np.full(70, 100.0 * fraction),
+                    np.full(30, -10.0 * fraction),
+                ]
+            )
         else:
             delta = np.full(100, 100.0 * fraction)
     elif mode == "stage":
@@ -212,10 +217,16 @@ def _invoke_recommend_ramp(
         summary=summary,
     )
     baseline = _write_plan_csv(
-        tmp_path, "base.csv", search=baseline_search, tv=baseline_tv,
+        tmp_path,
+        "base.csv",
+        search=baseline_search,
+        tv=baseline_tv,
     )
     target = _write_plan_csv(
-        tmp_path, "alt.csv", search=target_search, tv=target_tv,
+        tmp_path,
+        "alt.csv",
+        search=target_search,
+        tv=target_tv,
     )
 
     from wanamaker.cli import app
@@ -294,8 +305,7 @@ def test_report_contains_risk_table_failed_gates_and_advisor_handoff(
     body = (run_dir / "ramp_base_to_alt.md").read_text()
     # Decision ladder is the lead executive-facing table.
     assert (
-        "| Ramp | Expected lift | Downside risk | Historical support | "
-        "Trust Card gate | Verdict |"
+        "| Ramp | Expected lift | Downside risk | Historical support | Trust Card gate | Verdict |"
     ) in body
     # Analyst detail table is preserved at the bottom.
     assert "## Sizing detail (for analysts)" in body

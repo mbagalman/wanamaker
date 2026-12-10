@@ -255,9 +255,7 @@ def test_multi_scenario_overlay_falls_back_on_mismatched_series_lengths() -> Non
 
 def test_multi_scenario_overlay_is_deterministic() -> None:
     scenarios = [_scenario("a"), _scenario("b")]
-    assert multi_scenario_overlay_svg(scenarios) == multi_scenario_overlay_svg(
-        scenarios
-    )
+    assert multi_scenario_overlay_svg(scenarios) == multi_scenario_overlay_svg(scenarios)
 
 
 def test_multi_scenario_overlay_handles_single_scenario_like_legacy() -> None:
@@ -318,7 +316,7 @@ def test_response_curves_observed_band_present_when_range_known() -> None:
     channels = [_channel("ch_a", observed_spend_min=1000, observed_spend_max=5000)]
     svg = response_curves_svg(channels)
     # The observed-range band is a low-opacity rect inside the panel.
-    assert "fill-opacity=\"0.18\"" in svg
+    assert 'fill-opacity="0.18"' in svg
 
 
 def test_response_curves_spend_invariant_shows_placeholder_no_curve() -> None:
@@ -368,6 +366,7 @@ def test_response_curves_curve_passes_through_origin() -> None:
     # First polyline point is at the panel's left padding x. The y
     # should be near the baseline (largest y-value in the panel).
     import re
+
     polyline = re.search(r'<polyline points="([^"]+)"', svg)
     assert polyline is not None
     first_point = polyline.group(1).split()[0]
@@ -477,9 +476,7 @@ def test_waterfall_segment_widths_are_proportional() -> None:
         _channel("ch_b", contribution_mean=2000),
     ]
     svg = contribution_waterfall_svg(baseline_total=0, channels=channels)
-    widths = [
-        float(m) for m in re.findall(r'<rect[^>]*width="([\d.]+)"', svg)
-    ]
+    widths = [float(m) for m in re.findall(r'<rect[^>]*width="([\d.]+)"', svg)]
     assert len(widths) == 2
     # 2:1 ratio between the two channels.
     assert abs(widths[0] / widths[1] - 2.0) < 0.05

@@ -132,7 +132,7 @@ class ChannelPriors:
 #   email_crm             0.5–1 w  → median 0.7 w  → mu = −0.3567
 #   promotions_discounting 0–1 w   → median 0.5 w  → mu = −0.6931
 
-_HILL_ALPHA_MU: float = math.log(1.5)   # ≈ 0.4055
+_HILL_ALPHA_MU: float = math.log(1.5)  # ≈ 0.4055
 _HILL_ALPHA_SIGMA: float = 0.50
 
 _PRIORS: dict[str, ChannelPriors] = {
@@ -144,12 +144,11 @@ _PRIORS: dict[str, ChannelPriors] = {
     # Ref: Robyn Analyst's Guide §4; adstock_and_saturation.md §4.1.
     # -----------------------------------------------------------------------
     "paid_search": ChannelPriors(
-        half_life_mu=math.log(1.0),    # median 1.0 week
+        half_life_mu=math.log(1.0),  # median 1.0 week
         half_life_sigma=0.35,
         hill_alpha_mu=_HILL_ALPHA_MU,
         hill_alpha_sigma=_HILL_ALPHA_SIGMA,
     ),
-
     # -----------------------------------------------------------------------
     # Paid social — mix of performance (short) and brand (longer).
     # Retargeting pixels and lookalike audiences extend the tail beyond
@@ -157,12 +156,11 @@ _PRIORS: dict[str, ChannelPriors] = {
     # Ref: Jin et al. (2017) Table 2; adstock_and_saturation.md §4.1.
     # -----------------------------------------------------------------------
     "paid_social": ChannelPriors(
-        half_life_mu=math.log(2.0),    # median 2.0 weeks
+        half_life_mu=math.log(2.0),  # median 2.0 weeks
         half_life_sigma=0.40,
         hill_alpha_mu=_HILL_ALPHA_MU,
         hill_alpha_sigma=_HILL_ALPHA_SIGMA,
     ),
-
     # -----------------------------------------------------------------------
     # Online video (YouTube, OTT pre-roll, etc.) — awareness + some response.
     # Mix of upper-funnel brand exposure and lower-funnel retargeting.
@@ -170,12 +168,11 @@ _PRIORS: dict[str, ChannelPriors] = {
     # Ref: Robyn Analyst's Guide; adstock_and_saturation.md §4.1.
     # -----------------------------------------------------------------------
     "video": ChannelPriors(
-        half_life_mu=math.log(3.0),    # median 3.0 weeks
+        half_life_mu=math.log(3.0),  # median 3.0 weeks
         half_life_sigma=0.40,
         hill_alpha_mu=_HILL_ALPHA_MU,
         hill_alpha_sigma=_HILL_ALPHA_SIGMA,
     ),
-
     # -----------------------------------------------------------------------
     # Linear TV — primarily brand-building; long ambient carryover.
     # Broadbent (1979) documented 4–8 weeks for UK TV; subsequent studies
@@ -185,12 +182,11 @@ _PRIORS: dict[str, ChannelPriors] = {
     # Ref: Broadbent (1979); Jin et al. (2017); adstock_and_saturation.md §4.1.
     # -----------------------------------------------------------------------
     "linear_tv": ChannelPriors(
-        half_life_mu=math.log(6.0),    # median 6.0 weeks
+        half_life_mu=math.log(6.0),  # median 6.0 weeks
         half_life_sigma=0.45,
         hill_alpha_mu=_HILL_ALPHA_MU,
         hill_alpha_sigma=_HILL_ALPHA_SIGMA,
     ),
-
     # -----------------------------------------------------------------------
     # Connected TV (CTV) — streaming inventory; awareness-leaning.
     # Shorter than linear TV (more targetable, closer to mid-funnel)
@@ -198,12 +194,11 @@ _PRIORS: dict[str, ChannelPriors] = {
     # Ref: Robyn Analyst's Guide; adstock_and_saturation.md §4.1.
     # -----------------------------------------------------------------------
     "ctv": ChannelPriors(
-        half_life_mu=math.log(4.0),    # median 4.0 weeks
+        half_life_mu=math.log(4.0),  # median 4.0 weeks
         half_life_sigma=0.45,
         hill_alpha_mu=_HILL_ALPHA_MU,
         hill_alpha_sigma=_HILL_ALPHA_SIGMA,
     ),
-
     # -----------------------------------------------------------------------
     # Audio / podcast — episodic listening; host-read ads create persistent
     # recall. 3–6 week range is supported by Spotify/iHeart attribution
@@ -211,12 +206,11 @@ _PRIORS: dict[str, ChannelPriors] = {
     # Ref: Robyn community benchmarks; adstock_and_saturation.md §4.1.
     # -----------------------------------------------------------------------
     "audio_podcast": ChannelPriors(
-        half_life_mu=math.log(4.5),    # median 4.5 weeks
+        half_life_mu=math.log(4.5),  # median 4.5 weeks
         half_life_sigma=0.45,
         hill_alpha_mu=_HILL_ALPHA_MU,
         hill_alpha_sigma=_HILL_ALPHA_SIGMA,
     ),
-
     # -----------------------------------------------------------------------
     # Display / programmatic — short banner impressions; low recall.
     # Effect is largely immediate; retargeting pixels add a small 1–2 week
@@ -224,12 +218,11 @@ _PRIORS: dict[str, ChannelPriors] = {
     # Ref: Jin et al. (2017); adstock_and_saturation.md §4.1.
     # -----------------------------------------------------------------------
     "display_programmatic": ChannelPriors(
-        half_life_mu=math.log(1.5),    # median 1.5 weeks
+        half_life_mu=math.log(1.5),  # median 1.5 weeks
         half_life_sigma=0.40,
         hill_alpha_mu=_HILL_ALPHA_MU,
         hill_alpha_sigma=_HILL_ALPHA_SIGMA,
     ),
-
     # -----------------------------------------------------------------------
     # Affiliate — conversion-driven; last-click attribution model means
     # the sales signal is near-instantaneous. Median 1 week; tighter
@@ -237,12 +230,11 @@ _PRIORS: dict[str, ChannelPriors] = {
     # Ref: Robyn Analyst's Guide; adstock_and_saturation.md §4.1.
     # -----------------------------------------------------------------------
     "affiliate": ChannelPriors(
-        half_life_mu=math.log(1.0),    # median 1.0 week
+        half_life_mu=math.log(1.0),  # median 1.0 week
         half_life_sigma=0.35,
         hill_alpha_mu=_HILL_ALPHA_MU,
         hill_alpha_sigma=_HILL_ALPHA_SIGMA,
     ),
-
     # -----------------------------------------------------------------------
     # Email / CRM — opened and acted on within days; nearly immediate
     # engagement. Median 0.7 weeks (~5 days); tighter dispersion because
@@ -250,12 +242,11 @@ _PRIORS: dict[str, ChannelPriors] = {
     # Ref: industry email attribution studies; adstock_and_saturation.md §4.1.
     # -----------------------------------------------------------------------
     "email_crm": ChannelPriors(
-        half_life_mu=math.log(0.7),    # median 0.7 weeks (~5 days)
+        half_life_mu=math.log(0.7),  # median 0.7 weeks (~5 days)
         half_life_sigma=0.35,
         hill_alpha_mu=_HILL_ALPHA_MU,
         hill_alpha_sigma=_HILL_ALPHA_SIGMA,
     ),
-
     # -----------------------------------------------------------------------
     # Promotions / discounting — immediate redemption; the spike is the
     # event itself. Very short carryover; median 0.5 weeks with tight
@@ -263,7 +254,7 @@ _PRIORS: dict[str, ChannelPriors] = {
     # Ref: Robyn Analyst's Guide; adstock_and_saturation.md §4.1.
     # -----------------------------------------------------------------------
     "promotions_discounting": ChannelPriors(
-        half_life_mu=math.log(0.5),    # median 0.5 weeks (~3–4 days)
+        half_life_mu=math.log(0.5),  # median 0.5 weeks (~3–4 days)
         half_life_sigma=0.35,
         hill_alpha_mu=_HILL_ALPHA_MU,
         hill_alpha_sigma=_HILL_ALPHA_SIGMA,
@@ -274,8 +265,7 @@ _PRIORS: dict[str, ChannelPriors] = {
 _missing = [c for c in DEFAULT_CHANNEL_CATEGORIES if c not in _PRIORS]
 if _missing:
     raise RuntimeError(  # pragma: no cover
-        f"Missing default priors for categories: {_missing}. "
-        "Update _PRIORS in model/priors.py."
+        f"Missing default priors for categories: {_missing}. Update _PRIORS in model/priors.py."
     )
 
 
@@ -310,8 +300,5 @@ def default_priors_for_category(category: str) -> ChannelPriors:
     """
     if category not in _PRIORS:
         valid = ", ".join(sorted(_PRIORS))
-        raise ValueError(
-            f"Unknown channel category {category!r}. "
-            f"Valid categories: {valid}"
-        )
+        raise ValueError(f"Unknown channel category {category!r}. Valid categories: {valid}")
     return _PRIORS[category]

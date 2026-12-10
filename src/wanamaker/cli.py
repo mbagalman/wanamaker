@@ -9,7 +9,7 @@ Core commands per FR-6.3 plus the HTML showcase:
     wanamaker trust-card --run-id <run_id>
     wanamaker export --run-id <run_id> --format excel
     wanamaker forecast --run-id <run_id> --plan <plan.csv>
-    wanamaker compare-scenarios --run-id <run_id> --plans <p1.csv> <p2.csv> ...
+    wanamaker compare-scenarios --run-id <run_id> --plans <p1.csv> --plans <p2.csv>
     wanamaker compare-calibration --uncalibrated-run <id> --calibrated-run <id>
     wanamaker suggest-scenarios --run-id <run_id> --baseline <base.csv>
     wanamaker recommend-ramp --run-id <run_id> --baseline <base.csv> --target <alt.csv>
@@ -26,11 +26,15 @@ delegates to the relevant subpackage.
 from __future__ import annotations
 
 import shutil
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import typer
+
+if TYPE_CHECKING:
+    from wanamaker.model.spec import AnchoredPrior
 
 app = typer.Typer(
     name="wanamaker",
@@ -82,10 +86,7 @@ def diagnose(
         None,
         "--date-column",
         "-d",
-        help=(
-            "Name of the date column. Auto-detected when omitted and --config "
-            "is not provided."
-        ),
+        help=("Name of the date column. Auto-detected when omitted and --config is not provided."),
     ),
     target_column: str | None = typer.Option(
         None,
@@ -112,11 +113,14 @@ def diagnose(
     # ------------------------------------------------------------------
     # 2. Resolve column names
     # ------------------------------------------------------------------
+    resolved_date_col: str | None = None
+    resolved_target_col: str | None = None
     resolved_spend_cols: list[str] = []
     resolved_control_cols: list[str] = []
 
     if config is not None:
         from wanamaker.config import load_config
+
         cfg = load_config(config)
         resolved_date_col = cfg.data.date_column
         resolved_target_col = cfg.data.target_column
@@ -198,8 +202,14 @@ def diagnose(
     if not results:
         typer.echo(typer.style("  No issues found.", fg=typer.colors.GREEN))
 
-    level_colour = typer.colors.GREEN if level == ReadinessLevel.READY else (
-        typer.colors.YELLOW if level == ReadinessLevel.USABLE_WITH_WARNINGS else typer.colors.RED
+    level_colour = (
+        typer.colors.GREEN
+        if level == ReadinessLevel.READY
+        else (
+            typer.colors.YELLOW
+            if level == ReadinessLevel.USABLE_WITH_WARNINGS
+            else typer.colors.RED
+        )
     )
     typer.echo(typer.style(f"\nReadiness: {level.value}", fg=level_colour, bold=True))
 
@@ -268,6 +278,17 @@ def fit(
         readiness_level = "skipped"
     else:
         readiness_level = _run_diagnostics(data, cfg)
+        if readiness_level == "not_recommended":
+            typer.echo(
+                typer.style(
+                    "Error: fit blocked because data readiness is 'not_recommended'. "
+                    "Resolve the blocker(s) above before fitting, or pass "
+                    "--skip-validation only for automated/test pipelines.",
+                    fg=typer.colors.RED,
+                ),
+                err=True,
+            )
+            raise typer.Exit(code=1)
 
     # ------------------------------------------------------------------
     # 4. Build ModelSpec
@@ -352,9 +373,7 @@ def fit(
     # posterior.nc — written by the engine via the raw ArviZ InferenceData
     _write_posterior(result.posterior, paths.posterior)
 
-    typer.echo(
-        typer.style(f"\nDone. Run ID: {run_id}", fg=typer.colors.GREEN, bold=True)
-    )
+    typer.echo(typer.style(f"\nDone. Run ID: {run_id}", fg=typer.colors.GREEN, bold=True))
     typer.echo(f"  {paths.root}")
 
 
@@ -381,7 +400,6 @@ def report(
         render_executive_summary,
         render_trust_card,
     )
-    from wanamaker.trust_card.compute import build_trust_card
 
     paths = run_paths(artifact_dir, run_id)
     if not paths.config.exists():
@@ -411,14 +429,8 @@ def report(
         refresh_diff = deserialize_refresh_diff(paths.refresh_diff.read_text())
 
     cfg = load_config(paths.config)
-    lift_test_priors = _load_lift_priors_if_any(cfg)
-    spend_by_channel = _spend_by_channel_from_training_data(cfg)
-
-    trust_card = build_trust_card(
-        summary,
-        refresh_diff=refresh_diff,
-        lift_test_priors=lift_test_priors,
-        spend_by_channel=spend_by_channel,
+    trust_card, spend_by_channel = _build_run_trust_card(
+        paths, summary, cfg, refresh_diff=refresh_diff
     )
 
     # Anchor in the same Markdown file rather than a separate trust_card.md;
@@ -428,17 +440,14 @@ def report(
         trust_card,
         refresh_diff=refresh_diff,
         advisor_recommendations=_safe_advisor_recommendations(
-            summary, spend_by_channel=spend_by_channel,
+            summary,
+            spend_by_channel=spend_by_channel,
         ),
         trust_card_link="#model-trust-card",
     )
     trust_context = build_trust_card_context(summary, trust_card)
 
-    body = (
-        render_executive_summary(exec_context)
-        + "\n---\n\n"
-        + render_trust_card(trust_context)
-    )
+    body = render_executive_summary(exec_context) + "\n---\n\n" + render_trust_card(trust_context)
 
     output_path = output if output is not None else paths.root / "report.md"
     output_path.write_text(body, encoding="utf-8")
@@ -498,7 +507,6 @@ def showcase(
     )
     from wanamaker.config import load_config
     from wanamaker.reports import build_showcase_context, render_showcase
-    from wanamaker.trust_card.compute import build_trust_card
 
     paths = run_paths(artifact_dir, run_id)
     if not paths.config.exists():
@@ -528,14 +536,8 @@ def showcase(
         refresh_diff = deserialize_refresh_diff(paths.refresh_diff.read_text())
 
     cfg = load_config(paths.config)
-    lift_test_priors = _load_lift_priors_if_any(cfg)
-    spend_by_channel = _spend_by_channel_from_training_data(cfg)
-
-    trust_card = build_trust_card(
-        summary,
-        refresh_diff=refresh_diff,
-        lift_test_priors=lift_test_priors,
-        spend_by_channel=spend_by_channel,
+    trust_card, spend_by_channel = _build_run_trust_card(
+        paths, summary, cfg, refresh_diff=refresh_diff
     )
 
     # Manifest gives us the engine label and fingerprint. The showcase
@@ -548,32 +550,25 @@ def showcase(
             manifest = load_manifest(paths.manifest.read_text())
             run_fingerprint = str(manifest.get("run_fingerprint", ""))
             engine = manifest.get("engine", {}) or {}
-            engine_label = (
-                f"{engine.get('name', '?')} {engine.get('version', '?')}"
-            )
+            engine_label = f"{engine.get('name', '?')} {engine.get('version', '?')}"
         except ValueError:
             engine_label = ""
-    data_hash = (
-        paths.data_hash.read_text().strip() if paths.data_hash.exists() else ""
-    )
+    data_hash = paths.data_hash.read_text().strip() if paths.data_hash.exists() else ""
 
     scenario_forecasts: list[Any] = []
     scenario_plan_names: list[str] = []
     if scenario:
         from wanamaker.forecast.posterior_predictive import forecast as run_forecast
 
-        plan_engine, _, _, _, run_seed = _load_run_for_forecast(
-            artifact_dir, run_id
-        )
+        plan_engine, _, _, _, run_seed = _load_run_for_forecast(artifact_dir, run_id)
         for plan_path in scenario:
             typer.echo(f"Forecasting {plan_path} for showcase…")
-            scenario_forecasts.append(
-                run_forecast(summary, plan_path, run_seed, plan_engine)
-            )
+            scenario_forecasts.append(run_forecast(summary, plan_path, run_seed, plan_engine))
             scenario_plan_names.append(Path(plan_path).stem)
 
     advisor_lines = _safe_advisor_recommendations(
-        summary, spend_by_channel=spend_by_channel,
+        summary,
+        spend_by_channel=spend_by_channel,
     )
 
     context = build_showcase_context(
@@ -619,10 +614,7 @@ def trust_card(
     title: str | None = typer.Option(
         None,
         "--title",
-        help=(
-            "Override the one-pager title. "
-            "Default: 'Wanamaker MMM — <run_id short>'."
-        ),
+        help=("Override the one-pager title. Default: 'Wanamaker MMM — <run_id short>'."),
     ),
     open_browser: bool = typer.Option(
         False,
@@ -651,7 +643,6 @@ def trust_card(
         build_trust_card_one_pager_context,
         render_trust_card_one_pager,
     )
-    from wanamaker.trust_card.compute import build_trust_card
 
     paths = run_paths(artifact_dir, run_id)
     if not paths.config.exists():
@@ -681,15 +672,7 @@ def trust_card(
         refresh_diff = deserialize_refresh_diff(paths.refresh_diff.read_text())
 
     cfg = load_config(paths.config)
-    lift_test_priors = _load_lift_priors_if_any(cfg)
-    spend_by_channel = _spend_by_channel_from_training_data(cfg)
-
-    card = build_trust_card(
-        summary,
-        refresh_diff=refresh_diff,
-        lift_test_priors=lift_test_priors,
-        spend_by_channel=spend_by_channel,
-    )
+    card, _ = _build_run_trust_card(paths, summary, cfg, refresh_diff=refresh_diff)
 
     run_fingerprint = ""
     if paths.manifest.exists():
@@ -713,9 +696,7 @@ def trust_card(
 
     output_path = output if output is not None else paths.root / "trust_card.html"
     output_path.write_text(html, encoding="utf-8")
-    typer.echo(
-        typer.style(f"Trust Card one-pager saved: {output_path}", fg=typer.colors.GREEN)
-    )
+    typer.echo(typer.style(f"Trust Card one-pager saved: {output_path}", fg=typer.colors.GREEN))
 
     if open_browser:
         webbrowser.open(output_path.resolve().as_uri())
@@ -771,7 +752,6 @@ def export(
     )
     from wanamaker.config import load_config
     from wanamaker.reports import WorkbookMetadata, write_excel_workbook
-    from wanamaker.trust_card.compute import build_trust_card
 
     if format != "excel":
         typer.echo(
@@ -812,15 +792,7 @@ def export(
         refresh_diff = deserialize_refresh_diff(paths.refresh_diff.read_text())
 
     cfg = load_config(paths.config)
-    lift_test_priors = _load_lift_priors_if_any(cfg)
-    spend_by_channel = _spend_by_channel_from_training_data(cfg)
-
-    card = build_trust_card(
-        summary,
-        refresh_diff=refresh_diff,
-        lift_test_priors=lift_test_priors,
-        spend_by_channel=spend_by_channel,
-    )
+    card, _ = _build_run_trust_card(paths, summary, cfg, refresh_diff=refresh_diff)
 
     runtime_mode = cfg.run.runtime_mode
     run_fingerprint = ""
@@ -830,9 +802,7 @@ def export(
             manifest = load_manifest(paths.manifest.read_text())
             run_fingerprint = str(manifest.get("run_fingerprint", ""))
             engine = manifest.get("engine", {}) or {}
-            engine_label = (
-                f"{engine.get('name', '?')} {engine.get('version', '?')}"
-            )
+            engine_label = f"{engine.get('name', '?')} {engine.get('version', '?')}"
         except ValueError:
             engine_label = "(unknown)"
 
@@ -860,14 +830,10 @@ def export(
     if scenario:
         from wanamaker.forecast.posterior_predictive import forecast as run_forecast
 
-        plan_engine, _, _, _, run_seed = _load_run_for_forecast(
-            artifact_dir, run_id
-        )
+        plan_engine, _, _, _, run_seed = _load_run_for_forecast(artifact_dir, run_id)
         for plan_path in scenario:
             typer.echo(f"Forecasting {plan_path} for export…")
-            scenario_forecasts.append(
-                run_forecast(summary, plan_path, run_seed, plan_engine)
-            )
+            scenario_forecasts.append(run_forecast(summary, plan_path, run_seed, plan_engine))
             scenario_plan_names.append(Path(plan_path).stem)
 
     output_path = output if output is not None else paths.root / "summary.xlsx"
@@ -891,10 +857,7 @@ def run(
     example: str = typer.Option(
         ...,
         "--example",
-        help=(
-            "Bundled example to run end-to-end. "
-            f"Choices: {', '.join(_RUN_EXAMPLES)}."
-        ),
+        help=(f"Bundled example to run end-to-end. Choices: {', '.join(_RUN_EXAMPLES)}."),
     ),
     artifact_dir: Path = typer.Option(
         Path(".wanamaker"),
@@ -919,8 +882,7 @@ def run(
     if example not in _RUN_EXAMPLES:
         typer.echo(
             typer.style(
-                f"Unknown example {example!r}. Available: "
-                f"{', '.join(_RUN_EXAMPLES)}.",
+                f"Unknown example {example!r}. Available: {', '.join(_RUN_EXAMPLES)}.",
                 fg=typer.colors.RED,
             ),
             err=True,
@@ -931,16 +893,10 @@ def run(
     # artifact dir, with csv_path and artifact_dir resolved against the
     # current run. The fit command will copy this file into the run
     # directory as part of its standard manifest.
-    example_root = importlib.resources.files(
-        f"wanamaker._examples.{example}"
-    )
-    bundled_yaml = example_root.joinpath("public_example.yaml").read_text(
-        encoding="utf-8"
-    )
+    example_root = importlib.resources.files(f"wanamaker._examples.{example}")
+    bundled_yaml = example_root.joinpath("public_example.yaml").read_text(encoding="utf-8")
     cfg_dict = _yaml.safe_load(bundled_yaml)
-    cfg_dict["data"]["csv_path"] = str(
-        example_root.joinpath(cfg_dict["data"]["csv_path"])
-    )
+    cfg_dict["data"]["csv_path"] = str(example_root.joinpath(cfg_dict["data"]["csv_path"]))
     cfg_dict["run"]["artifact_dir"] = str(artifact_dir)
 
     artifact_dir.mkdir(parents=True, exist_ok=True)
@@ -950,15 +906,15 @@ def run(
     typer.echo(
         typer.style(
             f"\n=== wanamaker run --example {example} ===\n",
-            fg=typer.colors.CYAN, bold=True,
+            fg=typer.colors.CYAN,
+            bold=True,
         )
     )
 
-    typer.echo(
-        typer.style("Step 1/3 · readiness diagnostic", fg=typer.colors.CYAN, bold=True)
-    )
+    typer.echo(typer.style("Step 1/3 · readiness diagnostic", fg=typer.colors.CYAN, bold=True))
     cfg = load_config(materialised_config)
     from wanamaker.data.io import load_input_csv
+
     data_for_diagnostic = load_input_csv(cfg.data)
     _run_diagnostics(data_for_diagnostic, cfg)
     typer.echo("")
@@ -1017,9 +973,7 @@ def run(
     typer.echo("")
 
     report_path = artifact_dir / "runs" / run_id / "report.md"
-    typer.echo(
-        typer.style(f"--- {report_path} ---", fg=typer.colors.CYAN)
-    )
+    typer.echo(typer.style(f"--- {report_path} ---", fg=typer.colors.CYAN))
     typer.echo(report_path.read_text(encoding="utf-8"))
 
 
@@ -1054,9 +1008,7 @@ def forecast(
     """Forecast the target metric under a single budget plan (FR-5.1 mode 2)."""
     from wanamaker.forecast.posterior_predictive import forecast as run_forecast
 
-    plan_engine, posterior, summary, paths, run_seed = _load_run_for_forecast(
-        artifact_dir, run_id
-    )
+    plan_engine, posterior, summary, paths, run_seed = _load_run_for_forecast(artifact_dir, run_id)
     seed_used = seed if seed is not None else run_seed
 
     typer.echo(f"Forecasting {plan} with run {run_id} (seed={seed_used})…")
@@ -1064,9 +1016,7 @@ def forecast(
 
     _print_forecast_table(result)
 
-    output_path = output if output is not None else (
-        paths.root / f"forecast_{Path(plan).stem}.md"
-    )
+    output_path = output if output is not None else (paths.root / f"forecast_{Path(plan).stem}.md")
     output_path.write_text(_format_forecast_markdown(result, run_id, plan))
     typer.echo(typer.style(f"\nReport saved: {output_path}", fg=typer.colors.GREEN))
 
@@ -1088,18 +1038,13 @@ def compare_scenarios(
     output: Path | None = typer.Option(
         None,
         "--output",
-        help=(
-            "Path to save the Markdown report. "
-            "Default: <run_dir>/scenario_comparison.md"
-        ),
+        help=("Path to save the Markdown report. Default: <run_dir>/scenario_comparison.md"),
     ),
 ) -> None:
     """Rank multiple budget plans with uncertainty (FR-5.2)."""
     from wanamaker.forecast.scenarios import compare_scenarios as run_compare
 
-    plan_engine, _, summary, paths, run_seed = _load_run_for_forecast(
-        artifact_dir, run_id
-    )
+    plan_engine, _, summary, paths, run_seed = _load_run_for_forecast(artifact_dir, run_id)
     seed_used = seed if seed is not None else run_seed
 
     typer.echo(f"Comparing {len(plans)} plan(s) for run {run_id} (seed={seed_used})…")
@@ -1146,10 +1091,7 @@ def suggest_scenarios_cmd(
     output_dir: Path | None = typer.Option(
         None,
         "--output-dir",
-        help=(
-            "Directory to write candidate CSVs into. "
-            "Default: <run_dir>/candidates/"
-        ),
+        help=("Directory to write candidate CSVs into. Default: <run_dir>/candidates/"),
     ),
     seed: int | None = typer.Option(
         None,
@@ -1167,9 +1109,7 @@ def suggest_scenarios_cmd(
     from wanamaker.config import load_config
     from wanamaker.forecast import suggest_scenarios as run_suggest
 
-    plan_engine, _, summary, paths, run_seed = _load_run_for_forecast(
-        artifact_dir, run_id
-    )
+    plan_engine, _, summary, paths, run_seed = _load_run_for_forecast(artifact_dir, run_id)
     seed_used = seed if seed is not None else run_seed
     cfg = load_config(paths.config)
     constraints = _resolved_scenario_constraints(
@@ -1279,8 +1219,7 @@ def compare_calibration_cmd(
         None,
         "--output",
         help=(
-            "Path to save the Markdown report. "
-            "Default: <calibrated_run>/calibration_comparison.md"
+            "Path to save the Markdown report. Default: <calibrated_run>/calibration_comparison.md"
         ),
     ),
 ) -> None:
@@ -1322,16 +1261,8 @@ def compare_calibration_cmd(
 
     # data_hash must match exactly — that is the contract for "same data,
     # different calibration".
-    uncal_hash = (
-        uncal_paths.data_hash.read_text().strip()
-        if uncal_paths.data_hash.exists()
-        else ""
-    )
-    cal_hash = (
-        cal_paths.data_hash.read_text().strip()
-        if cal_paths.data_hash.exists()
-        else ""
-    )
+    uncal_hash = uncal_paths.data_hash.read_text().strip() if uncal_paths.data_hash.exists() else ""
+    cal_hash = cal_paths.data_hash.read_text().strip() if cal_paths.data_hash.exists() else ""
     if not uncal_hash or not cal_hash or uncal_hash != cal_hash:
         typer.echo(
             typer.style(
@@ -1404,10 +1335,7 @@ def compare_calibration_cmd(
     context = build_calibration_comparison_context(comparison)
     body = render_calibration_comparison(context)
 
-    output_path = (
-        output if output is not None
-        else cal_paths.root / "calibration_comparison.md"
-    )
+    output_path = output if output is not None else cal_paths.root / "calibration_comparison.md"
     output_path.write_text(body, encoding="utf-8")
     typer.echo(comparison.summary_sentence)
     typer.echo(typer.style(f"\nReport saved: {output_path}", fg=typer.colors.GREEN))
@@ -1432,8 +1360,7 @@ def recommend_ramp(
         None,
         "--output",
         help=(
-            "Path to save the Markdown report. "
-            "Default: <run_dir>/ramp_<baseline>_to_<target>.md"
+            "Path to save the Markdown report. Default: <run_dir>/ramp_<baseline>_to_<target>.md"
         ),
     ),
 ) -> None:
@@ -1445,11 +1372,8 @@ def recommend_ramp(
         build_ramp_recommendation_context,
         render_ramp_recommendation,
     )
-    from wanamaker.trust_card.compute import build_trust_card
 
-    plan_engine, _, summary, paths, run_seed = _load_run_for_forecast(
-        artifact_dir, run_id
-    )
+    plan_engine, _, summary, paths, run_seed = _load_run_for_forecast(artifact_dir, run_id)
     seed_used = seed if seed is not None else run_seed
 
     refresh_diff = None
@@ -1457,17 +1381,12 @@ def recommend_ramp(
         refresh_diff = deserialize_refresh_diff(paths.refresh_diff.read_text())
 
     cfg = load_config(paths.config)
-    spend_by_channel = _spend_by_channel_from_training_data(cfg)
-    trust_card = build_trust_card(
-        summary,
-        refresh_diff=refresh_diff,
-        lift_test_priors=_load_lift_priors_if_any(cfg),
-        spend_by_channel=spend_by_channel,
+    trust_card, spend_by_channel = _build_run_trust_card(
+        paths, summary, cfg, refresh_diff=refresh_diff
     )
 
     typer.echo(
-        f"Recommending ramp from {baseline} to {target} "
-        f"with run {run_id} (seed={seed_used})..."
+        f"Recommending ramp from {baseline} to {target} with run {run_id} (seed={seed_used})..."
     )
     recommendation = run_recommend_ramp(
         summary,
@@ -1480,11 +1399,13 @@ def recommend_ramp(
 
     _print_ramp_recommendation(recommendation)
     advisor_handoff = _ramp_advisor_handoff(
-        recommendation, summary, spend_by_channel=spend_by_channel,
+        recommendation,
+        summary,
+        spend_by_channel=spend_by_channel,
     )
 
-    output_path = output if output is not None else (
-        paths.root / f"ramp_{baseline.stem}_to_{target.stem}.md"
+    output_path = (
+        output if output is not None else (paths.root / f"ramp_{baseline.stem}_to_{target.stem}.md")
     )
     context = build_ramp_recommendation_context(
         recommendation,
@@ -1506,6 +1427,14 @@ def refresh(
         help=(
             "Override the config's anchor strength. One of: none, light, "
             "medium, heavy, or a float in [0, 1]. See FR-4.4."
+        ),
+    ),
+    previous_run_id: str | None = typer.Option(
+        None,
+        "--previous-run-id",
+        help=(
+            "Explicit prior run ID to anchor and diff against. Use this when "
+            "the refreshed data lives at a new CSV path."
         ),
     ),
     skip_validation: bool = typer.Option(
@@ -1555,19 +1484,37 @@ def refresh(
     typer.echo(f"  {len(data)} rows × {len(data.columns)} columns")
 
     # ------------------------------------------------------------------
-    # 3. Find the most recent prior run for this data file
+    # 3. Resolve prior run (explicit --previous-run-id or latest matching CSV)
     # ------------------------------------------------------------------
-    prev_run_id, prev_summary = _find_previous_run(cfg.run.artifact_dir, cfg.data.csv_path)
-    if prev_run_id is None:
-        typer.echo(
-            typer.style(
-                f"Error: no previous run found in {cfg.run.artifact_dir / 'runs'} for "
-                f"data file {cfg.data.csv_path}. Run 'wanamaker fit --config {config}' first.",
-                fg=typer.colors.RED,
-            ),
-            err=True,
+    if previous_run_id is not None:
+        prev_run_id, prev_summary, prev_cfg = _load_previous_run_by_id(
+            cfg.run.artifact_dir, previous_run_id
         )
-        raise typer.Exit(code=1)
+        if prev_run_id is None or prev_summary is None:
+            typer.echo(
+                typer.style(
+                    f"Error: previous run {previous_run_id!r} not found or incomplete in "
+                    f"{cfg.run.artifact_dir / 'runs'}.",
+                    fg=typer.colors.RED,
+                ),
+                err=True,
+            )
+            raise typer.Exit(code=1)
+    else:
+        prev_run_id, prev_summary, prev_cfg = _find_previous_run(
+            cfg.run.artifact_dir, cfg.data.csv_path
+        )
+        if prev_run_id is None or prev_summary is None:
+            typer.echo(
+                typer.style(
+                    f"Error: no previous run found in {cfg.run.artifact_dir / 'runs'} for "
+                    f"data file {cfg.data.csv_path}. Run 'wanamaker fit --config {config}' first, "
+                    "or pass --previous-run-id if the refreshed CSV has a new filename.",
+                    fg=typer.colors.RED,
+                ),
+                err=True,
+            )
+            raise typer.Exit(code=1)
     typer.echo(f"Previous run: {prev_run_id}")
 
     # ------------------------------------------------------------------
@@ -1585,6 +1532,17 @@ def refresh(
         readiness_level = "skipped"
     else:
         readiness_level = _run_diagnostics(data, cfg)
+        if readiness_level == "not_recommended":
+            typer.echo(
+                typer.style(
+                    "Error: refresh blocked because data readiness is 'not_recommended'. "
+                    "Resolve the blocker(s) above before refreshing, or pass "
+                    "--skip-validation only for automated/test pipelines.",
+                    fg=typer.colors.RED,
+                ),
+                err=True,
+            )
+            raise typer.Exit(code=1)
 
     # ------------------------------------------------------------------
     # 5. Build ModelSpec with anchor priors derived from the previous run
@@ -1658,13 +1616,18 @@ def refresh(
     # ------------------------------------------------------------------
     # 9. Compute and persist the refresh diff (FR-4.2 / FR-4.3)
     # ------------------------------------------------------------------
-    diff = compute_diff(prev_summary, result.summary, prev_run_id, run_id)
+    config_changed = _refresh_config_changed(prev_cfg, cfg)
+    diff = compute_diff(
+        prev_summary,
+        result.summary,
+        prev_run_id,
+        run_id,
+        config_changed=config_changed,
+    )
     paths.refresh_diff.write_text(serialize_refresh_diff(diff))
     _print_diff_summary(diff)
 
-    typer.echo(
-        typer.style(f"\nDone. Run ID: {run_id}", fg=typer.colors.GREEN, bold=True)
-    )
+    typer.echo(typer.style(f"\nDone. Run ID: {run_id}", fg=typer.colors.GREEN, bold=True))
     typer.echo(f"  {paths.root}")
 
 
@@ -1694,13 +1657,13 @@ def _infer_columns(df: object) -> tuple[str | None, str | None]:
 
     assert isinstance(df, pd.DataFrame)
 
-    _DATE_HINTS = ("date", "week", "day", "month", "period", "timestamp", "time")
-    _TARGET_HINTS = ("revenue", "sales", "target", "kpi", "metric")
+    date_hints = ("date", "week", "day", "month", "period", "timestamp", "time")
+    target_hints = ("revenue", "sales", "target", "kpi", "metric")
 
     # --- Date column ---
     date_col: str | None = None
     for col in df.columns:
-        if any(hint in col.lower() for hint in _DATE_HINTS):
+        if any(hint in col.lower() for hint in date_hints):
             date_col = col
             break
     if date_col is None:
@@ -1718,13 +1681,10 @@ def _infer_columns(df: object) -> tuple[str | None, str | None]:
     # Only infer from name hints; do not fall back to "first numeric column"
     # so that columns with opaque names like "col_a" are not silently mis-labelled.
     # Users with non-standard column names should use --target-column explicitly.
-    numeric_cols = [
-        c for c in df.columns
-        if pd.api.types.is_numeric_dtype(df[c]) and c != date_col
-    ]
+    numeric_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c]) and c != date_col]
     target_col: str | None = None
     for col in numeric_cols:
-        if any(hint in col.lower() for hint in _TARGET_HINTS):
+        if any(hint in col.lower() for hint in target_hints):
             target_col = col
             break
 
@@ -1764,17 +1724,17 @@ def _run_diagnostics(data: object, cfg: object) -> str:
     for r in results:
         if r.severity in (CheckSeverity.BLOCKER, CheckSeverity.WARNING):
             colour = (
-                typer.colors.RED if r.severity == CheckSeverity.BLOCKER
-                else typer.colors.YELLOW
+                typer.colors.RED if r.severity == CheckSeverity.BLOCKER else typer.colors.YELLOW
             )
             typer.echo(
                 typer.style(
-                    f"  [{r.severity.value.upper()}] {r.message}", fg=colour,
+                    f"  [{r.severity.value.upper()}] {r.message}",
+                    fg=colour,
                 )
             )
 
     typer.echo(f"Readiness: {level.value}")
-    return level.value
+    return str(level.value)
 
 
 def _run_readiness_checks(
@@ -1865,16 +1825,19 @@ def _readiness_level_from_results(results: list[Any]) -> Any:
     return ReadinessLevel.READY
 
 
-def _analytical_config_hash(cfg: object, hash_config_fn: object) -> str:
+def _analytical_config_hash(
+    cfg: object,
+    hash_config_fn: Callable[[dict[str, Any]], str],
+) -> str:
     """Hash only the analytical fields of the config (exclude storage paths)."""
     from wanamaker.config import WanamakerConfig
+
     assert isinstance(cfg, WanamakerConfig)
-    assert callable(hash_config_fn)
 
     # Include everything except artifact_dir (storage, not analytical).
     d = cfg.model_dump()
     d.get("run", {}).pop("artifact_dir", None)
-    return hash_config_fn(d)  # type: ignore[operator]
+    return hash_config_fn(d)
 
 
 def _get_pymc_version() -> str:
@@ -1943,7 +1906,7 @@ def _resolve_anchor_strength(value: str | float) -> float:
 
 def _find_previous_run(
     artifact_dir: Path, csv_path: Path
-) -> tuple[str | None, object | None]:
+) -> tuple[str | None, Any | None, Any | None]:
     """Find the most recent prior run whose snapshotted config used ``csv_path``.
 
     Run IDs encode an ISO timestamp, so the lexicographically newest entry
@@ -1956,8 +1919,8 @@ def _find_previous_run(
         csv_path: Data file path from the current config.
 
     Returns:
-        A tuple ``(run_id, posterior_summary)`` for the matching run, or
-        ``(None, None)`` if no run matches.
+        A tuple ``(run_id, posterior_summary, prev_config)`` for the matching
+        run, or ``(None, None, None)`` if no run matches.
     """
     from wanamaker.artifacts import deserialize_summary, list_runs, run_paths
     from wanamaker.config import load_config
@@ -1977,8 +1940,47 @@ def _find_previous_run(
             summary = deserialize_summary(paths.summary.read_text())
         except (ValueError, KeyError):
             continue
-        return run_id, summary
-    return None, None
+        return run_id, summary, prev_cfg
+    return None, None, None
+
+
+def _load_previous_run_by_id(
+    artifact_dir: Path, run_id: str
+) -> tuple[str | None, Any | None, Any | None]:
+    """Load an explicit prior run by ID for ``wanamaker refresh --previous-run-id``."""
+    from wanamaker.artifacts import deserialize_summary, run_paths
+    from wanamaker.config import load_config
+
+    paths = run_paths(artifact_dir, run_id)
+    if not paths.config.exists() or not paths.summary.exists():
+        return None, None, None
+    try:
+        prev_cfg = load_config(paths.config)
+        summary = deserialize_summary(paths.summary.read_text())
+    except Exception:  # noqa: BLE001
+        return None, None, None
+    return run_id, summary, prev_cfg
+
+
+def _refresh_config_changed(prev_cfg: Any | None, curr_cfg: Any) -> bool:
+    """Return True when analytical model configuration changed between runs.
+
+    Excludes storage paths (``artifact_dir``), ``csv_path`` (refreshes often
+    point at a new dated CSV), and ``refresh.anchor_strength`` so routine
+    refreshes are not marked ``USER_INDUCED``.
+    """
+    if prev_cfg is None:
+        return False
+
+    def _model_signature(cfg: Any) -> dict[str, Any]:
+        d = cfg.model_dump()
+        d.get("data", {}).pop("csv_path", None)
+        d.get("run", {}).pop("artifact_dir", None)
+        d.pop("refresh", None)
+        d.pop("scenario_generation", None)
+        return dict(d)
+
+    return _model_signature(prev_cfg) != _model_signature(curr_cfg)
 
 
 def _normalize_path(path: Path) -> str:
@@ -1993,7 +1995,7 @@ def _normalize_path(path: Path) -> str:
         return str(path)
 
 
-def _build_anchor_priors(prev_summary: object, weight: float) -> dict[str, object]:
+def _build_anchor_priors(prev_summary: object, weight: float) -> dict[str, AnchoredPrior]:
     """Build per-parameter mixture priors from a previous PosteriorSummary.
 
     Every scalar parameter from the previous run is given a corresponding
@@ -2015,8 +2017,7 @@ def _build_anchor_priors(prev_summary: object, weight: float) -> dict[str, objec
 
     assert isinstance(prev_summary, PosteriorSummary)
     return {
-        p.name: AnchoredPrior(mean=p.mean, sd=p.sd, weight=weight)
-        for p in prev_summary.parameters
+        p.name: AnchoredPrior(mean=p.mean, sd=p.sd, weight=weight) for p in prev_summary.parameters
     }
 
 
@@ -2043,17 +2044,15 @@ def _print_diff_summary(diff: object) -> None:
         typer.echo(f"    {cls}: {n}")
 
     fraction = unexplained_fraction(list(diff.movements))
-    colour = typer.colors.GREEN if fraction < 0.1 else (
-        typer.colors.YELLOW if fraction < 0.25 else typer.colors.RED
+    colour = (
+        typer.colors.GREEN
+        if fraction < 0.1
+        else (typer.colors.YELLOW if fraction < 0.25 else typer.colors.RED)
     )
-    typer.echo(
-        typer.style(f"  Unexplained fraction: {fraction:.1%}", fg=colour)
-    )
+    typer.echo(typer.style(f"  Unexplained fraction: {fraction:.1%}", fg=colour))
 
 
-def _load_run_for_forecast(
-    artifact_dir: Path, run_id: str
-) -> tuple[Any, Any, Any, Any, int]:
+def _load_run_for_forecast(artifact_dir: Path, run_id: str) -> tuple[Any, Any, Any, Any, int]:
     """Load everything ``forecast`` and ``compare-scenarios`` need for a run.
 
     Returns ``(plan_engine, posterior, summary, paths, run_seed)``:
@@ -2072,7 +2071,7 @@ def _load_run_for_forecast(
     from wanamaker.artifacts import deserialize_summary, run_paths
     from wanamaker.config import load_config
     from wanamaker.data.io import load_input_csv
-    from wanamaker.engine.pymc import PyMCEngine
+    from wanamaker.engine.pymc import IncompatiblePosteriorError, PyMCEngine
     from wanamaker.model.builder import build_model_spec
 
     paths = run_paths(artifact_dir, run_id)
@@ -2114,7 +2113,11 @@ def _load_run_for_forecast(
 
     typer.echo("Reconstructing PyMC model from run artifact…")
     engine = PyMCEngine()
-    posterior = engine.load_posterior(paths.root, model_spec, data)
+    try:
+        posterior = engine.load_posterior(paths.root, model_spec, data)
+    except IncompatiblePosteriorError as exc:
+        typer.echo(typer.style(f"Error: {exc}", fg=typer.colors.RED), err=True)
+        raise typer.Exit(code=1) from exc
     plan_engine = _PosteriorBoundEngine(engine, posterior)
     return plan_engine, posterior, summary, paths, int(cfg.run.seed)
 
@@ -2140,7 +2143,18 @@ class _PosteriorBoundEngine:
         new_data: Any,
         seed: int,
     ) -> Any:
-        return self._engine.posterior_predictive(self._posterior, new_data, seed)
+        data_for_engine = new_data
+        raw = getattr(self._posterior, "raw", None)
+        model_spec = getattr(raw, "model_spec", None)
+        control_columns = list(getattr(model_spec, "control_columns", []) or [])
+        if control_columns and hasattr(new_data, "columns"):
+            missing_controls = [c for c in control_columns if c not in new_data.columns]
+            if missing_controls:
+                control_means = dict(getattr(raw, "control_means", {}) or {})
+                data_for_engine = new_data.copy()
+                for col in missing_controls:
+                    data_for_engine[col] = float(control_means.get(col, 0.0))
+        return self._engine.posterior_predictive(self._posterior, data_for_engine, seed)
 
 
 def _print_forecast_table(result: Any) -> None:
@@ -2174,7 +2188,11 @@ def _print_forecast_table(result: Any) -> None:
     typer.echo("")
     typer.echo(f"  {'Period':<12} {'Mean':>14} {'95% HDI low':>14} {'95% HDI high':>14}")
     for period, mean, low, high in zip(
-        result.periods, result.mean, result.hdi_low, result.hdi_high, strict=True,
+        result.periods,
+        result.mean,
+        result.hdi_low,
+        result.hdi_high,
+        strict=True,
     ):
         typer.echo(f"  {period:<12} {mean:>14,.2f} {low:>14,.2f} {high:>14,.2f}")
     total_mean = sum(result.mean)
@@ -2227,7 +2245,11 @@ def _format_forecast_markdown(result: Any, run_id: str, plan_path: Path) -> str:
     lines.append("| Period | Mean | 95% HDI low | 95% HDI high |")
     lines.append("|---|---|---|---|")
     for period, mean, low, high in zip(
-        result.periods, result.mean, result.hdi_low, result.hdi_high, strict=True,
+        result.periods,
+        result.mean,
+        result.hdi_low,
+        result.hdi_high,
+        strict=True,
     ):
         lines.append(f"| {period} | {mean:,.2f} | {low:,.2f} | {high:,.2f} |")
     total_mean = sum(result.mean)
@@ -2341,10 +2363,7 @@ def _format_scenario_comparison_markdown(results: list[Any], run_id: str) -> str
 
     lines.append("## Outcome and delta detail")
     lines.append("")
-    lines.append(
-        "| Plan | 95% HDI low | 95% HDI high | "
-        "Delta HDI low | Delta HDI high |"
-    )
+    lines.append("| Plan | 95% HDI low | 95% HDI high | Delta HDI low | Delta HDI high |")
     lines.append("|---|---:|---:|---:|---:|")
     for result in results:
         if result.is_baseline:
@@ -2655,10 +2674,7 @@ def _ramp_advisor_handoff(
     else:
         contributions = list(getattr(summary, "channel_contributions", []) or [])
         if not contributions:
-            return (
-                "A controlled test would most reduce the binding gate for this "
-                "recommendation."
-            )
+            return "A controlled test would most reduce the binding gate for this recommendation."
         channel = max(contributions, key=lambda c: c.mean_contribution).channel
     return f"A test on `{channel}` would most reduce the binding gate."
 
@@ -2715,13 +2731,101 @@ def _spend_by_channel_from_training_data(cfg: Any) -> dict[str, float] | None:
     proxy. Returns ``None`` when the config does not list spend
     columns; the advisor handles that fallback cleanly.
     """
+    spend_by_channel, _, _ = _training_data_diagnostics(cfg, summary=None)
+    return spend_by_channel
+
+
+def _training_data_diagnostics(
+    cfg: Any,
+    summary: Any | None,
+) -> tuple[dict[str, float] | None, dict[str, float] | None, list[float] | None]:
+    """Compute spend totals, spend CVs, and aligned holdout actuals from training CSV.
+
+    Returns ``(spend_by_channel, spend_cv_by_channel, holdout_actuals)``. Any
+    entry falls back to ``None`` when the required columns or periods are not
+    available so synthetic/stubbed test fixtures stay resilient.
+    """
     from wanamaker.data.io import load_input_csv
 
-    spend_columns = list(cfg.data.spend_columns or [])
-    if not spend_columns:
-        return None
+    csv_path = getattr(cfg.data, "csv_path", None)
+    if csv_path is None or not Path(csv_path).exists():
+        return None, None, None
+
     data = load_input_csv(cfg.data)
-    return {column: float(data[column].sum()) for column in spend_columns}
+    spend_columns = list(cfg.data.spend_columns or [])
+    spend_by_channel: dict[str, float] | None = None
+    spend_cv_by_channel: dict[str, float] | None = None
+    if spend_columns and all(col in data.columns for col in spend_columns):
+        spend_by_channel = {col: float(data[col].sum()) for col in spend_columns}
+        cvs: dict[str, float] = {}
+        for col in spend_columns:
+            series = data[col].dropna().astype(float)
+            if series.empty:
+                cvs[col] = 0.0
+            else:
+                mean_abs = abs(float(series.mean()))
+                std = float(series.std(ddof=0))
+                cvs[col] = 0.0 if mean_abs == 0.0 else std / mean_abs
+        spend_cv_by_channel = cvs
+
+    holdout_actuals: list[float] | None = None
+    predictive = getattr(summary, "holdout_predictive", None)
+    if (
+        predictive is not None
+        and predictive.periods
+        and cfg.data.date_column in data.columns
+        and cfg.data.target_column in data.columns
+    ):
+        # Match predictive period strings against training CSV dates.
+        date_keys = data[cfg.data.date_column].astype(str)
+        target_by_date: dict[str, float] = {}
+        for key, val in zip(date_keys, data[cfg.data.target_column].astype(float), strict=True):
+            target_by_date[key] = float(val)
+        pred_keys = [str(p) for p in predictive.periods]
+        if all(key in target_by_date for key in pred_keys):
+            holdout_actuals = [target_by_date[key] for key in pred_keys]
+
+    return spend_by_channel, spend_cv_by_channel, holdout_actuals
+
+
+def _manifest_skip_validation(paths: Any) -> bool:
+    """Return ``True`` if ``manifest.json`` records ``skip_validation: true``."""
+    from wanamaker.artifacts import load_manifest
+
+    if not paths.manifest.exists():
+        return False
+    try:
+        manifest = load_manifest(paths.manifest.read_text())
+    except ValueError:
+        return False
+    return bool(manifest.get("skip_validation", False))
+
+
+def _build_run_trust_card(
+    paths: Any,
+    summary: Any,
+    cfg: Any,
+    *,
+    refresh_diff: Any | None = None,
+) -> tuple[Any, dict[str, float] | None]:
+    """Build a run's Trust Card with full available diagnostics from artifacts."""
+    from wanamaker.trust_card.compute import build_trust_card
+
+    lift_test_priors = _load_lift_priors_if_any(cfg)
+    spend_by_channel, spend_cv_by_channel, holdout_actuals = _training_data_diagnostics(
+        cfg, summary
+    )
+    validation_skipped = _manifest_skip_validation(paths)
+    card = build_trust_card(
+        summary,
+        holdout_actuals=holdout_actuals,
+        refresh_diff=refresh_diff,
+        spend_cv_by_channel=spend_cv_by_channel,
+        lift_test_priors=lift_test_priors,
+        spend_by_channel=spend_by_channel,
+        validation_skipped=validation_skipped,
+    )
+    return card, spend_by_channel
 
 
 if __name__ == "__main__":  # pragma: no cover

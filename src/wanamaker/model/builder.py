@@ -50,10 +50,7 @@ def build_model_spec(cfg: WanamakerConfig) -> ModelSpec:
         ValueError: If a channel in ``cfg.channels`` has a category that is
             not in ``DEFAULT_CHANNEL_CATEGORIES``.
     """
-    unknown = [
-        ch.category for ch in cfg.channels
-        if ch.category not in DEFAULT_CHANNEL_CATEGORIES
-    ]
+    unknown = [ch.category for ch in cfg.channels if ch.category not in DEFAULT_CHANNEL_CATEGORIES]
     if unknown:
         raise ValueError(
             f"Unknown channel categories: {unknown}. "
@@ -71,10 +68,7 @@ def build_model_spec(cfg: WanamakerConfig) -> ModelSpec:
 
     # Resolve priors for all channels from taxonomy defaults.
     # Future: per-channel YAML overrides will populate channel_priors selectively.
-    channel_priors = {
-        ch.name: default_priors_for_category(ch.category)
-        for ch in cfg.channels
-    }
+    channel_priors = {ch.name: default_priors_for_category(ch.category) for ch in cfg.channels}
     lift_test_priors = _load_lift_test_priors(cfg)
 
     return ModelSpec(
@@ -113,8 +107,13 @@ def _load_lift_test_priors(cfg: WanamakerConfig) -> dict[str, LiftPrior]:
     priors: dict[str, LiftPrior] = {}
     for channel, group in lift_tests.groupby("channel"):
         per_test_priors: list[LiftPrior] = []
-        for row in group.itertuples(index=False):
-            interval_width = float(row.roi_ci_upper) - float(row.roi_ci_lower)
+        for ci_upper, ci_lower, estimate in zip(
+            group["roi_ci_upper"].astype(float),
+            group["roi_ci_lower"].astype(float),
+            group["roi_estimate"].astype(float),
+            strict=True,
+        ):
+            interval_width = float(ci_upper) - float(ci_lower)
             sd_roi = interval_width / (2.0 * _NORMAL_95_Z)
             if not math.isfinite(sd_roi) or sd_roi <= 0.0:
                 raise ValueError(
@@ -122,7 +121,7 @@ def _load_lift_test_priors(cfg: WanamakerConfig) -> dict[str, LiftPrior]:
                 )
             per_test_priors.append(
                 LiftPrior(
-                    mean_roi=float(row.roi_estimate),
+                    mean_roi=float(estimate),
                     sd_roi=sd_roi,
                     confidence=0.95,
                 )

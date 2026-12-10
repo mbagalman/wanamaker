@@ -7,6 +7,7 @@ engine dependency is installed in a given environment.
 
 from __future__ import annotations
 
+import math
 import sys
 from types import SimpleNamespace
 
@@ -16,13 +17,33 @@ import pytest
 
 from wanamaker.engine.base import Posterior
 from wanamaker.engine.pymc import (
+    SPEND_INVARIANT_CV_THRESHOLD,
     PyMCEngine,
     PyMCRawPosterior,
     RuntimeSettings,
     _apply_control_centering,
+    _build_time_features,
+    _coefficient_prior,
+    _control_coefficient_prior,
+    _forecast_time_weeks,
+    _holdout_mask,
+    _is_spend_invariant,
+    _resolve_channel_priors,
+    _safe_target_std,
+    _training_time_grid,
+    _validate_lift_test_spend,
+    _weibull_scale_prior_mu,
     runtime_settings,
 )
-from wanamaker.model.spec import ChannelSpec, ModelSpec
+from wanamaker.model.priors import ChannelPriors
+from wanamaker.model.spec import (
+    AnchoredPrior,
+    ChannelSpec,
+    HoldoutConfig,
+    LiftPrior,
+    ModelSpec,
+    SeasonalitySpec,
+)
 
 
 def test_importing_backend_does_not_import_pymc_stack() -> None:
@@ -168,9 +189,7 @@ class TestPosteriorPredictiveNewDataValidation:
 
     def test_nan_in_required_column_raises(self) -> None:
         raw = _stub_raw(channels=["paid_search"], controls=["promo"])
-        new_data = pd.DataFrame(
-            {"paid_search": [1.0, 2.0, 3.0], "promo": [0.0, float("nan"), 0.0]}
-        )
+        new_data = pd.DataFrame({"paid_search": [1.0, 2.0, 3.0], "promo": [0.0, float("nan"), 0.0]})
 
         with pytest.raises(ValueError, match="missing values.*promo"):
             PyMCEngine().posterior_predictive(Posterior(raw=raw), new_data, seed=0)
@@ -194,3 +213,283 @@ class TestPosteriorPredictiveNewDataValidation:
             PyMCEngine().posterior_predictive(bogus, new_data, seed=0)
 
         assert "pymc" not in sys.modules
+
+
+# ---------------------------------------------------------------------------
+# Pure modeling helpers (worked examples, no PyMC import)
+# ---------------------------------------------------------------------------
+
+
+class _FakeDistFactory:
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
+        self.calls: list[tuple[str, dict[str, object]]] = []
+
+    def __call__(self, name: str, **kwargs: object) -> tuple[str, str, dict[str, object]]:
+        self.calls.append((name, kwargs))
+        return (self.kind, name, kwargs)
+
+    def dist(self, **kwargs: object) -> tuple[str, dict[str, object]]:
+        return (f"{self.kind}.dist", kwargs)
+
+
+class _FakePyMC:
+    def __init__(self) -> None:
+        self.HalfNormal = _FakeDistFactory("HalfNormal")
+        self.TruncatedNormal = _FakeDistFactory("TruncatedNormal")
+        self.Normal = _FakeDistFactory("Normal")
+        self.Mixture = _FakeDistFactory("Mixture")
+
+
+class TestControlAndCoefficientPriors:
+    def test_control_prior_scales_with_target_std(self) -> None:
+        fake_pm = _FakePyMC()
+        res = _control_coefficient_prior(fake_pm, "control__promo__coefficient", target_std=12500.0)
+        assert res == ("Normal", "control__promo__coefficient", {"mu": 0.0, "sigma": 12500.0})
+
+    def test_coefficient_prior_anchor_weight_zero_uses_halfnormal(self) -> None:
+        fake_pm = _FakePyMC()
+        ap = AnchoredPrior(mean=5000.0, sd=400.0, weight=0.0)
+        res = _coefficient_prior(fake_pm, "channel__tv__coefficient", ap, default_sigma=10000.0)
+        assert res == ("HalfNormal", "channel__tv__coefficient", {"sigma": 10000.0})
+
+    def test_coefficient_prior_anchor_weight_one_uses_truncated_normal(self) -> None:
+        fake_pm = _FakePyMC()
+        ap = AnchoredPrior(mean=5000.0, sd=400.0, weight=1.0)
+        res = _coefficient_prior(fake_pm, "channel__tv__coefficient", ap, default_sigma=10000.0)
+        assert res == (
+            "TruncatedNormal",
+            "channel__tv__coefficient",
+            {"mu": 5000.0, "sigma": 400.0, "lower": 0.0},
+        )
+
+    def test_coefficient_prior_anchor_intermediate_uses_exact_mixture(self) -> None:
+        fake_pm = _FakePyMC()
+        ap = AnchoredPrior(mean=5000.0, sd=400.0, weight=0.3)
+        res = _coefficient_prior(fake_pm, "channel__tv__coefficient", ap, default_sigma=10000.0)
+        kind, name, kwargs = res
+        assert kind == "Mixture"
+        assert name == "channel__tv__coefficient"
+        assert kwargs["w"] == pytest.approx([0.7, 0.3])
+        assert kwargs["comp_dists"] == [
+            ("TruncatedNormal.dist", {"mu": 0.0, "sigma": 10000.0, "lower": 0.0}),
+            ("TruncatedNormal.dist", {"mu": 5000.0, "sigma": 400.0, "lower": 0.0}),
+        ]
+
+
+class TestChannelPriorsAndAdstockHelpers:
+    def test_resolve_channel_priors_prefers_override(self) -> None:
+        custom = ChannelPriors(
+            half_life_mu=math.log(10.0),
+            half_life_sigma=0.2,
+            hill_alpha_mu=math.log(2.5),
+            hill_alpha_sigma=0.3,
+        )
+        ch = ChannelSpec(name="tv", category="linear_tv")
+        spec = ModelSpec(
+            channels=[ch],
+            target_column="revenue",
+            date_column="week",
+            channel_priors={"tv": custom},
+        )
+        assert _resolve_channel_priors(spec, ch) == custom
+
+    def test_resolve_channel_priors_falls_back_to_taxonomy(self) -> None:
+        ch = ChannelSpec(name="tv", category="linear_tv")
+        spec = ModelSpec(channels=[ch], target_column="revenue", date_column="week")
+        priors = _resolve_channel_priors(spec, ch)
+        assert math.exp(priors.half_life_mu) == pytest.approx(6.0, rel=1e-6)
+
+    def test_weibull_scale_prior_matches_cdf_half_life_at_shape_two(self) -> None:
+        """Worked example: at shape=2, exp(-(h/scale)**2) must equal 0.5."""
+        half_life = 6.0
+        scale = math.exp(_weibull_scale_prior_mu(math.log(half_life)))
+        survival_at_half_life = math.exp(-((half_life / scale) ** 2.0))
+        assert survival_at_half_life == pytest.approx(0.5, rel=1e-9)
+
+    def test_unknown_adstock_family_raises_before_pymc_import(self) -> None:
+        spec = SimpleNamespace(
+            target_column="revenue",
+            date_column="week",
+            channels=[SimpleNamespace(name="tv", category="linear_tv", adstock_family="gamma")],
+            control_columns=[],
+        )
+        data = pd.DataFrame({"week": ["2024-01-01"], "revenue": [100.0], "tv": [10.0]})
+        with pytest.raises(ValueError, match="Unknown adstock_family"):
+            PyMCEngine().fit(spec, data, seed=1, runtime_mode="quick")
+        assert "pymc" not in sys.modules
+
+    def test_zero_spend_calibrated_channel_raises_before_pymc_import(self) -> None:
+        spec = ModelSpec(
+            channels=[ChannelSpec(name="search", category="paid_search")],
+            target_column="revenue",
+            date_column="week",
+            lift_test_priors={"search": LiftPrior(mean_roi=2.0, sd_roi=0.2)},
+        )
+        data = pd.DataFrame(
+            {
+                "week": ["2024-01-01", "2024-01-08"],
+                "revenue": [100.0, 110.0],
+                "search": [0.0, 0.0],
+            }
+        )
+        with pytest.raises(ValueError, match="total spend in the input window is zero"):
+            PyMCEngine().fit(spec, data, seed=1, runtime_mode="quick")
+        assert "pymc" not in sys.modules
+
+    def test_lift_spend_check_uses_the_full_input_window(self) -> None:
+        # Calibration ROI is sum(contribution) / sum(spend) over every row, so
+        # spend that falls only in holdout rows still makes it well defined.
+        spec = ModelSpec(
+            channels=[ChannelSpec(name="search", category="paid_search")],
+            target_column="revenue",
+            date_column="week",
+            lift_test_priors={"search": LiftPrior(mean_roi=2.0, sd_roi=0.2)},
+            holdout_config=HoldoutConfig("2024-01-15", "2024-01-15"),
+        )
+        data = pd.DataFrame(
+            {
+                "week": ["2024-01-01", "2024-01-08", "2024-01-15"],
+                "revenue": [100.0, 110.0, 130.0],
+                "search": [0.0, 0.0, 40.0],
+            }
+        )
+        _validate_lift_test_spend(spec, data)  # does not raise
+
+
+class TestSpendInvariantDetection:
+    def test_explicit_channel_is_invariant_even_with_high_cv(self) -> None:
+        spend = np.array([10.0, 50.0, 100.0, 20.0])
+        assert _is_spend_invariant("tv", spend, {"tv"}) is True
+
+    def test_constant_and_all_zero_spend_are_invariant(self) -> None:
+        assert _is_spend_invariant("tv", np.array([100.0, 100.0, 100.0]), set()) is True
+        assert _is_spend_invariant("tv", np.array([0.0, 0.0, 0.0]), set()) is True
+
+    def test_near_constant_below_threshold_is_invariant(self) -> None:
+        # Mirrors static_display in low_variation_channel benchmark (CV ~ 0.0008).
+        spend = np.array([1000.0, 1001.0, 999.0, 1000.5])
+        assert _is_spend_invariant("static_display", spend, set()) is True
+
+    def test_moderately_varying_spend_is_not_invariant(self) -> None:
+        spend = np.array([90.0, 100.0, 110.0, 120.0])  # CV ~ 0.106 > 0.05
+        assert SPEND_INVARIANT_CV_THRESHOLD == 0.05
+        assert _is_spend_invariant("tv", spend, set()) is False
+
+
+class TestSeasonalityAndHoldoutHelpers:
+    def test_time_features_worked_example(self) -> None:
+        dates = pd.date_range("2024-01-01", periods=5, freq="W-MON")
+        df = pd.DataFrame({"week": dates})
+        weeks, t0, span = _training_time_grid(df, "week")
+        assert t0 == pd.Timestamp("2024-01-01")
+        assert span == pytest.approx(4.0)
+        assert weeks.tolist() == pytest.approx([0.0, 1.0, 2.0, 3.0, 4.0])
+
+        spec = SeasonalitySpec(fourier_order=2, period_weeks=52.0, include_trend=True)
+        trend, fourier = _build_time_features(weeks, spec, span)
+        assert trend is not None
+        assert trend.tolist() == pytest.approx([-0.5, -0.25, 0.0, 0.25, 0.5])
+        assert fourier is not None
+        assert fourier.shape == (5, 4)
+        # At t=0: sin(0)=0, cos(0)=1 for every harmonic.
+        assert fourier[0].tolist() == pytest.approx([0.0, 1.0, 0.0, 1.0])
+
+        # Forecast 2 weeks after training continues elapsed weeks from t0.
+        raw = PyMCRawPosterior(
+            idata=None,
+            model=None,
+            model_spec=SimpleNamespace(),
+            date_column="week",
+            target_column="revenue",
+            train_start_timestamp=t0,
+            train_time_scale=span,
+            n_train_periods=5,
+        )
+        future = pd.DataFrame({"week": pd.date_range("2024-02-05", periods=2, freq="W-MON")})
+        assert _forecast_time_weeks(raw, future).tolist() == pytest.approx([5.0, 6.0])
+
+    def test_undated_forecast_continues_the_fitted_grid_after_leading_holdout(self) -> None:
+        # Five weekly rows; rows 0-1 are a leading holdout, so the grid's
+        # origin is row 2 and the fitted weeks are [-2, -1, 0, 1, 2]. The
+        # next week is week 3 whether or not the plan carries dates.
+        dates = pd.date_range("2024-01-01", periods=5, freq="W-MON")
+        df = pd.DataFrame({"week": dates})
+        observed = np.array([False, False, True, True, True])
+        weeks, t0, span = _training_time_grid(df, "week", observed_mask=observed)
+        assert weeks.tolist() == pytest.approx([-2.0, -1.0, 0.0, 1.0, 2.0])
+
+        raw = PyMCRawPosterior(
+            idata=None,
+            model=None,
+            model_spec=SimpleNamespace(),
+            date_column="week",
+            target_column="revenue",
+            period_labels=df["week"].astype(str).tolist(),
+            train_start_timestamp=t0,
+            train_time_scale=span,
+            n_train_periods=5,
+        )
+        dated = pd.DataFrame({"week": pd.date_range("2024-02-05", periods=2, freq="W-MON")})
+        undated = pd.DataFrame({"tv": [1.0, 2.0]})
+        assert _forecast_time_weeks(raw, dated).tolist() == pytest.approx([3.0, 4.0])
+        assert _forecast_time_weeks(raw, undated).tolist() == pytest.approx([3.0, 4.0])
+
+    def test_undated_forecast_without_dates_continues_after_last_row(self) -> None:
+        raw = PyMCRawPosterior(
+            idata=None,
+            model=None,
+            model_spec=SimpleNamespace(),
+            date_column=None,
+            target_column="revenue",
+            n_train_periods=5,
+        )
+        undated = pd.DataFrame({"tv": [1.0, 2.0]})
+        assert _forecast_time_weeks(raw, undated).tolist() == pytest.approx([5.0, 6.0])
+
+    def test_holdout_mask_is_inclusive_and_validates(self) -> None:
+        dates = pd.date_range("2024-01-01", periods=6, freq="W-MON")
+        df = pd.DataFrame({"week": dates, "revenue": np.arange(6, dtype=float)})
+        hc = HoldoutConfig(start_date="2024-01-22", end_date="2024-02-05")
+
+        mask = _holdout_mask(df, "week", hc)
+        assert mask.tolist() == [False, False, False, True, True, True]
+
+        with pytest.raises(ValueError, match="matched 0 rows"):
+            _holdout_mask(df, "week", HoldoutConfig("2025-01-01", "2025-02-01"))
+        with pytest.raises(ValueError, match="excluded every row"):
+            _holdout_mask(df, "week", HoldoutConfig("2020-01-01", "2030-01-01"))
+        with pytest.raises(ValueError, match="before start_date"):
+            _holdout_mask(df, "week", HoldoutConfig("2024-02-05", "2024-01-01"))
+
+    def test_time_grid_origin_and_span_come_from_training_rows(self) -> None:
+        # Worked example: 10 weekly rows, holdout at rows 0-1 and 8-9.
+        # Training rows are 2..7, so t0 is row 2's date and the span is
+        # 7 - 2 = 5 weeks. Holdout rows are evaluated at their actual dates
+        # relative to that origin (negative before it).
+        dates = pd.date_range("2024-01-01", periods=10, freq="W-MON")
+        df = pd.DataFrame({"week": dates})
+        observed = np.array([False, False] + [True] * 6 + [False, False])
+
+        weeks, t0, span = _training_time_grid(df, "week", observed_mask=observed)
+
+        assert t0 == pd.Timestamp("2024-01-15")
+        assert span == pytest.approx(5.0)
+        assert weeks.tolist() == pytest.approx([-2.0, -1.0, 0, 1, 2, 3, 4, 5, 6, 7])
+
+        # Moving only the holdout rows leaves the trend scaling untouched:
+        # all-rows-observed would give span 9 and change the trend prior.
+        trend, _ = _build_time_features(
+            weeks, SeasonalitySpec(fourier_order=0, include_trend=True), span
+        )
+        assert trend is not None
+        assert trend[2] == pytest.approx(-0.5)  # first training row
+        assert trend[7] == pytest.approx(0.5)  # last training row
+        assert trend[0] == pytest.approx(-0.9)  # holdout row, extrapolated
+
+    def test_safe_target_std_handles_edge_cases(self) -> None:
+        assert _safe_target_std(np.array([100.0])) == pytest.approx(100.0)
+        assert _safe_target_std(np.array([50.0, 50.0, 50.0])) == pytest.approx(50.0)
+        assert _safe_target_std(np.array([0.0, 0.0])) == pytest.approx(1.0)
+        assert _safe_target_std(np.array([])) == pytest.approx(1.0)
+        assert _safe_target_std(np.array([10.0, 20.0, 30.0])) == pytest.approx(10.0)

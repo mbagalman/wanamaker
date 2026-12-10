@@ -18,11 +18,11 @@ from html import escape
 from typing import Any
 
 # Palette — single source of truth so the CSS and the SVG agree.
-_INK = "#0f172a"          # near-black for text
-_MUTED = "#64748b"        # muted grey for axes/ticks
-_PRIMARY = "#2b5876"      # deep blue for bars
+_INK = "#0f172a"  # near-black for text
+_MUTED = "#64748b"  # muted grey for axes/ticks
+_PRIMARY = "#2b5876"  # deep blue for bars
 _PRIMARY_LIGHT = "#7c9bb3"
-_HDI = "#94a3b8"          # whisker grey
+_HDI = "#94a3b8"  # whisker grey
 _PASS = "#059669"
 _MODERATE = "#d97706"
 _WEAK = "#dc2626"
@@ -31,17 +31,16 @@ _GRID = "#e2e8f0"
 # Distinct lines for overlay charts. First entry is the canonical primary so
 # single-scenario overlays look identical to the legacy one-scenario chart.
 _SCENARIO_PALETTE = (
-    "#2b5876",   # primary deep blue
-    "#c2410c",   # burnt orange
-    "#15803d",   # forest green
-    "#7c3aed",   # violet
-    "#0891b2",   # cyan
+    "#2b5876",  # primary deep blue
+    "#c2410c",  # burnt orange
+    "#15803d",  # forest green
+    "#7c3aed",  # violet
+    "#0891b2",  # cyan
 )
 
 # Fonts: stack of system fonts. No external font files.
 _FONT_FAMILY = (
-    "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, "
-    "'Helvetica Neue', Arial, sans-serif"
+    "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
 )
 
 
@@ -84,8 +83,8 @@ def contribution_bars_svg(channels: Sequence[dict[str, Any]]) -> str:
     height = top_pad + row_height * n + bottom_pad
 
     # Domain is [0, max(hdi_high, mean)] across channels, clamped to >=1.
-    max_value = max(
-        max(c["contribution_hdi_high"], c["contribution_mean"]) for c in channels
+    max_value = float(
+        max(max(c["contribution_hdi_high"], c["contribution_mean"]) for c in channels)
     )
     max_value = max(max_value, 1.0)
     plot_width = width - left_pad - right_pad
@@ -137,9 +136,7 @@ def contribution_bars_svg(channels: Sequence[dict[str, Any]]) -> str:
         hdi_low_x = x(max(channel["contribution_hdi_low"], 0.0))
         hdi_high_x = x(channel["contribution_hdi_high"])
         invariant = channel.get("spend_invariant", False)
-        fill = (
-            "url(#wmk-hatch-invariant)" if invariant else _PRIMARY
-        )
+        fill = "url(#wmk-hatch-invariant)" if invariant else _PRIMARY
         # Channel label (left).
         parts.append(
             f'<text x="{left_pad - 10}" y="{row_y + row_height / 2 + 4:.1f}" '
@@ -173,7 +170,7 @@ def contribution_bars_svg(channels: Sequence[dict[str, Any]]) -> str:
             f'<text x="{label_x:.1f}" y="{row_y + row_height / 2 + 4:.1f}" '
             f'fill="{_INK}" font-family="{_FONT_FAMILY}" font-size="11" '
             f'text-anchor="start">'
-            f'{_fmt_int(channel["contribution_mean"])}</text>'
+            f"{_fmt_int(channel['contribution_mean'])}</text>"
         )
 
     # X-axis label.
@@ -207,8 +204,8 @@ def roi_dotplot_svg(channels: Sequence[dict[str, Any]]) -> str:
 
     measurable = [c for c in channels if not c.get("spend_invariant", False)]
     if measurable:
-        domain_low = min(c["roi_hdi_low"] for c in measurable)
-        domain_high = max(c["roi_hdi_high"] for c in measurable)
+        domain_low = float(min(c["roi_hdi_low"] for c in measurable))
+        domain_high = float(max(c["roi_hdi_high"] for c in measurable))
     else:
         domain_low, domain_high = 0.0, 1.0
     domain_low = min(domain_low, 0.0)
@@ -274,7 +271,7 @@ def roi_dotplot_svg(channels: Sequence[dict[str, Any]]) -> str:
                 f'<text x="{left_pad}" y="{row_y + 4:.1f}" '
                 f'fill="{_MUTED}" font-family="{_FONT_FAMILY}" font-size="11" '
                 f'font-style="italic" text-anchor="start">'
-                f'spend invariant — ROI not identifiable</text>'
+                f"spend invariant — ROI not identifiable</text>"
             )
             continue
         color = _confidence_color(confidence)
@@ -380,9 +377,7 @@ def scenario_delta_svg(
 
     # HDI ribbon as a closed polygon.
     upper = " ".join(f"{x(i):.1f},{y(hdi_high[i]):.1f}" for i in range(n))
-    lower = " ".join(
-        f"{x(i):.1f},{y(hdi_low[i]):.1f}" for i in reversed(range(n))
-    )
+    lower = " ".join(f"{x(i):.1f},{y(hdi_low[i]):.1f}" for i in reversed(range(n)))
     parts.append(
         f'<polygon points="{upper} {lower}" '
         f'fill="{_PRIMARY_LIGHT}" fill-opacity="0.35" '
@@ -466,9 +461,7 @@ def multi_scenario_overlay_svg(scenarios: Sequence[dict[str, Any]]) -> str:
             or len(s["hdi_low"]) != n
             or len(s["hdi_high"]) != n
         ):
-            return _empty_chart_svg(
-                "Forecast scenarios must share the same period labels."
-            )
+            return _empty_chart_svg("Forecast scenarios must share the same period labels.")
 
     width = 720
     height = 300
@@ -480,8 +473,8 @@ def multi_scenario_overlay_svg(scenarios: Sequence[dict[str, Any]]) -> str:
     plot_width = width - left_pad - right_pad
     plot_height = height - top_pad - bottom_pad
 
-    y_min = min(min(s["hdi_low"]) for s in scenarios)
-    y_max = max(max(s["hdi_high"]) for s in scenarios)
+    y_min = float(min(min(s["hdi_low"]) for s in scenarios))
+    y_max = float(max(max(s["hdi_high"]) for s in scenarios))
     if y_max == y_min:
         y_max = y_min + 1.0
     y_pad = (y_max - y_min) * 0.05
@@ -527,8 +520,7 @@ def multi_scenario_overlay_svg(scenarios: Sequence[dict[str, Any]]) -> str:
         color = _SCENARIO_PALETTE[idx % len(_SCENARIO_PALETTE)]
         # Color swatch
         parts.append(
-            f'<rect x="{legend_x:.1f}" y="{legend_y:.1f}" '
-            f'width="14" height="3" fill="{color}"/>'
+            f'<rect x="{legend_x:.1f}" y="{legend_y:.1f}" width="14" height="3" fill="{color}"/>'
         )
         # Label
         parts.append(
@@ -543,23 +535,15 @@ def multi_scenario_overlay_svg(scenarios: Sequence[dict[str, Any]]) -> str:
     # Ribbons first (drawn under the lines), then lines on top.
     for idx, scenario in enumerate(scenarios):
         color = _SCENARIO_PALETTE[idx % len(_SCENARIO_PALETTE)]
-        upper = " ".join(
-            f"{x(i):.1f},{y(scenario['hdi_high'][i]):.1f}" for i in range(n)
-        )
-        lower = " ".join(
-            f"{x(i):.1f},{y(scenario['hdi_low'][i]):.1f}"
-            for i in reversed(range(n))
-        )
+        upper = " ".join(f"{x(i):.1f},{y(scenario['hdi_high'][i]):.1f}" for i in range(n))
+        lower = " ".join(f"{x(i):.1f},{y(scenario['hdi_low'][i]):.1f}" for i in reversed(range(n)))
         parts.append(
-            f'<polygon points="{upper} {lower}" '
-            f'fill="{color}" fill-opacity="0.15" stroke="none"/>'
+            f'<polygon points="{upper} {lower}" fill="{color}" fill-opacity="0.15" stroke="none"/>'
         )
 
     for idx, scenario in enumerate(scenarios):
         color = _SCENARIO_PALETTE[idx % len(_SCENARIO_PALETTE)]
-        line_points = " ".join(
-            f"{x(i):.1f},{y(scenario['mean'][i]):.1f}" for i in range(n)
-        )
+        line_points = " ".join(f"{x(i):.1f},{y(scenario['mean'][i]):.1f}" for i in range(n))
         parts.append(
             f'<polyline points="{line_points}" '
             f'fill="none" stroke="{color}" stroke-width="2" '
@@ -635,9 +619,7 @@ def contribution_waterfall_svg(
     bar_bottom = bar_y + bar_h
 
     # Total = baseline + channels. Width is scaled so total fills the plot.
-    contribs = [
-        (str(c["name"]), float(c["contribution_mean"])) for c in channels
-    ]
+    contribs = [(str(c["name"]), float(c["contribution_mean"])) for c in channels]
     total = max(baseline_total, 0.0) + sum(value for _, value in contribs)
     plot_w = width - left_pad - right_pad
     if total <= 0:
@@ -697,7 +679,7 @@ def contribution_waterfall_svg(
         f'<text x="{left_pad + plot_w:.1f}" y="{bar_top - 22:.1f}" '
         f'fill="{_INK}" font-family="{_FONT_FAMILY}" font-size="13" '
         f'font-weight="600" text-anchor="end">'
-        f'Total: {_fmt_int(total)}</text>'
+        f"Total: {_fmt_int(total)}</text>"
     )
 
     # Caption below.
@@ -705,7 +687,7 @@ def contribution_waterfall_svg(
         f'<text x="{left_pad + plot_w / 2:.1f}" y="{height - 8}" '
         f'fill="{_MUTED}" font-family="{_FONT_FAMILY}" font-size="11" '
         f'text-anchor="middle">'
-        f'Modelled target = baseline + each channel’s contribution</text>'
+        f"Modelled target = baseline + each channel’s contribution</text>"
     )
 
     parts.append("</svg>")
@@ -777,14 +759,17 @@ def _response_curve_panel(channel: dict[str, Any], w: int, h: int) -> str:
     invariant = bool(channel.get("spend_invariant", False))
     spend_min = float(channel.get("observed_spend_min", 0.0))
     spend_max = float(channel.get("observed_spend_max", 0.0))
-    half_life = channel.get("half_life")
-    ec50 = channel.get("ec50")
-    slope = channel.get("slope")
-    coefficient = channel.get("coefficient")
+    raw_half_life = channel.get("half_life")
+    raw_ec50 = channel.get("ec50")
+    raw_slope = channel.get("slope")
+    raw_coefficient = channel.get("coefficient")
 
-    parameters_ok = all(
-        isinstance(v, int | float) and v == v and v > 0  # not NaN, positive
-        for v in (half_life, ec50, slope, coefficient)
+    valid_params = (
+        isinstance(raw_half_life, int | float)
+        and isinstance(raw_ec50, int | float)
+        and isinstance(raw_slope, int | float)
+        and isinstance(raw_coefficient, int | float)
+        and all(v == v and v > 0 for v in (raw_half_life, raw_ec50, raw_slope, raw_coefficient))
     )
 
     pad_top = 28
@@ -807,15 +792,24 @@ def _response_curve_panel(channel: dict[str, Any], w: int, h: int) -> str:
         f'text-anchor="start">{escape(name)}</text>'
     )
 
-    if invariant or not parameters_ok:
+    if invariant or not valid_params:
         # No defensible curve. Render a muted placeholder.
         parts.append(
             f'<text x="{w / 2:.1f}" y="{h / 2:.1f}" '
             f'fill="{_MUTED}" font-family="{_FONT_FAMILY}" font-size="11" '
             f'font-style="italic" text-anchor="middle">'
-            f'Saturation curve not identifiable from data</text>'
+            f"Saturation curve not identifiable from data</text>"
         )
         return "".join(parts)
+
+    assert isinstance(raw_half_life, int | float)
+    assert isinstance(raw_ec50, int | float)
+    assert isinstance(raw_slope, int | float)
+    assert isinstance(raw_coefficient, int | float)
+    half_life = float(raw_half_life)
+    ec50 = float(raw_ec50)
+    slope = float(raw_slope)
+    coefficient = float(raw_coefficient)
 
     # Domain is raw weekly spend, but the model applies Hill saturation to
     # adstocked spend. Use the steady-state weekly spend implied by EC50 so
@@ -905,9 +899,7 @@ def _response_curve_panel(channel: dict[str, Any], w: int, h: int) -> str:
     return "".join(parts)
 
 
-def _hill_contribution(
-    spend: float, ec50: float, slope: float, coefficient: float
-) -> float:
+def _hill_contribution(spend: float, ec50: float, slope: float, coefficient: float) -> float:
     """Hill saturation × coefficient evaluated at ``spend``.
 
     Mirrors ``_hill_saturation_tensor`` in the PyMC engine — same shape,
@@ -916,8 +908,8 @@ def _hill_contribution(
     """
     if spend <= 0.0:
         return 0.0
-    s_pow = spend ** slope
-    e_pow = ec50 ** slope
+    s_pow = float(spend**slope)
+    e_pow = float(ec50**slope)
     return float(coefficient) * (s_pow / (s_pow + e_pow + 1e-12))
 
 
@@ -927,7 +919,7 @@ def _half_life_to_decay(half_life: float) -> float:
     Mirrors ``wanamaker.transforms.adstock.half_life_to_decay`` without
     importing transform code from report rendering.
     """
-    return 0.5 ** (1.0 / half_life)
+    return float(0.5 ** (1.0 / half_life))
 
 
 def _steady_state_adstocked_spend(weekly_spend: float, decay: float) -> float:
@@ -947,7 +939,7 @@ def _empty_chart_svg(message: str) -> str:
         f'<text x="360" y="44" fill="{_MUTED}" '
         f'font-family="{_FONT_FAMILY}" font-size="12" '
         f'text-anchor="middle" font-style="italic">{escape(message)}</text>'
-        '</svg>'
+        "</svg>"
     )
 
 

@@ -155,9 +155,7 @@ def test_refresh_sheet_appears_only_when_diff_supplied() -> None:
     )
 
     wb_no_diff = build_excel_workbook(summary, card, metadata=_metadata())
-    wb_with_diff = build_excel_workbook(
-        summary, card, metadata=_metadata(), refresh_diff=diff
-    )
+    wb_with_diff = build_excel_workbook(summary, card, metadata=_metadata(), refresh_diff=diff)
 
     assert "Refresh diff" not in wb_no_diff.sheetnames
     assert "Refresh diff" in wb_with_diff.sheetnames

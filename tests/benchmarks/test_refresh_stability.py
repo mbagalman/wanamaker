@@ -33,10 +33,7 @@ def _build_spec(gt: dict, anchor_priors: dict | None = None):
     """Build a ModelSpec from ground-truth metadata."""
     from wanamaker.model.spec import AnchoredPrior, ChannelSpec, ModelSpec
 
-    channels = [
-        ChannelSpec(name=ch["name"], category=ch["category"])
-        for ch in gt["channels"]
-    ]
+    channels = [ChannelSpec(name=ch["name"], category=ch["category"]) for ch in gt["channels"]]
     ap: dict | None = None
     if anchor_priors:
         ap = {
@@ -197,9 +194,7 @@ def test_anchor_weight_sweep_produces_stability_gradient() -> None:
         anchor_priors = _build_anchor_priors_from_summary(summary_initial, weight=w)
         spec = _build_spec(gt, anchor_priors=anchor_priors)
         result = engine.fit(spec, df_extended, seed=43, runtime_mode="quick")
-        contribs = {
-            c.channel: c.mean_contribution for c in result.summary.channel_contributions
-        }
+        contribs = {c.channel: c.mean_contribution for c in result.summary.channel_contributions}
         movements = _contribution_movement(contribs_initial, contribs)
         avg_movements[w] = float(np.mean(list(movements.values()))) if movements else 0.0
 

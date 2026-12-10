@@ -19,7 +19,6 @@ import pytest
 from wanamaker.diagnose.checks import check_structural_breaks
 from wanamaker.diagnose.readiness import CheckSeverity
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -97,9 +96,7 @@ class TestSingleBreak:
         for result in results:
             assert result.severity == CheckSeverity.WARNING
             assert result.name == "structural_breaks"
-            detected_date = pd.to_datetime(
-                result.message.split("near ")[1].split(" ")[0]
-            )
+            detected_date = pd.to_datetime(result.message.split("near ")[1].split(" ")[0])
             delta_weeks = abs((detected_date - true_date).days) / 7
             if best_delta is None or delta_weeks < best_delta:
                 best_delta = delta_weeks
@@ -135,6 +132,7 @@ class TestSingleBreak:
         assert len(results) >= 1
         # Message should contain a date in YYYY-MM-DD format
         import re
+
         assert re.search(r"\d{4}-\d{2}-\d{2}", results[0].message)
 
     def test_detects_slope_change(self) -> None:
@@ -173,10 +171,11 @@ class TestMultipleBreaks:
         n = 156
         idx = np.arange(n)
         # Alternating level: 4 breaks at 30, 60, 90, 120
-        base = np.where(idx < 30, 100.0,
-               np.where(idx < 60, 200.0,
-               np.where(idx < 90, 100.0,
-               np.where(idx < 120, 200.0, 100.0))))
+        base = np.where(
+            idx < 30,
+            100.0,
+            np.where(idx < 60, 200.0, np.where(idx < 90, 100.0, np.where(idx < 120, 200.0, 100.0))),
+        )
         values = base + rng.normal(0, 2, n)
         df = _weekly_df(values)
         results = check_structural_breaks(df, "revenue", "week")
@@ -199,9 +198,11 @@ class TestInputHandling:
         r_sorted = check_structural_breaks(df_sorted, "revenue", "week")
         r_reversed = check_structural_breaks(df_reversed, "revenue", "week")
         assert len(r_sorted) == len(r_reversed)
+
         # Break dates should be the same regardless of input order
         def extract_dates(results):
             return sorted(r.message.split("near ")[1].split(" ")[0] for r in results)
+
         assert extract_dates(r_sorted) == extract_dates(r_reversed)
 
     def test_custom_column_names(self) -> None:
@@ -231,6 +232,16 @@ class TestInputHandling:
         results = check_structural_breaks(df, "revenue", "week")
         assert all(r.name == "structural_breaks" for r in results)
 
+    def test_nan_values_in_target_do_not_hide_structural_break(self) -> None:
+        rng = np.random.default_rng(11)
+        n = 78
+        values = np.where(np.arange(n) < 39, 100.0, 220.0) + rng.normal(0, 2, n)
+        df = _weekly_df(values)
+        df.loc[5, "revenue"] = float("nan")
+        df.loc[60, "revenue"] = float("nan")
+        results = check_structural_breaks(df, "revenue", "week")
+        assert len(results) >= 1
+
 
 # ---------------------------------------------------------------------------
 # Determinism
@@ -247,5 +258,5 @@ class TestDeterminism:
         results_a = check_structural_breaks(df, "revenue", "week")
         results_b = check_structural_breaks(df, "revenue", "week")
         assert len(results_a) == len(results_b)
-        for a, b in zip(results_a, results_b):
+        for a, b in zip(results_a, results_b, strict=True):
             assert a == b

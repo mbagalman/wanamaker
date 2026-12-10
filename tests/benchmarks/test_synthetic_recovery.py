@@ -34,10 +34,7 @@ def synthetic_fit():
 
     df, gt = load_synthetic_ground_truth()
 
-    channels = [
-        ChannelSpec(name=ch["name"], category=ch["category"])
-        for ch in gt["channels"]
-    ]
+    channels = [ChannelSpec(name=ch["name"], category=ch["category"]) for ch in gt["channels"]]
     model_spec = ModelSpec(
         channels=channels,
         target_column=gt["target_column"],
