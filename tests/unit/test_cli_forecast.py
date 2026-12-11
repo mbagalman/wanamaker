@@ -168,6 +168,7 @@ def stub_engine(monkeypatch: pytest.MonkeyPatch):
             mean=mean.tolist(),
             hdi_low=(mean * 0.8).tolist(),
             hdi_high=(mean * 1.2).tolist(),
+            draws=[(mean * factor).tolist() for factor in (0.8, 1.0, 1.2)],
         )
 
     monkeypatch.setattr("wanamaker.engine.pymc.PyMCEngine.load_posterior", _load_posterior)

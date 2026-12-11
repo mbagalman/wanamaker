@@ -58,11 +58,10 @@ class ScenarioComparisonResult:
             DataFrame inputs.
         expected_outcome_mean: Sum of period-wise posterior predictive means
             across the plan horizon.
-        expected_outcome_hdi_low: Sum of period-wise lower HDI bounds.
-            This is a conservative aggregate, not the true HDI of the sum
-            (which would require joint posterior draws).
-        expected_outcome_hdi_high: Sum of period-wise upper HDI bounds;
-            conservative, see ``expected_outcome_hdi_low``.
+        expected_outcome_hdi_low: Lower bound of the 95% HDI of the plan
+            total, computed from per-draw totals.
+        expected_outcome_hdi_high: Upper bound of the 95% HDI of the plan
+            total, computed from per-draw totals.
         total_spend_by_channel: Total planned spend per channel, computed
             from the same normalised plan that the forecast consumed.
         extrapolation_flags: Per-cell warnings for plans that exceed the
@@ -146,7 +145,8 @@ def compare_scenarios(
     Raises:
         ValueError: If ``plans`` is empty.
         TypeError: If a plan element is not a CSV path or DataFrame.
-        ValueError: If a plan is malformed or cannot be forecast.
+        ValueError: If a plan is malformed or cannot be forecast, or if the
+            engine returns a forecast without posterior draws.
 
     Examples:
         Compare a baseline plan to an aggressive alternative using a stub
@@ -226,7 +226,7 @@ def compare_scenarios(
     # Forecast every plan (in input order) so we can compute paired deltas
     # vs the baseline (plans[0]).
     raw_results: list[tuple[str, dict[str, float], ForecastResult]] = []
-    per_draw_totals: list[np.ndarray | None] = []
+    per_draw_totals: list[np.ndarray] = []
     for plan_name, plan, normalized in named_plans:
         forecast_result = forecast(posterior_summary, plan, seed, engine)
 
@@ -234,7 +234,18 @@ def compare_scenarios(
             channel: float(normalized.data[channel].sum()) for channel in required_channels
         }
         raw_results.append((plan_name, total_spend, forecast_result))
-        per_draw_totals.append(_per_draw_totals(forecast_result))
+        totals = _per_draw_totals(forecast_result)
+        if totals is None:
+            # Without per-draw outcomes there is no paired difference, so the
+            # delta interval and the probabilities can't be computed. Refuse
+            # rather than report zeros that read as measured certainty.
+            raise ValueError(
+                f"the forecast for plan {plan_name!r} has no posterior draws, so "
+                "Wanamaker can't compare it with the baseline: the difference "
+                "interval and the win/loss probabilities need per-draw outcomes. "
+                "Use an engine that returns forecast draws."
+            )
+        per_draw_totals.append(totals)
 
     baseline_totals = per_draw_totals[0]
     baseline_mean = float(sum(raw_results[0][2].mean))
@@ -244,11 +255,11 @@ def compare_scenarios(
         is_baseline = index == 0
         scenario_totals = per_draw_totals[index]
 
-        if is_baseline or scenario_totals is None or baseline_totals is None:
+        if is_baseline:
             delta_mean = 0.0
             delta_hdi_low = 0.0
             delta_hdi_high = 0.0
-            p_beats = 1.0 if is_baseline else 0.5
+            p_beats = 1.0
             p_material_loss = 0.0
         else:
             delta = scenario_totals - baseline_totals
@@ -272,11 +283,7 @@ def compare_scenarios(
         # The interval for the plan total comes from per-draw totals. Summing
         # per-period interval endpoints would ignore how periods co-vary
         # across draws and generally overstate (or misplace) the range.
-        if scenario_totals is not None:
-            total_hdi_low, total_hdi_high = _hdi(scenario_totals, mass=0.95)
-        else:
-            total_hdi_low = float(sum(forecast_result.hdi_low))
-            total_hdi_high = float(sum(forecast_result.hdi_high))
+        total_hdi_low, total_hdi_high = _hdi(scenario_totals, mass=0.95)
 
         results.append(
             ScenarioComparisonResult(
@@ -336,9 +343,8 @@ def _per_draw_totals(forecast_result: object) -> np.ndarray | None:
     """Total outcome per posterior-predictive draw, summed across periods.
 
     Returns ``None`` when the forecast has no per-draw matrix (e.g., a
-    summary-only adapter). In that case downstream code falls back to
-    point estimates and the probability fields are reported as ``0.5``
-    / ``0.0``.
+    summary-only adapter); ``compare_scenarios`` then refuses to compare,
+    because the paired difference needs draws.
     """
     draws = getattr(forecast_result, "draws", None)
     if draws is None:

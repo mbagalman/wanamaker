@@ -20,6 +20,7 @@ Coverage:
 
 from __future__ import annotations
 
+import dataclasses
 import textwrap
 from pathlib import Path
 
@@ -44,7 +45,11 @@ from wanamaker.forecast.scenarios import (
 
 class StubEngine:
     """``PosteriorPredictiveEngine`` whose predictive mean is a fixed linear
-    combination of the planned spend. Lets the test assert on exact totals."""
+    combination of the planned spend. Lets the test assert on exact totals.
+
+    Returns three draws per period at 0.8x, 1.0x and 1.2x the mean, so plan
+    totals have an exact interval of 0.8x to 1.2x the total.
+    """
 
     def __init__(self, search_coef: float = 2.0, tv_coef: float = 0.5) -> None:
         self.search_coef = search_coef
@@ -69,7 +74,21 @@ class StubEngine:
             mean=mean.tolist(),
             hdi_low=(mean * 0.8).tolist(),
             hdi_high=(mean * 1.2).tolist(),
+            draws=[(mean * factor).tolist() for factor in (0.8, 1.0, 1.2)],
         )
+
+
+class NoDrawsEngine(StubEngine):
+    """Summary-only engine: means and intervals but no per-draw matrix."""
+
+    def posterior_predictive(
+        self,
+        posterior_summary: PosteriorSummary,
+        new_data: pd.DataFrame,
+        seed: int,
+    ) -> PredictiveSummary:
+        result = super().posterior_predictive(posterior_summary, new_data, seed)
+        return dataclasses.replace(result, draws=None)
 
 
 def _summary(spend_invariant_tv: bool = True) -> PosteriorSummary:
@@ -607,21 +626,21 @@ class TestInterpretationSentences:
         assert "mixed signal" in sentence.lower()
 
 
-class TestGracefulFallbackWithoutDraws:
-    """When the stub engine returns no per-draw matrix, the new fields
-    fall back to neutral defaults instead of crashing. The original
-    StubEngine in this file does not produce draws, so this is the
-    backward-compat path."""
+class TestRequiresDraws:
+    """Without per-draw outcomes there is no paired difference. Comparing
+    anyway used to report a zero delta and a 0% chance of material loss for
+    a plan whose mean was 40 higher; now it refuses."""
 
-    def test_probabilities_fall_back_to_neutral_without_draws(self) -> None:
+    def test_comparison_without_draws_raises(self) -> None:
         plans = [_wide_plan([20.0], [100.0]), _wide_plan([40.0], [100.0])]
-        results = compare_scenarios(_summary(), plans, seed=0, engine=StubEngine())
-        non_baseline = next(r for r in results if not r.is_baseline)
-        assert non_baseline.probability_beats_baseline == 0.5
-        assert non_baseline.probability_material_loss == 0.0
-        # Delta fields are zero (the function can't compute paired
-        # comparison without draws).
-        assert non_baseline.delta_vs_baseline_mean == 0.0
+        with pytest.raises(ValueError, match="no posterior draws"):
+            compare_scenarios(_summary(), plans, seed=0, engine=NoDrawsEngine())
+
+    def test_single_plan_without_draws_raises(self) -> None:
+        with pytest.raises(ValueError, match="no posterior draws"):
+            compare_scenarios(
+                _summary(), [_wide_plan([20.0], [100.0])], seed=0, engine=NoDrawsEngine()
+            )
 
 
 class TestPerDrawHelpers:
@@ -744,9 +763,3 @@ class TestTotalInterval:
         assert result.expected_outcome_mean == pytest.approx(100.0)
         assert result.expected_outcome_hdi_low == pytest.approx(100.0)
         assert result.expected_outcome_hdi_high == pytest.approx(100.0)
-
-    def test_without_draws_falls_back_to_summed_endpoints(self) -> None:
-        plan = _wide_plan([20.0, 30.0], [100.0, 100.0])  # means 90, 110
-        (result,) = compare_scenarios(_summary(), [plan], seed=0, engine=StubEngine())
-        assert result.expected_outcome_hdi_low == pytest.approx(0.8 * 200.0)
-        assert result.expected_outcome_hdi_high == pytest.approx(1.2 * 200.0)
