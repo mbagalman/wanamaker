@@ -158,8 +158,11 @@ The raw Kelly fraction is the sample-variance estimator:
 
 ```text
 kelly_raw = mean(r_s) / var(r_s, ddof=1)     if var(r_s) > 0
-          = 0                                 otherwise
+          = +inf                              if var(r_s) = 0 and mean(r_s) > 0
+          = 0                                 otherwise (including fewer than 2 draws)
 ```
+
+The zero-variance case takes the limit of `mean / var` as the variance goes to zero, so the cap is continuous with draws that are nearly constant: after clamping (§ 4.3), a positive constant return gives `1` and a zero or negative one gives `0`. An earlier version returned `0` for every zero-variance case, which gave a positive constant return a smaller cap than an almost identical return with negligible spread.
 
 ### 4.3 Clamping
 
