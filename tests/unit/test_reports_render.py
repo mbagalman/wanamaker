@@ -104,6 +104,23 @@ def _card(
 # ---------------------------------------------------------------------------
 
 
+class TestPeriodRange:
+    def test_header_uses_summary_periods_without_a_holdout(self) -> None:
+        summary = dataclasses.replace(
+            _summary(_channel("paid_search", roi_mean=2.0, roi_hdi=(1.9, 2.1))),
+            in_sample_predictive=None,
+            periods=["2024-01-01", "2024-01-08"],
+        )
+        ctx = build_executive_summary_context(
+            summary, _card(("convergence", TrustStatus.PASS, "ok"))
+        )
+        assert (ctx["period_start"], ctx["period_end"], ctx["n_periods"]) == (
+            "2024-01-01",
+            "2024-01-08",
+            2,
+        )
+
+
 class TestChannelConfidence:
     def test_tight_hdi_yields_high_confidence(self) -> None:
         ctx = build_executive_summary_context(

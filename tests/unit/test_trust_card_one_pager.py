@@ -323,3 +323,42 @@ def test_print_css_present() -> None:
     html = _render(card)
     assert "@page" in html
     assert "@media print" in html
+
+
+# ---------------------------------------------------------------------------
+# Period range in the header
+# ---------------------------------------------------------------------------
+
+
+def _context_for(summary: PosteriorSummary) -> dict:
+    return build_trust_card_one_pager_context(
+        summary,
+        _card(("convergence", TrustStatus.PASS, "ok")),
+        title="Test",
+        run_id="abc123de_20260101T000000Z",
+        generated_at=datetime(2026, 1, 1, tzinfo=UTC),
+        package_version="0.1.0",
+        run_fingerprint="abc",
+    )
+
+
+def test_period_range_comes_from_summary_periods_without_a_holdout() -> None:
+    # A fit without a holdout writes ``periods`` but no in-sample predictive.
+    # The header used to say "unknown" for these runs.
+    summary = PosteriorSummary(periods=["2024-01-01", "2024-01-08", "2024-01-15"])
+    context = _context_for(summary)
+    assert (context["period_start"], context["period_end"], context["n_periods"]) == (
+        "2024-01-01",
+        "2024-01-15",
+        3,
+    )
+    assert "unknown" not in render_trust_card_one_pager(context)
+
+
+def test_period_range_falls_back_to_predictive_for_older_summaries() -> None:
+    context = _context_for(_summary(_channel("paid_search")))  # no ``periods``
+    assert (context["period_start"], context["n_periods"]) == ("2024-01-01", 3)
+
+
+def test_period_range_unknown_when_summary_has_neither() -> None:
+    assert _context_for(PosteriorSummary())["period_start"] == "unknown"

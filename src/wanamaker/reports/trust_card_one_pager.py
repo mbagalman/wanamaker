@@ -31,7 +31,7 @@ from wanamaker.reports._trust_card_translations import (
     decision_for,
     label_for,
 )
-from wanamaker.reports.render import holdout_window
+from wanamaker.reports.render import holdout_window, summary_periods
 from wanamaker.trust_card.card import TrustCard, TrustStatus
 
 # Verdict line text — one per status. Fixed phrasing wins over varied
@@ -138,14 +138,10 @@ def build_trust_card_one_pager_context(
 
 
 def _period_range(summary: PosteriorSummary) -> tuple[str, str, int]:
-    """Pull the date range from in-sample predictive periods, when present."""
-    predictive = summary.in_sample_predictive
-    if predictive and predictive.periods:
-        return (
-            str(predictive.periods[0]),
-            str(predictive.periods[-1]),
-            len(predictive.periods),
-        )
+    """Return the run's first period, last period and period count."""
+    labels = summary_periods(summary)
+    if labels:
+        return (labels[0], labels[-1], len(labels))
     return ("unknown", "unknown", 0)
 
 
