@@ -19,6 +19,12 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
+from wanamaker.data.dates import (
+    describe_gaps,
+    expected_interval,
+    find_date_gaps,
+    parse_dates,
+)
 from wanamaker.engine.base import FitResult, Posterior
 from wanamaker.engine.summary import (
     ChannelContributionSummary,
@@ -1336,6 +1342,36 @@ def _validate_new_data(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> None:
                 f"new_data has negative spend for channel {channel.name!r}; "
                 "spend must be non-negative."
             )
+    _validate_plan_cadence(raw, new_data)
+
+
+def _validate_plan_cadence(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> None:
+    """Reject a dated plan that skips periods at the fitted data's cadence.
+
+    Adstock runs row by row, so plan rows must be consecutive periods. A
+    two-row plan can't reveal its own cadence, so the plan's dates are
+    checked against the fitted data's (``wanamaker.data.dates``). The gap
+    between the end of the fitted data and the plan's first period is
+    allowed; ``_forecast_history_layout`` fills it with zero spend.
+    """
+    if len(new_data) < 2 or not raw.period_labels:
+        return
+    fitted = parse_dates(raw.period_labels)
+    interval = expected_interval(fitted) if fitted is not None else None
+    if interval is None:
+        return
+    for col in (c for c in (raw.date_column, "period") if c and c in new_data.columns):
+        plan_dates = parse_dates(new_data[col])
+        if plan_dates is None:
+            continue
+        gaps = find_date_gaps(plan_dates, interval)
+        if gaps:
+            raise ValueError(
+                f"the plan skips periods at the fitted data's cadence: {describe_gaps(gaps)}. "
+                "Carryover is computed row by row, so every period needs a row. Add the "
+                "missing periods (zero spend if nothing is planned)."
+            )
+        return
 
 
 def _apply_control_centering(

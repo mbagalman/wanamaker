@@ -279,6 +279,15 @@ A few practical notes:
 MMM needs enough variation over enough time. Fewer than 52 weekly observations
 is usually fragile, and fewer than 26 is usually not recommended.
 
+### Missing Weeks
+
+Every period needs a row. Carryover is computed one row at a time, so if three
+weeks are missing, spend from before the gap decays as if one week had passed:
+a pulse that should carry 12.5% (at a weekly decay of 0.5) would carry 50%.
+`diagnose` treats date gaps as a blocker, and `fit` and `refresh` stop on them.
+If nothing ran in those weeks, add the rows with zero spend and the actual
+outcome. Dated forecast plans follow the same rule.
+
 ### Flat Spend
 
 If a channel spends almost the same amount every week, the model cannot learn

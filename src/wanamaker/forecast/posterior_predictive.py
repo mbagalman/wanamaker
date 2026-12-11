@@ -15,6 +15,7 @@ from typing import Any, Protocol
 
 import pandas as pd
 
+from wanamaker.data.dates import describe_gaps, find_date_gaps, parse_dates
 from wanamaker.engine.base import Posterior
 from wanamaker.engine.summary import (
     ChannelContributionSummary,
@@ -251,7 +252,8 @@ def load_plan(
     Raises:
         TypeError: If ``future_spend`` is not a CSV path or DataFrame.
         ValueError: If the plan is empty, missing required channels, has
-            duplicates, or contains non-numeric / negative spend.
+            duplicates, contains non-numeric / negative spend, or has dated
+            periods that are out of order or skip a period.
     """
     if isinstance(future_spend, (str, Path)):
         raw = pd.read_csv(future_spend)
@@ -283,6 +285,7 @@ def load_plan(
             data = data.rename(columns={period_column: "period"})
             period_column = "period"
 
+    _validate_plan_dates(periods)
     allowed_controls = list(control_columns or ())
     _validate_channels(data, required_channels, period_column, allowed_controls)
     for channel in required_channels:
@@ -302,6 +305,36 @@ def load_plan(
 
     ordered_columns = ["period", *required_channels, *present_controls]
     return ForecastPlan(periods=periods, data=data[ordered_columns])
+
+
+def _validate_plan_dates(periods: list[str]) -> None:
+    """Reject dated plans whose rows are out of order or skip a period.
+
+    The forecast applies adstock row by row, so plan rows must be
+    consecutive periods in order (see ``wanamaker.data.dates``). Plans whose
+    period labels are not all dates (``"1"``, ``"Q1"``) are left alone.
+    The gap check uses the plan's own cadence; the engine also checks short
+    plans against the fitted data's cadence.
+    """
+    if len(periods) < 2:
+        return
+    dates = parse_dates(periods)
+    if dates is None:
+        return
+    steps = dates.diff().dropna()
+    if (steps <= pd.Timedelta(0)).any():
+        position = int((steps <= pd.Timedelta(0)).to_numpy().argmax())
+        raise ValueError(
+            "future spend plan periods must be in increasing date order with no "
+            f"repeats; {periods[position + 1]!r} follows {periods[position]!r}."
+        )
+    gaps = find_date_gaps(dates)
+    if gaps:
+        raise ValueError(
+            f"future spend plan skips periods: {describe_gaps(gaps)}. Carryover is "
+            "computed row by row, so every period needs a row. Add the missing "
+            "periods (zero spend if nothing is planned)."
+        )
 
 
 def _is_long_plan(data: pd.DataFrame) -> bool:

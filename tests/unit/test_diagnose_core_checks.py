@@ -82,8 +82,15 @@ def test_date_regularity_detects_gaps() -> None:
     results = check_date_regularity(df, "week")
 
     assert len(results) == 1
-    assert results[0].severity == CheckSeverity.WARNING
+    assert results[0].severity == CheckSeverity.BLOCKER
     assert "gap" in results[0].message
+    assert "2024-01-08 -> 2024-01-29" in results[0].message
+
+
+def test_date_regularity_accepts_month_length_variation() -> None:
+    months = pd.date_range("2024-01-01", periods=12, freq="MS")
+    df = pd.DataFrame({"month": months, "revenue": range(12)})
+    assert check_date_regularity(df, "month") == []
 
 
 def test_date_regularity_returns_empty_for_regular_dates() -> None:
