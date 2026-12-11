@@ -1378,14 +1378,27 @@ def _geometric_adstock_tensor(pytensor: Any, pt: Any, spend: Any, decay: Any) ->
     """
     spend_tensor = pt.as_tensor_variable(spend, dtype="float64")
     initial = pt.zeros((), dtype="float64")
-    result, _ = pytensor.scan(
-        fn=lambda x_t, prev, d: x_t + d * prev,
-        sequences=[spend_tensor],
-        outputs_info=[initial],
-        non_sequences=[decay],
-        strict=True,
-    )
+    scan_kwargs: dict[str, Any] = {
+        "fn": lambda x_t, prev, d: x_t + d * prev,
+        "sequences": [spend_tensor],
+        "outputs_info": [initial],
+        "non_sequences": [decay],
+        "strict": True,
+    }
+    # Newer PyTensor deprecates returning the (outputs, updates) pair and asks
+    # for ``return_updates=False``; older releases allowed by ``pymc>=5.0`` do
+    # not accept that argument. Pass it only when supported.
+    if _scan_supports_return_updates(pytensor):
+        return pytensor.scan(**scan_kwargs, return_updates=False)
+    result, _ = pytensor.scan(**scan_kwargs)
     return result
+
+
+def _scan_supports_return_updates(pytensor: Any) -> bool:
+    """Return True if ``pytensor.scan`` accepts the ``return_updates`` argument."""
+    import inspect
+
+    return "return_updates" in inspect.signature(pytensor.scan).parameters
 
 
 def _weibull_cdf_adstock_tensor(pt: Any, spend: Any, shape: Any, scale: Any) -> Any:
