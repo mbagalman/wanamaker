@@ -148,6 +148,13 @@ Weak status should change how you act. For example, a weak saturation
 identifiability flag should make you cautious about reallocating budget into or
 out of that channel based on curve shape.
 
+A run's Trust Card is rebuilt from the run's input files each time you open a
+report, so those files have to be the ones the run was fit on. If the input CSV
+or the lift-test CSV has been edited since the fit, `report`, `trust-card`,
+`export`, `showcase`, `recommend-ramp` and `compare-calibration` stop with an
+error instead of showing an old run with new diagnostics. Restore the original
+files, or fit (or refresh) a new run on the updated ones.
+
 ## Reading the Executive Summary
 
 The executive summary is deterministic text generated from model statistics.

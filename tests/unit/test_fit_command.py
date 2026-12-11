@@ -208,6 +208,21 @@ class TestRunFingerprint:
         b = make_run_fingerprint(**base, anchor_digest="b" * 64)
         assert len({plain, a, b}) == 3
 
+    def test_lift_test_hash_changes_fingerprint(self) -> None:
+        base = dict(
+            data_hash="abc",
+            config_hash="def",
+            package_version="0.0.0",
+            engine_name="pymc",
+            engine_version="5.0.0",
+            seed=0,
+        )
+        plain = make_run_fingerprint(**base)
+        assert make_run_fingerprint(**base, lift_test_hash=None) == plain
+        one = make_run_fingerprint(**base, lift_test_hash="1" * 64)
+        two = make_run_fingerprint(**base, lift_test_hash="2" * 64)
+        assert len({plain, one, two}) == 3
+
     def test_hash_anchor_priors_is_deterministic_and_weight_sensitive(self) -> None:
         light = {
             "channel.search.coefficient": AnchoredPrior(mean=2.0, sd=0.4, weight=0.2),

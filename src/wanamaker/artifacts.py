@@ -161,6 +161,11 @@ class RunPaths:
         """Path to the text file containing the engine identifier."""
         return self.root / "engine.txt"
 
+    @property
+    def lift_test_hash(self) -> Path:
+        """Path to the lift-test CSV hash; written only for calibrated runs."""
+        return self.root / "lift_test_hash.txt"
+
 
 def hash_file(path: Path, chunk_size: int = 1 << 16) -> str:
     """Return the lowercase hex sha256 of a file's contents."""
@@ -179,6 +184,7 @@ def make_run_fingerprint(
     engine_version: str,
     seed: int,
     anchor_digest: str | None = None,
+    lift_test_hash: str | None = None,
 ) -> str:
     """Return a deterministic fingerprint for an analytical setup.
 
@@ -198,6 +204,10 @@ def make_run_fingerprint(
             posterior and the effective anchor weight, which the config
             hash does not (the weight can be overridden on the command
             line). ``None`` for plain fits, whose fingerprints are unchanged.
+        lift_test_hash: SHA-256 of the lift-test CSV for calibrated runs.
+            The config hash records only the file's path, not its contents.
+            ``None`` for runs without lift tests, whose fingerprints are
+            unchanged.
 
     Returns:
         Lowercase hex BLAKE2b fingerprint (16 bytes, 32 hex chars).
@@ -212,6 +222,8 @@ def make_run_fingerprint(
     ]
     if anchor_digest is not None:
         parts.append(f"anchor={anchor_digest}")
+    if lift_test_hash is not None:
+        parts.append(f"lift={lift_test_hash}")
     payload = "|".join(parts)
     return hashlib.blake2b(payload.encode(), digest_size=16).hexdigest()
 
