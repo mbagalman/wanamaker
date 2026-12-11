@@ -248,6 +248,33 @@ class TestExecutiveSummaryTemplate:
         assert "## Refresh notes" in out
         assert "abcd1234_20250101T000000Z" in out
         assert "1 were classified as **unexplained**" in out
+        assert "new period(s)" not in out
+
+    def test_refresh_notes_name_the_comparison_window_and_new_periods(self) -> None:
+        from wanamaker.refresh.diff import ContributionInterval
+
+        summary = _summary(_channel("paid_search"))
+        card = _card(("convergence", TrustStatus.PASS, "ok"))
+        diff = RefreshDiff(
+            previous_run_id="abcd1234_20250101T000000Z",
+            current_run_id="efgh5678_20260101T000000Z",
+            movements=[],
+            comparison_start="2024-01-01",
+            comparison_end="2024-12-30",
+            n_comparison_periods=53,
+            new_periods=["2025-01-06", "2025-01-13"],
+            new_period_contributions=[
+                ContributionInterval(
+                    channel="paid_search", mean=1234.0, hdi_low=1000.0, hdi_high=1500.0
+                )
+            ],
+        )
+        out = render_executive_summary(
+            build_executive_summary_context(summary, card, refresh_diff=diff)
+        )
+        assert "compared over the 53 period(s) both runs cover (2024-01-01 – 2024-12-30)" in out
+        assert "adds 2 new period(s) (2025-01-06 – 2025-01-13)" in out
+        assert "- paid_search: 1,234 (1,000 to 1,500)" in out
 
     def test_period_range_uses_period_labels_when_supplied(self) -> None:
         summary = _summary(_channel("paid_search"))

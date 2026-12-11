@@ -131,6 +131,10 @@ def _write_run(
             ),
         )
     (run_dir / "summary.json").write_text(serialize_summary(summary))
+    if csv_path.exists():
+        from wanamaker.artifacts import hash_file
+
+        (run_dir / "data_hash.txt").write_text(hash_file(csv_path))
     if posterior_present:
         (run_dir / "posterior.nc").write_bytes(b"fake")
     return run_dir
@@ -220,6 +224,59 @@ class TestForecastErrors:
         )
         assert result.exit_code == 1
         assert "posterior.nc" in result.output.lower()
+
+    def test_edited_input_csv_is_rejected_before_rebuilding(
+        self, tmp_path: Path, stub_engine
+    ) -> None:
+        """Same rows and columns, one spend value changed: the run must not load."""
+        artifact_dir = tmp_path / ".wanamaker"
+        csv = _write_data_csv(tmp_path)
+        _write_run(tmp_path, csv_path=csv, artifact_dir=artifact_dir)
+        csv.write_text(CSV_BODY.replace("2024-01-08,110,12,55", "2024-01-08,110,13,55"))
+        plan = _write_plan_csv(tmp_path)
+
+        from wanamaker.cli import app
+
+        result = runner.invoke(
+            app,
+            [
+                "forecast",
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--plan",
+                str(plan),
+                "--artifact-dir",
+                str(artifact_dir),
+            ],
+        )
+        assert result.exit_code == 1
+        assert "has changed since run" in result.output
+        assert "model_spec" not in stub_engine  # load_posterior never ran
+
+    def test_missing_data_hash_is_rejected(self, tmp_path: Path, stub_engine) -> None:
+        artifact_dir = tmp_path / ".wanamaker"
+        csv = _write_data_csv(tmp_path)
+        run_dir = _write_run(tmp_path, csv_path=csv, artifact_dir=artifact_dir)
+        (run_dir / "data_hash.txt").unlink()
+        plan = _write_plan_csv(tmp_path)
+
+        from wanamaker.cli import app
+
+        result = runner.invoke(
+            app,
+            [
+                "forecast",
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--plan",
+                str(plan),
+                "--artifact-dir",
+                str(artifact_dir),
+            ],
+        )
+        assert result.exit_code == 1
+        assert "no recorded data hash" in result.output
+        assert "model_spec" not in stub_engine
 
 
 # ---------------------------------------------------------------------------

@@ -10,8 +10,10 @@ Tests cover:
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
+import numpy as np
 import pytest
 
 from wanamaker.engine.summary import (
@@ -25,7 +27,13 @@ from wanamaker.refresh.classify import (
     classify_movement,
     unexplained_fraction,
 )
-from wanamaker.refresh.diff import ParameterMovement, RefreshDiff, compute_diff
+from wanamaker.refresh.diff import (
+    ParameterMovement,
+    RefreshDiff,
+    compute_diff,
+    contribution_windows,
+    hdi_interval,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -385,3 +393,106 @@ class TestMovementClassRoundTrip:
         )
         payload = json.loads(serialize_refresh_diff(diff))["payload"]
         assert payload["movements"][0]["movement_class"] == "unexplained"
+
+
+# ---------------------------------------------------------------------------
+# Contributions over the periods both runs cover (appended weeks)
+# ---------------------------------------------------------------------------
+
+
+class TestContributionWindows:
+    """Previous run: weeks 1-3. Current run: weeks 1-4 (one appended week).
+
+    Every draw puts the same contribution on weeks 1-3 in both runs
+    (total 100), and the new week adds 20. Full-window totals would compare
+    100 with 120 and flag a movement that is really just a longer window.
+    """
+
+    PREV_PERIODS = ["2024-01-01", "2024-01-08", "2024-01-15"]
+    CURR_PERIODS = [*PREV_PERIODS, "2024-01-22"]
+
+    @staticmethod
+    def _draws(per_period: list[float], offsets: list[float]) -> np.ndarray:
+        return np.array([[v + o for v in per_period] for o in offsets])
+
+    def _windows(self):
+        offsets = [-1.0, 0.0, 1.0]
+        prev = {"tv": self._draws([30.0, 30.0, 40.0], offsets)}
+        curr = {"tv": self._draws([30.0, 30.0, 40.0, 20.0], offsets)}
+        return contribution_windows(prev, self.PREV_PERIODS, curr, self.CURR_PERIODS)
+
+    def test_shared_window_excludes_new_weeks(self) -> None:
+        windows = self._windows()
+        assert windows.shared_periods == self.PREV_PERIODS
+        assert windows.previous["tv"].mean == pytest.approx(100.0)
+        assert windows.current["tv"].mean == pytest.approx(100.0)
+        assert windows.new_periods == ["2024-01-22"]
+        (new,) = windows.new_period_contributions
+        assert new.channel == "tv"
+        assert new.mean == pytest.approx(20.0)
+
+    def test_interval_is_taken_over_per_draw_window_totals(self) -> None:
+        # Draw totals over weeks 1-3 are 97, 100, 103.
+        windows = self._windows()
+        assert windows.previous["tv"].hdi_low == pytest.approx(97.0)
+        assert windows.previous["tv"].hdi_high == pytest.approx(103.0)
+
+    def test_compute_diff_compares_the_shared_window(self) -> None:
+        prev = _summary(contribs=[_contrib("tv", 100.0, 97.0, 103.0)])
+        # The current summary's full-window total includes the new week.
+        curr = _summary(contribs=[_contrib("tv", 120.0, 117.0, 123.0)])
+        diff = compute_diff(prev, curr, "r1", "r2", windows=self._windows())
+        (movement,) = diff.movements
+        assert movement.name == "channel.tv.contribution"
+        assert movement.previous_mean == pytest.approx(100.0)
+        assert movement.current_mean == pytest.approx(100.0)
+        assert movement.movement_class == MovementClass.WITHIN_PRIOR_CI
+        assert diff.n_comparison_periods == 3
+        assert (diff.comparison_start, diff.comparison_end) == ("2024-01-01", "2024-01-15")
+        assert diff.new_periods == ["2024-01-22"]
+        assert diff.new_period_contributions[0].mean == pytest.approx(20.0)
+
+    def test_full_window_totals_would_have_flagged_the_new_week(self) -> None:
+        """Documents the failure the windows prevent (same periods assumed)."""
+        prev = _summary(contribs=[_contrib("tv", 100.0, 97.0, 103.0)])
+        curr = _summary(contribs=[_contrib("tv", 120.0, 117.0, 123.0)])
+        (movement,) = compute_diff(prev, curr, "r1", "r2").movements
+        assert movement.movement_class != MovementClass.WITHIN_PRIOR_CI
+
+    def test_different_recorded_windows_without_draws_skip_contributions(self) -> None:
+        prev = dataclasses.replace(
+            _summary(contribs=[_contrib("tv", 100.0, 97.0, 103.0)]), periods=None
+        )
+        curr = dataclasses.replace(
+            _summary(contribs=[_contrib("tv", 120.0, 117.0, 123.0)]),
+            periods=self.CURR_PERIODS,
+        )
+        diff = compute_diff(prev, curr, "r1", "r2")
+        assert diff.movements == []
+        assert diff.contributions_compared is False
+
+    def test_mismatched_draw_columns_raise(self) -> None:
+        with pytest.raises(ValueError, match="expected \\(n_draws, 3\\)"):
+            contribution_windows(
+                {"tv": np.ones((2, 4))},
+                self.PREV_PERIODS,
+                {"tv": np.ones((2, 4))},
+                self.CURR_PERIODS,
+            )
+
+    def test_round_trip_preserves_window_fields(self) -> None:
+        from wanamaker.artifacts import deserialize_refresh_diff, serialize_refresh_diff
+
+        prev = _summary(contribs=[_contrib("tv", 100.0, 97.0, 103.0)])
+        curr = _summary(contribs=[_contrib("tv", 120.0, 117.0, 123.0)])
+        diff = compute_diff(prev, curr, "r1", "r2", windows=self._windows())
+        assert deserialize_refresh_diff(serialize_refresh_diff(diff)) == diff
+
+
+def test_hdi_interval_matches_arviz() -> None:
+    az = pytest.importorskip("arviz")
+    rng = np.random.default_rng(7)
+    samples = rng.gamma(2.0, 3.0, size=1001)
+    low, high = hdi_interval(samples, 0.95)
+    expected = az.hdi(samples, hdi_prob=0.95)
+    assert (low, high) == pytest.approx((float(expected[0]), float(expected[1])))

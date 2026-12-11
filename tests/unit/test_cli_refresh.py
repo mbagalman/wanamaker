@@ -624,3 +624,69 @@ class TestRefreshReadinessAndExplicitPreviousRun:
         payload = json.loads((new_run / "refresh_diff.json").read_text())["payload"]
         coef = next(m for m in payload["movements"] if m["name"] == "channel.search.coefficient")
         assert coef["movement_class"] == "user_induced"
+
+
+# ---------------------------------------------------------------------------
+# Contribution movements over the periods both runs cover
+# ---------------------------------------------------------------------------
+
+
+class TestRefreshContributionWindow:
+    PREV = ["2024-01-01", "2024-01-08", "2024-01-15"]
+    CURR = [*PREV, "2024-01-22"]
+
+    def _run(self, tmp_path: Path, fake_engine_fit, monkeypatch, *, prev_periods):
+        import dataclasses
+
+        import numpy as np
+
+        csv = _write_data_csv(tmp_path)
+        artifact_dir = tmp_path / ".wanamaker"
+        prev_run_id = "00000000_20260101T000000Z"
+        prev_summary = dataclasses.replace(_previous_summary(), periods=prev_periods)
+        _seed_prior_run(artifact_dir, run_id=prev_run_id, csv_path=csv, summary=prev_summary)
+        cfg = _write_config(tmp_path, csv_path=csv, artifact_dir=artifact_dir)
+        fake_engine_fit(dataclasses.replace(_current_summary_within_ci(), periods=self.CURR))
+
+        offsets = np.array([[-1.0], [0.0], [1.0]])
+        prev_draws = {"search": np.array([[30.0, 30.0, 40.0]]) + offsets}
+        curr_draws = {"search": np.array([[30.0, 30.0, 40.0, 20.0]]) + offsets}
+        monkeypatch.setattr(
+            "wanamaker.engine.pymc.PyMCEngine.saved_contribution_draws",
+            lambda self, run_dir: prev_draws,
+        )
+        monkeypatch.setattr(
+            "wanamaker.engine.pymc.PyMCEngine.contribution_draws",
+            lambda self, posterior: curr_draws,
+        )
+
+        from wanamaker.cli import app
+
+        result = runner.invoke(app, ["refresh", "--config", str(cfg)])
+        assert result.exit_code == 0, result.output
+        new_run = next(p for p in (artifact_dir / "runs").iterdir() if p.name != prev_run_id)
+        payload = json.loads((new_run / "refresh_diff.json").read_text())["payload"]
+        return result, payload
+
+    def test_appended_week_is_reported_separately(
+        self, tmp_path: Path, fake_engine_fit, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result, payload = self._run(tmp_path, fake_engine_fit, monkeypatch, prev_periods=self.PREV)
+        contribution = next(
+            m for m in payload["movements"] if m["name"] == "channel.search.contribution"
+        )
+        assert contribution["previous_mean"] == pytest.approx(100.0)
+        assert contribution["current_mean"] == pytest.approx(100.0)
+        assert contribution["movement_class"] == "within_prior_ci"
+        assert payload["n_comparison_periods"] == 3
+        assert payload["new_periods"] == ["2024-01-22"]
+        assert payload["new_period_contributions"][0]["mean"] == pytest.approx(20.0)
+        assert "New period(s) in this run: 1" in result.output
+
+    def test_previous_run_without_period_labels_skips_contributions(
+        self, tmp_path: Path, fake_engine_fit, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result, payload = self._run(tmp_path, fake_engine_fit, monkeypatch, prev_periods=None)
+        assert not any(m["name"].endswith(".contribution") for m in payload["movements"])
+        assert payload["contributions_compared"] is False
+        assert "were not compared" in result.output

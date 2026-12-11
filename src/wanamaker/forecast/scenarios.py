@@ -17,8 +17,10 @@ specific Bayesian backend.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -26,6 +28,7 @@ import pandas as pd
 from wanamaker.engine.summary import PosteriorSummary
 from wanamaker.forecast.posterior_predictive import (
     ExtrapolationFlag,
+    ForecastPlan,
     ForecastResult,
     PosteriorPredictiveEngine,
     _control_columns_from_summary,
@@ -207,13 +210,24 @@ def compare_scenarios(
     required_channels = [c.channel for c in posterior_summary.channel_contributions]
     control_columns = _control_columns_from_summary(posterior_summary)
 
-    # Forecast every plan first (in input order) so we can compute
-    # paired deltas vs the baseline (plans[0]).
+    # Normalise every plan and check it covers the baseline's periods before
+    # forecasting anything: totals over different periods are not comparable,
+    # and a longer plan would win on length alone.
+    named_plans = [
+        (
+            _plan_name(plan, index),
+            plan,
+            load_plan(plan, required_channels, control_columns=control_columns),
+        )
+        for index, plan in enumerate(plans)
+    ]
+    _validate_same_periods(named_plans)
+
+    # Forecast every plan (in input order) so we can compute paired deltas
+    # vs the baseline (plans[0]).
     raw_results: list[tuple[str, dict[str, float], ForecastResult]] = []
     per_draw_totals: list[np.ndarray | None] = []
-    for index, plan in enumerate(plans):
-        plan_name = _plan_name(plan, index)
-        normalized = load_plan(plan, required_channels, control_columns=control_columns)
+    for plan_name, plan, normalized in named_plans:
         forecast_result = forecast(posterior_summary, plan, seed, engine)
 
         total_spend = {
@@ -255,12 +269,21 @@ def compare_scenarios(
             delta_hdi_high=delta_hdi_high,
         )
 
+        # The interval for the plan total comes from per-draw totals. Summing
+        # per-period interval endpoints would ignore how periods co-vary
+        # across draws and generally overstate (or misplace) the range.
+        if scenario_totals is not None:
+            total_hdi_low, total_hdi_high = _hdi(scenario_totals, mass=0.95)
+        else:
+            total_hdi_low = float(sum(forecast_result.hdi_low))
+            total_hdi_high = float(sum(forecast_result.hdi_high))
+
         results.append(
             ScenarioComparisonResult(
                 plan_name=plan_name,
                 expected_outcome_mean=float(sum(forecast_result.mean)),
-                expected_outcome_hdi_low=float(sum(forecast_result.hdi_low)),
-                expected_outcome_hdi_high=float(sum(forecast_result.hdi_high)),
+                expected_outcome_hdi_low=total_hdi_low,
+                expected_outcome_hdi_high=total_hdi_high,
                 total_spend_by_channel=total_spend,
                 extrapolation_flags=list(forecast_result.extrapolation_flags),
                 spend_invariant_channels=list(forecast_result.spend_invariant_channels),
@@ -278,6 +301,35 @@ def compare_scenarios(
         results,
         key=lambda r: (-r.expected_outcome_mean, r.plan_name),
     )
+
+
+def _validate_same_periods(named_plans: Sequence[tuple[str, Any, ForecastPlan]]) -> None:
+    """Require every plan to cover exactly the baseline plan's periods, in order.
+
+    Raises:
+        ValueError: Naming the first plan whose periods differ from the
+            baseline's, and the periods that are missing or extra.
+    """
+    baseline_name, _, baseline = named_plans[0]
+    expected = list(baseline.periods)
+    for plan_name, _, normalized in named_plans[1:]:
+        periods = list(normalized.periods)
+        if periods == expected:
+            continue
+        missing = [p for p in expected if p not in set(periods)]
+        extra = [p for p in periods if p not in set(expected)]
+        details = []
+        if missing:
+            details.append(f"missing {missing[:5]}{' …' if len(missing) > 5 else ''}")
+        if extra:
+            details.append(f"extra {extra[:5]}{' …' if len(extra) > 5 else ''}")
+        if not details:
+            details.append("same periods in a different order")
+        raise ValueError(
+            f"{plan_name!r} covers different periods from the baseline {baseline_name!r} "
+            f"({'; '.join(details)}). Scenario totals are only comparable over the same "
+            "periods: give every plan the baseline's periods."
+        )
 
 
 def _per_draw_totals(forecast_result: object) -> np.ndarray | None:

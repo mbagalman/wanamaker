@@ -148,3 +148,8 @@ class PosteriorSummary:
     """Out-of-sample posterior predictive over the holdout periods (FR-5.4),
     or ``None`` when no holdout was configured. The Trust Card's holdout
     accuracy dimension reads this field and nothing else."""
+    periods: list[str] | None = None
+    """Label of every period in the reporting window, in order (the date
+    column as text, or row positions ``"0"``, ``"1"``, ... for undated data).
+    Refresh uses it to compare two runs' contributions over the periods both
+    runs cover. ``None`` in summaries written before this field existed."""

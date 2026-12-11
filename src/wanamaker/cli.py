@@ -29,7 +29,7 @@ import shutil
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import typer
 
@@ -1617,12 +1617,19 @@ def refresh(
     # 9. Compute and persist the refresh diff (FR-4.2 / FR-4.3)
     # ------------------------------------------------------------------
     config_changed = _refresh_config_changed(prev_cfg, cfg)
+    windows = _refresh_contribution_windows(
+        engine,
+        run_paths(cfg.run.artifact_dir, prev_run_id).root,
+        prev_summary,
+        result,
+    )
     diff = compute_diff(
         prev_summary,
         result.summary,
         prev_run_id,
         run_id,
         config_changed=config_changed,
+        windows=windows,
     )
     paths.refresh_diff.write_text(serialize_refresh_diff(diff))
     _print_diff_summary(diff)
@@ -2050,6 +2057,53 @@ def _print_diff_summary(diff: object) -> None:
         else (typer.colors.YELLOW if fraction < 0.25 else typer.colors.RED)
     )
     typer.echo(typer.style(f"  Unexplained fraction: {fraction:.1%}", fg=colour))
+    if diff.n_comparison_periods is not None:
+        typer.echo(
+            f"  Contributions compared over the {diff.n_comparison_periods} period(s) both "
+            f"runs cover ({diff.comparison_start} – {diff.comparison_end})."
+        )
+    if not diff.contributions_compared:
+        typer.echo(
+            typer.style(
+                "  Channel contributions were not compared: the previous run did not record "
+                "which periods it covered (it was saved by an older Wanamaker version).",
+                fg=typer.colors.YELLOW,
+            )
+        )
+    if diff.new_periods:
+        typer.echo(
+            f"  New period(s) in this run: {len(diff.new_periods)} "
+            f"({diff.new_periods[0]} – {diff.new_periods[-1]}). Their contribution is "
+            "reported separately and not counted as movement."
+        )
+
+
+def _refresh_contribution_windows(
+    engine: Any, previous_run_dir: Path, previous_summary: Any, result: Any
+) -> Any:
+    """Contributions of both runs over their shared periods, or ``None``.
+
+    ``None`` when the previous run did not record its period labels (older
+    runs) or its posterior can't be read; ``compute_diff`` then leaves
+    contribution movements out rather than compare different windows.
+    """
+    from wanamaker.refresh.diff import contribution_windows
+
+    previous_periods = getattr(previous_summary, "periods", None)
+    current_periods = result.summary.periods
+    if not previous_periods or not current_periods:
+        return None
+    try:
+        previous_draws = engine.saved_contribution_draws(previous_run_dir)
+    except FileNotFoundError:
+        return None
+    current_draws = engine.contribution_draws(result.posterior)
+    try:
+        return contribution_windows(
+            previous_draws, previous_periods, current_draws, current_periods
+        )
+    except ValueError:
+        return None
 
 
 def _load_run_for_forecast(artifact_dir: Path, run_id: str) -> tuple[Any, Any, Any, Any, int]:
@@ -2106,6 +2160,7 @@ def _load_run_for_forecast(artifact_dir: Path, run_id: str) -> tuple[Any, Any, A
         raise typer.Exit(code=1)
 
     cfg = load_config(paths.config)
+    _require_unchanged_input_data(paths, cfg.data.csv_path, run_id)
     typer.echo(f"Loading data: {cfg.data.csv_path}")
     data = load_input_csv(cfg.data)
     model_spec = build_model_spec(cfg)
@@ -2120,6 +2175,41 @@ def _load_run_for_forecast(artifact_dir: Path, run_id: str) -> tuple[Any, Any, A
         raise typer.Exit(code=1) from exc
     plan_engine = _PosteriorBoundEngine(engine, posterior)
     return plan_engine, posterior, summary, paths, int(cfg.run.seed)
+
+
+def _require_unchanged_input_data(paths: Any, csv_path: Path, run_id: str) -> None:
+    """Exit unless ``csv_path`` still matches the data hash recorded for the run.
+
+    Rebuilding a saved run's model from edited data would pair the saved
+    posterior draws with new control scaling, spend medians, and fixed
+    response curves. The graph check in ``load_posterior`` can't see that
+    when the column names and row count are unchanged, so the file itself
+    is checked here before anything is rebuilt.
+    """
+    from wanamaker.artifacts import hash_file
+
+    def _fail(message: str) -> NoReturn:
+        typer.echo(typer.style(f"Error: {message}", fg=typer.colors.RED), err=True)
+        raise typer.Exit(code=1)
+
+    if not paths.data_hash.exists():
+        _fail(
+            f"run {run_id!r} has no recorded data hash ({paths.data_hash}), so Wanamaker "
+            "can't confirm the input CSV is the one the run was fit on. Re-run 'wanamaker fit'."
+        )
+    if not Path(csv_path).exists():
+        _fail(
+            f"the input CSV for run {run_id!r} is missing: {csv_path}. Restore the file the "
+            "run was fit on, or fit a new run."
+        )
+    recorded = paths.data_hash.read_text().strip()
+    if hash_file(Path(csv_path)) != recorded:
+        _fail(
+            f"the input CSV {csv_path} has changed since run {run_id!r} was fit. "
+            "Forecasts from this run would mix its saved estimates with the edited data. "
+            "Restore the original file, or run 'wanamaker refresh' (or 'wanamaker fit') "
+            "on the new data and use that run instead."
+        )
 
 
 class _PosteriorBoundEngine:

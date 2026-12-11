@@ -10,10 +10,14 @@ Two kinds of estimates are diffed:
   saturation EC50, saturation slope, ROI coefficients, intercept, controls.
   Identified by their dot-separated ``ParameterSummary.name``.
 
-- **Channel contributions** (``PosteriorSummary.channel_contributions``):
-  absolute contribution in target units. Named
+- **Channel contributions**: absolute contribution in target units, summed
+  over the periods *both* runs cover. Named
   ``"channel.<channel>.contribution"`` in the diff output so they share the
-  same namespace as scalar parameters.
+  same namespace as scalar parameters. A refresh usually appends new weeks;
+  comparing full-window totals would count the new weeks' contribution as
+  movement in the historical estimate. New periods are reported separately
+  (``RefreshDiff.new_periods`` / ``new_period_contributions``) and are not
+  classified.
 
 Parameters that appear in one summary but not the other (e.g. new channels
 added on refresh) are silently skipped — the diff only covers the
@@ -22,12 +26,18 @@ intersection of both run's parameter sets.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
+
+import numpy as np
+from numpy.typing import NDArray
 
 if TYPE_CHECKING:
     from wanamaker.engine.summary import PosteriorSummary
     from wanamaker.refresh.classify import MovementClass
+
+INTERVAL_MASS = 0.95
 
 
 @dataclass(frozen=True)
@@ -45,12 +55,148 @@ class ParameterMovement:
 
 
 @dataclass(frozen=True)
+class ContributionInterval:
+    """A channel's summed contribution over a set of periods, with its interval."""
+
+    channel: str
+    mean: float
+    hdi_low: float
+    hdi_high: float
+
+
+@dataclass(frozen=True)
+class ContributionWindows:
+    """Two runs' channel contributions over the periods both runs cover.
+
+    Built by ``contribution_windows`` from per-period posterior draws.
+    """
+
+    shared_periods: list[str]
+    previous: dict[str, ContributionInterval]
+    current: dict[str, ContributionInterval]
+    new_periods: list[str]
+    """Periods in the current run that the previous run did not cover."""
+    new_period_contributions: list[ContributionInterval]
+    """The current run's contribution over ``new_periods``, per channel."""
+
+
+@dataclass(frozen=True)
 class RefreshDiff:
     """The full diff between two runs."""
 
     previous_run_id: str
     current_run_id: str
     movements: list[ParameterMovement]
+    comparison_start: str | None = None
+    """First period of the window the contribution movements were summed
+    over (the periods both runs cover). ``None`` when no window was used."""
+    comparison_end: str | None = None
+    n_comparison_periods: int | None = None
+    new_periods: list[str] = field(default_factory=list)
+    """Periods in the current run that the previous run did not cover."""
+    new_period_contributions: list[ContributionInterval] = field(default_factory=list)
+    """The current run's contribution over ``new_periods``. Reported, not
+    classified: there is no earlier estimate to compare against."""
+    contributions_compared: bool = True
+    """``False`` when contribution movements were left out because the two
+    runs' windows could not be aligned (e.g. a previous run saved before
+    period labels were recorded)."""
+
+
+def hdi_interval(samples: NDArray[np.float64], mass: float = INTERVAL_MASS) -> tuple[float, float]:
+    """Narrowest interval holding ``mass`` of ``samples`` (highest density interval).
+
+    Same algorithm as ArviZ's ``hdi`` for 1-D samples: sort, then take the
+    shortest window spanning ``floor(mass * n)`` steps (Hyndman 1996,
+    "Computing and graphing highest density regions").
+    """
+    ordered = np.sort(np.asarray(samples, dtype=np.float64).reshape(-1))
+    n = ordered.size
+    if n == 0:
+        raise ValueError("hdi_interval needs at least one sample")
+    width = int(np.floor(mass * n))
+    n_windows = n - width
+    if width == 0 or n_windows <= 0:
+        return float(ordered[0]), float(ordered[-1])
+    spans = ordered[width:] - ordered[:n_windows]
+    start = int(np.argmin(spans))
+    return float(ordered[start]), float(ordered[start + width])
+
+
+def _interval(channel: str, draws: NDArray[np.float64]) -> ContributionInterval:
+    low, high = hdi_interval(draws)
+    return ContributionInterval(
+        channel=channel, mean=float(np.mean(draws)), hdi_low=low, hdi_high=high
+    )
+
+
+def contribution_windows(
+    previous_draws: Mapping[str, NDArray[np.float64]],
+    previous_periods: Sequence[str],
+    current_draws: Mapping[str, NDArray[np.float64]],
+    current_periods: Sequence[str],
+) -> ContributionWindows:
+    """Sum each run's contribution draws over the periods both runs cover.
+
+    Each draw is summed over the shared periods first and the interval is
+    taken over those per-draw totals, so it is a credible interval for the
+    window total, not a sum of per-period interval endpoints.
+
+    Args:
+        previous_draws: Channel name to ``(n_draws, n_periods)`` draws for the
+            previous run, columns ordered as ``previous_periods``.
+        previous_periods: Period labels of the previous run's window.
+        current_draws: Same for the current run.
+        current_periods: Period labels of the current run's window.
+
+    Returns:
+        A ``ContributionWindows`` covering the channels present in both runs.
+        New-period contributions cover every channel of the current run.
+
+    Raises:
+        ValueError: If a draws array does not have one column per period.
+    """
+    _check_columns(previous_draws, previous_periods, "previous")
+    _check_columns(current_draws, current_periods, "current")
+    previous_set = set(previous_periods)
+    shared_set = previous_set.intersection(current_periods)
+    shared = [p for p in current_periods if p in shared_set]
+    prev_cols = [i for i, p in enumerate(previous_periods) if p in shared_set]
+    curr_cols = [i for i, p in enumerate(current_periods) if p in shared_set]
+    new_cols = [i for i, p in enumerate(current_periods) if p not in previous_set]
+
+    previous: dict[str, ContributionInterval] = {}
+    current: dict[str, ContributionInterval] = {}
+    if shared:
+        for channel, curr in current_draws.items():
+            prev = previous_draws.get(channel)
+            if prev is None:
+                continue
+            previous[channel] = _interval(channel, prev[:, prev_cols].sum(axis=1))
+            current[channel] = _interval(channel, curr[:, curr_cols].sum(axis=1))
+    new_period_contributions = (
+        [_interval(c, d[:, new_cols].sum(axis=1)) for c, d in current_draws.items()]
+        if new_cols
+        else []
+    )
+    return ContributionWindows(
+        shared_periods=shared,
+        previous=previous,
+        current=current,
+        new_periods=[current_periods[i] for i in new_cols],
+        new_period_contributions=new_period_contributions,
+    )
+
+
+def _check_columns(
+    draws: Mapping[str, NDArray[np.float64]], periods: Sequence[str], which: str
+) -> None:
+    for channel, values in draws.items():
+        if values.ndim != 2 or values.shape[1] != len(periods):
+            raise ValueError(
+                f"{which} run: contribution draws for {channel!r} have shape {values.shape}, "
+                f"expected (n_draws, {len(periods)}) to match its period labels."
+            )
 
 
 def compute_diff(
@@ -60,6 +206,7 @@ def compute_diff(
     current_run_id: str,
     *,
     config_changed: bool = False,
+    windows: ContributionWindows | None = None,
 ) -> RefreshDiff:
     """Compute the movement of every shared parameter between two model fits.
 
@@ -73,7 +220,12 @@ def compute_diff(
 
     Channel contributions are included under the name
     ``"channel.<channel>.contribution"`` so they appear alongside scalar
-    parameters in the diff output.
+    parameters in the diff output. With ``windows`` they are compared over
+    the periods both runs cover, and the current run's new periods are
+    reported separately. Without ``windows``, the summaries' full-window
+    totals are compared only when both summaries list the same periods
+    (or neither lists any); otherwise contribution movements are left out
+    and ``contributions_compared`` is ``False``.
 
     Args:
         previous_summary: ``PosteriorSummary`` from the earlier run.
@@ -82,6 +234,8 @@ def compute_diff(
         current_run_id: Storage key for the later run.
         config_changed: Whether the analytical configuration changed between
             the two runs (triggers ``USER_INDUCED`` for out-of-CI shifts).
+        windows: Contributions over the shared periods, from
+            ``contribution_windows``.
 
     Returns:
         A frozen ``RefreshDiff`` with one ``ParameterMovement`` per shared
@@ -118,8 +272,18 @@ def compute_diff(
         )
 
     # --- channel contributions ---
-    prev_contribs = {c.channel: c for c in previous_summary.channel_contributions}
-    curr_contribs = {c.channel: c for c in current_summary.channel_contributions}
+    prev_contribs: dict[str, ContributionInterval]
+    curr_contribs: dict[str, ContributionInterval]
+    contributions_compared = True
+    if windows is not None:
+        prev_contribs = windows.previous
+        curr_contribs = windows.current
+    elif previous_summary.periods == current_summary.periods:
+        prev_contribs = _summary_contributions(previous_summary)
+        curr_contribs = _summary_contributions(current_summary)
+    else:
+        prev_contribs, curr_contribs = {}, {}
+        contributions_compared = False
 
     for channel, curr_contrib in curr_contribs.items():
         prev_contrib = prev_contribs.get(channel)
@@ -127,7 +291,7 @@ def compute_diff(
             continue
         cls = classify_movement(
             (prev_contrib.hdi_low, prev_contrib.hdi_high),
-            curr_contrib.mean_contribution,
+            curr_contrib.mean,
             (curr_contrib.hdi_low, curr_contrib.hdi_high),
         )
         if config_changed and cls == MovementClass.UNEXPLAINED:
@@ -135,16 +299,34 @@ def compute_diff(
         movements.append(
             ParameterMovement(
                 name=f"channel.{channel}.contribution",
-                previous_mean=prev_contrib.mean_contribution,
-                current_mean=curr_contrib.mean_contribution,
+                previous_mean=prev_contrib.mean,
+                current_mean=curr_contrib.mean,
                 previous_ci=(prev_contrib.hdi_low, prev_contrib.hdi_high),
                 current_ci=(curr_contrib.hdi_low, curr_contrib.hdi_high),
                 movement_class=cls,
             )
         )
 
+    shared = windows.shared_periods if windows is not None else []
     return RefreshDiff(
         previous_run_id=previous_run_id,
         current_run_id=current_run_id,
         movements=movements,
+        comparison_start=shared[0] if shared else None,
+        comparison_end=shared[-1] if shared else None,
+        n_comparison_periods=len(shared) if windows is not None else None,
+        new_periods=list(windows.new_periods) if windows is not None else [],
+        new_period_contributions=(
+            list(windows.new_period_contributions) if windows is not None else []
+        ),
+        contributions_compared=contributions_compared,
     )
+
+
+def _summary_contributions(summary: PosteriorSummary) -> dict[str, ContributionInterval]:
+    return {
+        c.channel: ContributionInterval(
+            channel=c.channel, mean=c.mean_contribution, hdi_low=c.hdi_low, hdi_high=c.hdi_high
+        )
+        for c in summary.channel_contributions
+    }

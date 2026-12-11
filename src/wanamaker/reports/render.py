@@ -379,6 +379,12 @@ def _refresh_narrative(refresh_diff: RefreshDiff) -> Mapping[str, Any]:
         "n_unexplained": unexplained_count,
         "unexplained_fraction": fraction,
         "movements_by_class": classes,
+        "comparison_start": refresh_diff.comparison_start,
+        "comparison_end": refresh_diff.comparison_end,
+        "n_comparison_periods": refresh_diff.n_comparison_periods,
+        "contributions_compared": refresh_diff.contributions_compared,
+        "new_periods": list(refresh_diff.new_periods),
+        "new_period_contributions": list(refresh_diff.new_period_contributions),
     }
 
 

@@ -1,4 +1,4 @@
-"""Unit tests for anchoring weight resolution and prior blending (FR-4.4, issue #18)."""
+"""Unit tests for anchoring weight resolution and the FR-4.4 mixture prior (issue #18)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ import math
 
 import pytest
 
-from wanamaker.engine.pymc import _blend_lognormal
+from wanamaker.engine.pymc import _lognormal_params_from_moments, _lognormal_prior
+from wanamaker.model.spec import AnchoredPrior
 from wanamaker.refresh.anchor import (
     ANCHOR_PRESETS,
     DEFAULT_ANCHOR_STRENGTH,
@@ -42,87 +43,74 @@ def test_out_of_range_numeric_rejected(bad: float) -> None:
 
 
 # ---------------------------------------------------------------------------
-# _blend_lognormal — prior blending arithmetic
+# _lognormal_prior — FR-4.4 mixture for positive channel parameters
 # ---------------------------------------------------------------------------
 
 
-class TestBlendLognormal:
-    """Tests for the LogNormal parameter blending used by the PyMC engine."""
+class _FakeDist:
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
 
-    def test_weight_zero_returns_default(self) -> None:
-        """w=0 → no anchoring; output equals default parameters."""
-        mu, sigma = _blend_lognormal(1.0, 0.4, prev_mean=5.0, prev_sd=0.5, weight=0.0)
-        assert math.isclose(mu, 1.0)
-        assert math.isclose(sigma, 0.4)
+    def __call__(self, name: str, **kwargs: object) -> tuple[str, str, dict[str, object]]:
+        return (self.kind, name, kwargs)
 
-    def test_weight_one_returns_prev_posterior(self) -> None:
-        """w=1 → full anchoring; output is the previous posterior in log-space."""
-        prev_mean, prev_sd = 4.0, 0.4  # cv = 0.1
-        cv2 = (prev_sd / prev_mean) ** 2
-        expected_mu = math.log(prev_mean) - 0.5 * math.log1p(cv2)
-        expected_sigma = math.sqrt(math.log1p(cv2))
-        mu, sigma = _blend_lognormal(0.0, 0.5, prev_mean=prev_mean, prev_sd=prev_sd, weight=1.0)
-        assert math.isclose(mu, expected_mu, rel_tol=1e-9)
-        assert math.isclose(sigma, expected_sigma, rel_tol=1e-9)
+    def dist(self, **kwargs: object) -> tuple[str, dict[str, object]]:
+        return (f"{self.kind}.dist", kwargs)
 
-    def test_medium_weight_is_convex_combination(self) -> None:
-        """w=0.3 → blended mu is 0.7 * mu_default + 0.3 * mu_log_prev."""
-        mu_default, sigma_default = 1.0, 0.40
-        prev_mean, prev_sd = math.exp(1.5), 0.3
-        cv2 = (prev_sd / prev_mean) ** 2
-        mu_log_prev = math.log(prev_mean) - 0.5 * math.log1p(cv2)
-        sigma_log_prev = math.sqrt(math.log1p(cv2))
-        expected_mu = 0.7 * mu_default + 0.3 * mu_log_prev
-        expected_sigma = 0.7 * sigma_default + 0.3 * sigma_log_prev
 
-        mu, sigma = _blend_lognormal(mu_default, sigma_default, prev_mean, prev_sd, weight=0.3)
-        assert math.isclose(mu, expected_mu, rel_tol=1e-9)
-        assert math.isclose(sigma, expected_sigma, rel_tol=1e-9)
+class _FakePyMC:
+    def __init__(self) -> None:
+        self.LogNormal = _FakeDist("LogNormal")
+        self.Mixture = _FakeDist("Mixture")
 
-    def test_blended_sigma_shrinks_with_higher_weight(self) -> None:
-        """Heavier anchoring → tighter blended prior (assuming prev is tighter)."""
-        # After 80 weeks the posterior is much tighter than the default prior
-        prev_mean, prev_sd = 2.0, 0.1  # tight posterior: cv = 0.05
-        _, s_light = _blend_lognormal(0.0, 0.4, prev_mean, prev_sd, weight=0.2)
-        _, s_medium = _blend_lognormal(0.0, 0.4, prev_mean, prev_sd, weight=0.3)
-        _, s_heavy = _blend_lognormal(0.0, 0.4, prev_mean, prev_sd, weight=0.5)
-        assert s_light > s_medium > s_heavy
 
-    def test_near_zero_prev_mean_is_stable(self) -> None:
-        """Very small previous mean should not cause log(0) errors."""
-        mu, sigma = _blend_lognormal(0.0, 0.4, prev_mean=1e-12, prev_sd=1e-13, weight=0.3)
+class TestLognormalParamsFromMoments:
+    def test_worked_example_matches_moment_equations(self) -> None:
+        """mean=4, sd=0.4 (cv=0.1) → mu = log 4 - 0.5 log 1.01, sigma = sqrt(log 1.01)."""
+        mu, sigma = _lognormal_params_from_moments(4.0, 0.4)
+        assert math.isclose(mu, math.log(4.0) - 0.5 * math.log(1.01), rel_tol=1e-12)
+        assert math.isclose(sigma, math.sqrt(math.log(1.01)), rel_tol=1e-12)
+
+    def test_round_trip_recovers_mean_and_sd(self) -> None:
+        mu, sigma = _lognormal_params_from_moments(2.5, 1.5)
+        mean = math.exp(mu + sigma**2 / 2)
+        sd = math.sqrt((math.exp(sigma**2) - 1) * math.exp(2 * mu + sigma**2))
+        assert math.isclose(mean, 2.5, rel_tol=1e-9)
+        assert math.isclose(sd, 1.5, rel_tol=1e-9)
+
+    @pytest.mark.parametrize("mean,sd", [(1e-12, 1e-13), (1.0, 5.0), (2.0, 0.0)])
+    def test_degenerate_inputs_stay_finite(self, mean: float, sd: float) -> None:
+        mu, sigma = _lognormal_params_from_moments(mean, sd)
         assert math.isfinite(mu)
         assert math.isfinite(sigma)
         assert sigma > 0
 
-    def test_high_cv_posterior_is_stable(self) -> None:
-        """Very noisy previous posterior (cv > 1) should still produce finite output."""
-        # High cv: sd >> mean — common for weakly identified parameters
-        mu, sigma = _blend_lognormal(1.0, 0.4, prev_mean=1.0, prev_sd=5.0, weight=0.3)
-        assert math.isfinite(mu)
-        assert math.isfinite(sigma)
-        assert sigma > 0
 
-    def test_sigma_always_positive(self) -> None:
-        """Blended sigma must be > 0 for all weights including zero prev_sd."""
-        mu, sigma = _blend_lognormal(1.0, 0.4, prev_mean=2.0, prev_sd=0.0, weight=0.5)
-        assert sigma > 0
+class TestLognormalPrior:
+    def test_no_anchor_uses_default(self) -> None:
+        res = _lognormal_prior(_FakePyMC(), "hl", 1.0, 0.4, None)
+        assert res == ("LogNormal", "hl", {"mu": 1.0, "sigma": 0.4})
 
-    # --- analytical bounds for NFR-5 (issue #18) ---
+    def test_weight_zero_uses_default(self) -> None:
+        ap = AnchoredPrior(mean=5.0, sd=0.5, weight=0.0)
+        res = _lognormal_prior(_FakePyMC(), "hl", 1.0, 0.4, ap)
+        assert res == ("LogNormal", "hl", {"mu": 1.0, "sigma": 0.4})
 
-    def test_medium_preset_sigma_reduction(self) -> None:
-        """w=0.3 on a typical posterior reduces prior width to ≈76 % of default."""
-        # Typical: default_sigma=0.4, after 80 weeks post_sigma ≈ 0.08 (cv=0.2)
-        prev_mean, prev_sd = 2.0, 0.4  # cv=0.2, close to practical posterior
-        _, blended_sigma = _blend_lognormal(0.0, 0.4, prev_mean, prev_sd, weight=0.3)
-        # Blended sigma should be < default sigma
-        assert blended_sigma < 0.4
-        # And not too small (preserving some prior width)
-        assert blended_sigma > 0.1
+    def test_weight_one_uses_previous_posterior(self) -> None:
+        ap = AnchoredPrior(mean=4.0, sd=0.4, weight=1.0)
+        kind, name, kwargs = _lognormal_prior(_FakePyMC(), "hl", 0.0, 0.5, ap)
+        mu, sigma = _lognormal_params_from_moments(4.0, 0.4)
+        assert (kind, name) == ("LogNormal", "hl")
+        assert kwargs == {"mu": mu, "sigma": sigma}
 
-    def test_heavy_preset_sigma_reduction(self) -> None:
-        """w=0.5 reduces prior width more than w=0.3."""
-        prev_mean, prev_sd = 2.0, 0.4
-        _, s_medium = _blend_lognormal(0.0, 0.4, prev_mean, prev_sd, weight=0.3)
-        _, s_heavy = _blend_lognormal(0.0, 0.4, prev_mean, prev_sd, weight=0.5)
-        assert s_heavy < s_medium
+    def test_intermediate_weight_is_exact_two_component_mixture(self) -> None:
+        """w=0.3 → 0.7·LogNormal(default) + 0.3·LogNormal(previous), not averaged params."""
+        ap = AnchoredPrior(mean=math.exp(1.5), sd=0.3, weight=0.3)
+        kind, name, kwargs = _lognormal_prior(_FakePyMC(), "ec50", 1.0, 0.4, ap)
+        mu_prev, sigma_prev = _lognormal_params_from_moments(math.exp(1.5), 0.3)
+        assert (kind, name) == ("Mixture", "ec50")
+        assert kwargs["w"] == pytest.approx([0.7, 0.3])
+        assert kwargs["comp_dists"] == [
+            ("LogNormal.dist", {"mu": 1.0, "sigma": 0.4}),
+            ("LogNormal.dist", {"mu": mu_prev, "sigma": sigma_prev}),
+        ]

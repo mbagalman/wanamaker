@@ -184,6 +184,20 @@ ranges.
 This is deliberately more conservative than automatic budget optimization.
 The user remains in control of the strategic options being evaluated.
 
+A few rules about plans:
+
+- **Carryover from past spend counts.** A forecast starts from the spend in
+  the fitted data, so a big campaign in the last fitted weeks still lifts the
+  first forecast weeks. If a dated plan starts some weeks after the fitted
+  data ends, Wanamaker assumes no spend in the weeks in between.
+- **Plans in one comparison must cover the same periods.** A 13-week plan
+  can't be ranked against a 12-week baseline; the totals would differ by a
+  week of outcome. Give every plan the baseline's periods.
+- **A run forecasts from the data it was fit on.** If the input CSV has been
+  edited or appended to since the fit, `forecast` and the other commands that
+  forecast from a saved run stop with an error. Restore the original file, or
+  run `refresh` on the new data and forecast from that run.
+
 ## Refresh Workflow
 
 Refresh is one of Wanamaker's headline features. When new data arrives, you can
@@ -205,6 +219,10 @@ Movement classes include:
 | Unexplained | Trust risk; investigate before acting |
 | User-induced | Driven by config or prior changes |
 | Weakly identified | Expected instability in a weak channel |
+
+Channel contributions are compared over the weeks both runs cover. When a
+refresh adds new weeks, their contribution is listed separately in the refresh
+notes: it is new, not a change to an earlier estimate.
 
 The point is not to freeze history. New data should be allowed to update the
 model. The point is to prevent historical estimates from silently changing with

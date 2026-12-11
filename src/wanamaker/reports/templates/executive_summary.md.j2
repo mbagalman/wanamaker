@@ -146,6 +146,21 @@ Breakdown:
 - {{ cls }}: {{ n }}
 {% endfor %}
 {% endif %}
+{% if refresh_narrative.n_comparison_periods %}
+
+Channel contributions were compared over the {{ refresh_narrative.n_comparison_periods }} period(s) both runs cover ({{ refresh_narrative.comparison_start }} – {{ refresh_narrative.comparison_end }}).
+{% endif %}
+{% if not refresh_narrative.contributions_compared %}
+
+Channel contributions were not compared: the previous run did not record which periods it covered, so its totals may span a different window.
+{% endif %}
+{% if refresh_narrative.new_periods %}
+
+This run adds {{ refresh_narrative.new_periods | length }} new period(s) ({{ refresh_narrative.new_periods[0] }} – {{ refresh_narrative.new_periods[-1] }}). Their contribution is new, not a revision of earlier estimates, so it is listed here and not counted as movement:
+{% for c in refresh_narrative.new_period_contributions %}
+- {{ c.channel }}: {{ "{:,.0f}".format(c.mean) }} ({{ "{:,.0f}".format(c.hdi_low) }} to {{ "{:,.0f}".format(c.hdi_high) }})
+{% endfor %}
+{% endif %}
 {% endif %}
 
 ## Technical details

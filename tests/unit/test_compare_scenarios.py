@@ -686,3 +686,67 @@ class TestNoBannedTerminology:
                         f"interpretation for {r.plan_name!r} contains "
                         f"banned phrase {phrase!r}: {r.interpretation!r}"
                     )
+
+
+# ---------------------------------------------------------------------------
+# Plans must cover the same periods; total intervals come from per-draw totals
+# ---------------------------------------------------------------------------
+
+
+class TestPeriodAlignment:
+    def test_plan_with_extra_period_is_rejected_before_forecasting(self) -> None:
+        """Same weekly spend and outcome: a two-week plan would 'win' on length alone."""
+        baseline = _wide_plan([20.0], [100.0], periods=["2026-01-05"])
+        longer = _wide_plan([20.0, 20.0], [100.0, 100.0], periods=["2026-01-05", "2026-01-12"])
+        engine = DrawsStubEngine()
+        with pytest.raises(ValueError, match=r"'Plan 2' covers different periods.*extra"):
+            compare_scenarios(_summary(), [baseline, longer], seed=0, engine=engine)
+
+    def test_plan_with_shifted_periods_is_rejected(self) -> None:
+        baseline = _wide_plan([20.0], [100.0], periods=["2026-01-05"])
+        shifted = _wide_plan([20.0], [100.0], periods=["2026-01-12"])
+        with pytest.raises(ValueError, match="missing.*2026-01-05"):
+            compare_scenarios(_summary(), [baseline, shifted], seed=0, engine=StubEngine())
+
+    def test_no_forecast_runs_when_periods_differ(self) -> None:
+        baseline = _wide_plan([20.0], [100.0], periods=["2026-01-05"])
+        longer = _wide_plan([20.0, 20.0], [100.0, 100.0], periods=["2026-01-05", "2026-01-12"])
+        engine = StubEngine()
+        with pytest.raises(ValueError):
+            compare_scenarios(_summary(), [baseline, longer], seed=0, engine=engine)
+        assert engine.call_count == 0
+
+
+class _AlternatingDrawsEngine:
+    """Two draws per plan, [0, 100] and [100, 0]: every draw totals 100."""
+
+    def posterior_predictive(
+        self,
+        posterior_summary: PosteriorSummary,  # noqa: ARG002
+        new_data: pd.DataFrame,
+        seed: int,  # noqa: ARG002
+    ) -> PredictiveSummary:
+        draws = [[0.0, 100.0], [100.0, 0.0]]
+        return PredictiveSummary(
+            periods=new_data["period"].astype(str).tolist(),
+            mean=[50.0, 50.0],
+            hdi_low=[0.0, 0.0],
+            hdi_high=[100.0, 100.0],
+            draws=draws,
+        )
+
+
+class TestTotalInterval:
+    def test_total_interval_uses_per_draw_totals(self) -> None:
+        """Summing per-period endpoints would report 0 to 200; every draw totals 100."""
+        plan = _wide_plan([20.0, 20.0], [100.0, 100.0])
+        (result,) = compare_scenarios(_summary(), [plan], seed=0, engine=_AlternatingDrawsEngine())
+        assert result.expected_outcome_mean == pytest.approx(100.0)
+        assert result.expected_outcome_hdi_low == pytest.approx(100.0)
+        assert result.expected_outcome_hdi_high == pytest.approx(100.0)
+
+    def test_without_draws_falls_back_to_summed_endpoints(self) -> None:
+        plan = _wide_plan([20.0, 30.0], [100.0, 100.0])  # means 90, 110
+        (result,) = compare_scenarios(_summary(), [plan], seed=0, engine=StubEngine())
+        assert result.expected_outcome_hdi_low == pytest.approx(0.8 * 200.0)
+        assert result.expected_outcome_hdi_high == pytest.approx(1.2 * 200.0)

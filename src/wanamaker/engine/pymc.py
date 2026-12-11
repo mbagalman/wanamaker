@@ -257,6 +257,14 @@ class PyMCEngine:
         Validation runs before any PyMC code is touched so the engine import
         stays lazy when the plan is malformed.
 
+        Media carryover from the fitted data reaches the plan: the plan's
+        rows are appended to the fitted spend history before adstock is
+        applied, and predictions are returned for the plan rows only. A
+        dated plan that starts inside the fitted window continues from the
+        fitted rows dated before its first period. A plan that starts after
+        a gap assumes no spend in the unseen weeks between the end of the
+        fitted data and the plan.
+
         Args:
             posterior: A ``Posterior`` whose ``raw`` is a ``PyMCRawPosterior``
                 produced by ``self.fit``.
@@ -331,22 +339,37 @@ class PyMCEngine:
         channels = list(getattr(raw.model_spec, "channels", []))
         control_columns = list(getattr(raw.model_spec, "control_columns", []))
 
+        # The model sees [fitted history prefix | zero-spend gap | plan], so
+        # adstock (geometric scan or Weibull convolution) carries spend from
+        # the fitted data into the plan. Only the plan rows are predicted.
+        n_prefix, n_gap = _forecast_history_layout(raw, new_data)
+        n_lead = n_prefix + n_gap
+        n_total = n_lead + n_new
+
+        def _with_history(name: str, plan_values: NDArray[Any]) -> NDArray[Any]:
+            history = _fitted_history(raw, name, n_prefix)
+            gap_shape = (n_gap, *plan_values.shape[1:])
+            gap = np.zeros(gap_shape, dtype=np.float64)
+            return np.concatenate([history, gap, plan_values], axis=0)
+
         data_updates: dict[str, NDArray[Any]] = {}
         for channel in channels:
-            data_updates[f"{_CHANNEL_DATA_PREFIX}{channel.name}"] = new_data[channel.name].to_numpy(
-                dtype=np.float64
+            name = f"{_CHANNEL_DATA_PREFIX}{channel.name}"
+            data_updates[name] = _with_history(
+                name, new_data[channel.name].to_numpy(dtype=np.float64)
             )
         for control_column in control_columns:
             raw_values = new_data[control_column].to_numpy(dtype=np.float64)
             mean = raw.control_means.get(control_column, 0.0)
             std = raw.control_stds.get(control_column, 0.0)
-            data_updates[f"{_CONTROL_DATA_PREFIX}{control_column}"] = _apply_control_centering(
-                raw_values, mean, std
+            name = f"{_CONTROL_DATA_PREFIX}{control_column}"
+            data_updates[name] = _with_history(
+                name, _apply_control_centering(raw_values, mean, std)
             )
         # Target's observed values are not used by sample_posterior_predictive,
-        # but the length has to match the new period count or PyMC raises.
+        # but the length has to match the predicted period count or PyMC raises.
         data_updates[_TARGET_DATA_NAME] = np.zeros(n_new, dtype=np.float64)
-        data_updates[_OBS_INDEX_DATA_NAME] = np.arange(n_new, dtype=np.int64)
+        data_updates[_OBS_INDEX_DATA_NAME] = np.arange(n_lead, n_total, dtype=np.int64)
 
         seasonality = getattr(raw.model_spec, "seasonality", None)
         if seasonality is not None:
@@ -355,11 +378,11 @@ class PyMCEngine:
                 future_weeks, seasonality, raw.train_time_scale
             )
             if trend_vec is not None:
-                data_updates[_TREND_DATA_NAME] = trend_vec
+                data_updates[_TREND_DATA_NAME] = _with_history(_TREND_DATA_NAME, trend_vec)
             if fourier_mat is not None:
-                data_updates[_FOURIER_DATA_NAME] = fourier_mat
+                data_updates[_FOURIER_DATA_NAME] = _with_history(_FOURIER_DATA_NAME, fourier_mat)
 
-        coord_updates = {_TIME_COORD_NAME: np.arange(n_new, dtype=np.int64)}
+        coord_updates = {_TIME_COORD_NAME: np.arange(n_total, dtype=np.int64)}
 
         with raw.model:
             pm.set_data(data_updates, coords=coord_updates)
@@ -472,6 +495,40 @@ class PyMCEngine:
                 resolved_spend_invariant_channels=resolved_invariant,
             )
         )
+
+    def contribution_draws(self, posterior: Posterior) -> dict[str, NDArray[np.float64]]:
+        """Per-period contribution draws for each channel of a fitted posterior.
+
+        Args:
+            posterior: A ``Posterior`` produced by ``fit`` or ``load_posterior``.
+
+        Returns:
+            Mapping of channel name to a ``(n_draws, n_periods)`` array, one
+            column per period of the fitted window (chains are stacked).
+        """
+        return _contribution_draws_from_idata(_as_pymc_raw(posterior).idata)
+
+    def saved_contribution_draws(self, run_dir: Path) -> dict[str, NDArray[np.float64]]:
+        """Per-period contribution draws read from a run's saved ``posterior.nc``.
+
+        Unlike ``load_posterior`` this needs no input data, so it works for
+        a previous run whose CSV has since been replaced (the usual refresh
+        workflow appends rows to the same file).
+
+        Args:
+            run_dir: Root directory of the run.
+
+        Returns:
+            Same shape as ``contribution_draws``.
+
+        Raises:
+            FileNotFoundError: If ``posterior.nc`` is missing from ``run_dir``.
+        """
+        _, az, _, _ = _require_pymc_stack()
+        nc_path = Path(run_dir) / "posterior.nc"
+        if not nc_path.exists():
+            raise FileNotFoundError(f"posterior.nc not found in {run_dir}")
+        return _contribution_draws_from_idata(az.from_netcdf(nc_path))
 
     def _build_model(
         self,
@@ -624,21 +681,12 @@ class PyMCEngine:
                         # carryover parameters from constant spend.
                         decay: Any = float(0.5 ** (1.0 / math.exp(priors.half_life_mu)))
                     else:
-                        ap_hl = anchor_priors.get(f"channel.{channel.name}.half_life")
-                        if ap_hl is not None:
-                            mu_hl, sigma_hl = _blend_lognormal(
-                                priors.half_life_mu,
-                                priors.half_life_sigma,
-                                ap_hl.mean,
-                                ap_hl.sd,
-                                ap_hl.weight,
-                            )
-                        else:
-                            mu_hl, sigma_hl = priors.half_life_mu, priors.half_life_sigma
-                        half_life = pm.LogNormal(
+                        half_life = _lognormal_prior(
+                            pm,
                             f"channel__{channel.name}__half_life",
-                            mu=mu_hl,
-                            sigma=sigma_hl,
+                            priors.half_life_mu,
+                            priors.half_life_sigma,
+                            anchor_priors.get(f"channel.{channel.name}.half_life"),
                         )
                         decay = pm.Deterministic(
                             f"channel__{channel.name}__decay",
@@ -655,40 +703,19 @@ class PyMCEngine:
                         w_shape: Any = math.exp(_WEIBULL_SHAPE_PRIOR_MU)
                         w_scale: Any = math.exp(mu_scale_default)
                     else:
-                        ap_shape = anchor_priors.get(f"channel.{channel.name}.weibull_shape")
-                        if ap_shape is not None:
-                            mu_sh, sigma_sh = _blend_lognormal(
-                                _WEIBULL_SHAPE_PRIOR_MU,
-                                _WEIBULL_SHAPE_PRIOR_SIGMA,
-                                ap_shape.mean,
-                                ap_shape.sd,
-                                ap_shape.weight,
-                            )
-                        else:
-                            mu_sh, sigma_sh = (
-                                _WEIBULL_SHAPE_PRIOR_MU,
-                                _WEIBULL_SHAPE_PRIOR_SIGMA,
-                            )
-                        w_shape = pm.LogNormal(
+                        w_shape = _lognormal_prior(
+                            pm,
                             f"channel__{channel.name}__weibull_shape",
-                            mu=mu_sh,
-                            sigma=sigma_sh,
+                            _WEIBULL_SHAPE_PRIOR_MU,
+                            _WEIBULL_SHAPE_PRIOR_SIGMA,
+                            anchor_priors.get(f"channel.{channel.name}.weibull_shape"),
                         )
-                        ap_scale = anchor_priors.get(f"channel.{channel.name}.weibull_scale")
-                        if ap_scale is not None:
-                            mu_sc, sigma_sc = _blend_lognormal(
-                                mu_scale_default,
-                                priors.half_life_sigma,
-                                ap_scale.mean,
-                                ap_scale.sd,
-                                ap_scale.weight,
-                            )
-                        else:
-                            mu_sc, sigma_sc = mu_scale_default, priors.half_life_sigma
-                        w_scale = pm.LogNormal(
+                        w_scale = _lognormal_prior(
+                            pm,
                             f"channel__{channel.name}__weibull_scale",
-                            mu=mu_sc,
-                            sigma=sigma_sc,
+                            mu_scale_default,
+                            priors.half_life_sigma,
+                            anchor_priors.get(f"channel.{channel.name}.weibull_scale"),
                         )
                         pm.Deterministic(
                             f"channel__{channel.name}__half_life",
@@ -710,38 +737,19 @@ class PyMCEngine:
                     ec50: Any = math.exp(mu_ec50_default)
                     slope: Any = math.exp(priors.hill_alpha_mu)
                 else:
-                    ap_ec50 = anchor_priors.get(f"channel.{channel.name}.ec50")
-                    if ap_ec50 is not None:
-                        mu_ec50, sigma_ec50 = _blend_lognormal(
-                            mu_ec50_default,
-                            1.0,
-                            ap_ec50.mean,
-                            ap_ec50.sd,
-                            ap_ec50.weight,
-                        )
-                    else:
-                        mu_ec50, sigma_ec50 = mu_ec50_default, 1.0
-                    ec50 = pm.LogNormal(
+                    ec50 = _lognormal_prior(
+                        pm,
                         f"channel__{channel.name}__ec50",
-                        mu=mu_ec50,
-                        sigma=sigma_ec50,
+                        mu_ec50_default,
+                        1.0,
+                        anchor_priors.get(f"channel.{channel.name}.ec50"),
                     )
-
-                    ap_slope = anchor_priors.get(f"channel.{channel.name}.slope")
-                    if ap_slope is not None:
-                        mu_slope, sigma_slope = _blend_lognormal(
-                            priors.hill_alpha_mu,
-                            priors.hill_alpha_sigma,
-                            ap_slope.mean,
-                            ap_slope.sd,
-                            ap_slope.weight,
-                        )
-                    else:
-                        mu_slope, sigma_slope = priors.hill_alpha_mu, priors.hill_alpha_sigma
-                    slope = pm.LogNormal(
+                    slope = _lognormal_prior(
+                        pm,
                         f"channel__{channel.name}__slope",
-                        mu=mu_slope,
-                        sigma=sigma_slope,
+                        priors.hill_alpha_mu,
+                        priors.hill_alpha_sigma,
+                        anchor_priors.get(f"channel.{channel.name}.slope"),
                     )
 
                 saturated = _hill_saturation_tensor(pt, adstocked, ec50, slope)
@@ -901,12 +909,26 @@ def summarize_inference_data(
     )
     convergence = _convergence_summary(az_summary, idata)
     predictive = _in_sample_predictive_summary(idata, data, date_column, az)
+    periods = _period_labels(data, date_column) or [str(i) for i in range(len(data))]
     return PosteriorSummary(
         parameters=parameters,
         channel_contributions=channel_contributions,
         convergence=convergence,
         in_sample_predictive=predictive,
+        periods=periods,
     )
+
+
+def _contribution_draws_from_idata(idata: Any) -> dict[str, NDArray[np.float64]]:
+    prefix = "contribution__"
+    posterior = idata.posterior
+    draws: dict[str, NDArray[np.float64]] = {}
+    for variable in posterior.data_vars:
+        if not str(variable).startswith(prefix):
+            continue
+        values = np.asarray(posterior[variable].values, dtype=np.float64)
+        draws[str(variable)[len(prefix) :]] = values.reshape(-1, values.shape[-1])
+    return draws
 
 
 def _require_pymc_stack() -> tuple[Any, Any, Any, Any]:
@@ -1196,6 +1218,48 @@ def _forecast_time_weeks(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> NDArr
     return np.asarray(start + np.arange(n_new, dtype=np.float64), dtype=np.float64)
 
 
+def _forecast_history_layout(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> tuple[int, int]:
+    """Return ``(n_prefix, n_gap)``: fitted rows and empty weeks that precede a plan.
+
+    ``n_prefix`` counts the fitted rows dated before the plan's first period
+    (all fitted rows when the plan has no usable dates). ``n_gap`` counts
+    the whole weeks between the last fitted period and the plan's first
+    period when the plan starts after the fitted window; those weeks are
+    given zero spend.
+    """
+    n_fitted = raw.n_train_periods or int(raw.idata.posterior.sizes.get(_TIME_COORD_NAME, 0))
+    date_candidates = [c for c in (raw.date_column, "period") if c and c in new_data.columns]
+    if raw.train_start_timestamp is None or not raw.period_labels or not date_candidates:
+        return n_fitted, 0
+    try:
+        fitted_dates = pd.DatetimeIndex(pd.to_datetime(raw.period_labels))
+    except (ValueError, TypeError):
+        return n_fitted, 0
+    for col in date_candidates:
+        try:
+            plan_start = pd.Timestamp(pd.to_datetime(new_data[col]).min())
+        except (ValueError, TypeError):
+            continue
+        n_prefix = int(np.sum(fitted_dates < plan_start))
+        if n_prefix < len(fitted_dates):
+            return n_prefix, 0
+        weeks_after = (plan_start - fitted_dates[-1]) / pd.Timedelta(days=7)
+        return n_prefix, max(int(round(weeks_after)) - 1, 0)
+    return n_fitted, 0
+
+
+def _fitted_history(raw: PyMCRawPosterior, name: str, n_rows: int) -> NDArray[np.float64]:
+    """First ``n_rows`` of a data container's fitted values, from the saved posterior."""
+    constant_data = getattr(raw.idata, "constant_data", None)
+    if constant_data is None or name not in constant_data:
+        raise ValueError(
+            f"The saved posterior has no fitted values for {name!r}, so media carryover "
+            "from the fitted period can't be carried into the forecast. Refit the model "
+            "with this version of Wanamaker."
+        )
+    return np.asarray(constant_data[name].values, dtype=np.float64)[:n_rows]
+
+
 def _last_fitted_week(raw: PyMCRawPosterior) -> float:
     """Elapsed week of the last fitted period on the fitted time grid.
 
@@ -1367,43 +1431,64 @@ def _hill_saturation_tensor(pt: Any, spend: Any, ec50: Any, slope: Any) -> Any:
     return pt.where(positive, pt.sigmoid(log_ratio), 0.0)
 
 
-def _blend_lognormal(
-    mu_default: float,
-    sigma_default: float,
-    prev_mean: float,
-    prev_sd: float,
-    weight: float,
-) -> tuple[float, float]:
-    """Blend default and previous-posterior LogNormal parameters for anchoring.
+def _lognormal_params_from_moments(mean: float, sd: float) -> tuple[float, float]:
+    """Return log-space ``(mu, sigma)`` of the LogNormal with the given mean and sd.
 
-    Converts the previous posterior summary (mean, sd) — both in linear scale
-    — to lognormal log-space parameters via the exact lognormal moment equations:
+    Uses the exact lognormal moment equations (Johnson, Kotz & Balakrishnan,
+    *Continuous Univariate Distributions*, Vol. 1, ch. 14):
 
         mu_log  = log(mean) - 0.5 * log(1 + cv²)
         sig_log = sqrt(log(1 + cv²))   where cv = sd / mean
 
-    Then blends them linearly with the default parameters:
-
-        mu_blend    = (1 - w) * mu_default  + w * mu_log_prev
-        sigma_blend = (1 - w) * sigma_default + w * sigma_log_prev
-
-    Args:
-        mu_default: Default lognormal mu (log-space mean).
-        sigma_default: Default lognormal sigma (log-space std).
-        prev_mean: Previous posterior mean in linear scale (must be > 0).
-        prev_sd: Previous posterior standard deviation in linear scale.
-        weight: Anchoring weight ``w`` in ``[0, 1]``.
-
-    Returns:
-        ``(mu_blend, sigma_blend)`` — log-space parameters for a LogNormal prior.
+    ``mean`` is floored at 1e-9 and ``sig_log`` at 1e-6 so a degenerate
+    previous posterior still yields a valid distribution.
     """
-    prev_mean_pos = max(prev_mean, 1e-9)
-    cv2 = (prev_sd / prev_mean_pos) ** 2
-    mu_log_prev = math.log(prev_mean_pos) - 0.5 * math.log1p(cv2)
-    sigma_log_prev = math.sqrt(math.log1p(cv2))
-    mu_blend = (1.0 - weight) * mu_default + weight * mu_log_prev
-    sigma_blend = (1.0 - weight) * sigma_default + weight * max(sigma_log_prev, 1e-6)
-    return mu_blend, sigma_blend
+    mean_pos = max(float(mean), 1e-9)
+    cv2 = (max(float(sd), 0.0) / mean_pos) ** 2
+    mu_log = math.log(mean_pos) - 0.5 * math.log1p(cv2)
+    sigma_log = max(math.sqrt(math.log1p(cv2)), 1e-6)
+    return mu_log, sigma_log
+
+
+def _lognormal_prior(
+    pm: Any,
+    name: str,
+    mu_default: float,
+    sigma_default: float,
+    anchor_prior: Any | None,
+) -> Any:
+    """Return a positive channel-parameter prior, anchored per FR-4.4 if requested.
+
+    Used for adstock half-life, Weibull shape and scale, Hill EC50 and Hill
+    slope. The anchored prior is the exact FR-4.4 mixture
+
+        (1 - w) · LogNormal(mu_default, sigma_default) + w · LogNormal(mu_prev, sigma_prev)
+
+    where ``(mu_prev, sigma_prev)`` match the previous posterior's mean and sd
+    (``_lognormal_params_from_moments``). Cases:
+
+    - ``anchor_prior is None`` or ``weight <= 0``: the default LogNormal.
+    - ``weight >= 1``: the previous-posterior LogNormal alone.
+    - ``0 < weight < 1``: a two-component ``pm.Mixture``. Both components are
+      LogNormal, so they share support and PyMC's log transform.
+
+    Reference: BRD/PRD FR-4.4; ``docs/references/adstock_and_saturation.md`` §7.4.
+    """
+    if anchor_prior is not None:
+        w = float(anchor_prior.weight)
+        if w > 0.0:
+            mu_prev, sigma_prev = _lognormal_params_from_moments(anchor_prior.mean, anchor_prior.sd)
+            if w >= 1.0:
+                return pm.LogNormal(name, mu=mu_prev, sigma=sigma_prev)
+            return pm.Mixture(
+                name,
+                w=[1.0 - w, w],
+                comp_dists=[
+                    pm.LogNormal.dist(mu=mu_default, sigma=sigma_default),
+                    pm.LogNormal.dist(mu=mu_prev, sigma=sigma_prev),
+                ],
+            )
+    return pm.LogNormal(name, mu=mu_default, sigma=sigma_default)
 
 
 def _coefficient_prior(

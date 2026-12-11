@@ -8,7 +8,7 @@ Exercises real PyTensor math and PyMC model builds / fits for:
 - Seasonality + linear trend with future-plan ``posterior_predictive``
 - Holdout evaluation via ``HoldoutConfig`` (FR-5.4)
 - Lift-test calibration in exact ROI units (FR-1.3, FR-3.3)
-- Anchored ``pm.Mixture`` coefficient prior (FR-4.4)
+- Anchored ``pm.Mixture`` coefficient and LogNormal channel-parameter priors (FR-4.4)
 
 Gated behind ``WANAMAKER_RUN_ENGINE_TESTS=1`` so the fast unit lane stays fast.
 """
@@ -484,3 +484,148 @@ def test_load_posterior_rejects_posterior_from_a_different_graph(tmp_path: objec
     # The same posterior loads cleanly against the matching geometric graph.
     posterior = PyMCEngine().load_posterior(run_dir, _holdout_spec(), df)
     assert posterior.raw.model is not None
+
+
+# ---------------------------------------------------------------------------
+# Forecast carryover from the fitted history (worked example)
+# ---------------------------------------------------------------------------
+#
+# One channel, half-life 1 week (decay 0.5), EC50 50, slope 1, coefficient 300,
+# intercept 1000, and sigma ~0 so predictions equal the mean.
+# Fitted spend [20, 0, 40, 0, 10, 100] gives geometric adstock
+#   20, 10, 45, 22.5, 21.25, 110.625.
+# A zero-spend plan that starts the week after the fitted data sees adstock
+#   0.5 * 110.625 = 55.3125, then 27.65625,
+# so Hill(x) = x / (x + 50) is 177/337 and 177/497. Without the history the
+# plan's adstock (and contribution) would be zero.
+
+_CARRY_SPEND = [20.0, 0.0, 40.0, 0.0, 10.0, 100.0]
+
+
+def _carryover_posterior(tmp_path: object, *, adstock_family: str = "geometric"):
+    from pathlib import Path
+
+    import arviz as az
+
+    from wanamaker.engine.pymc import PyMCEngine
+
+    weeks = pd.date_range("2024-01-01", periods=len(_CARRY_SPEND), freq="W-MON")
+    # Target values only set prior scales here; predictions come from the
+    # fixed posterior values below.
+    revenue = 1000.0 + 10.0 * np.arange(len(_CARRY_SPEND))
+    df = pd.DataFrame({"week": weeks, "revenue": revenue, "tv": _CARRY_SPEND})
+    spec = ModelSpec(
+        channels=[ChannelSpec(name="tv", category="linear_tv", adstock_family=adstock_family)],
+        target_column="revenue",
+        date_column="week",
+        runtime_mode="quick",
+    )
+    draws = np.ones((1, 4))
+    posterior = {
+        "intercept": draws * 1000.0,
+        "sigma": draws * 1e-6,
+        "channel__tv__ec50": draws * 50.0,
+        "channel__tv__slope": draws,
+        "channel__tv__coefficient": draws * 300.0,
+    }
+    if adstock_family == "weibull":
+        posterior["channel__tv__weibull_shape"] = draws * 1.5
+        posterior["channel__tv__weibull_scale"] = draws * 2.0
+    else:
+        posterior["channel__tv__half_life"] = draws
+    n = len(df)
+    idata = az.from_dict(
+        posterior=posterior,
+        constant_data={
+            "data__channel__tv": np.asarray(_CARRY_SPEND),
+            "data__obs_index": np.arange(n),
+            "data__target": df["revenue"].to_numpy(),
+        },
+    )
+    run_dir = Path(str(tmp_path))
+    idata.to_netcdf(run_dir / "posterior.nc")
+    engine = PyMCEngine()
+    return engine, engine.load_posterior(run_dir, spec, df), weeks
+
+
+def test_forecast_carries_adstock_from_fitted_history(tmp_path: object) -> None:
+    _require_engine_tests()
+    engine, posterior, weeks = _carryover_posterior(tmp_path)
+    last = weeks[-1]
+
+    # Plan starts the week after the fitted data.
+    plan = pd.DataFrame(
+        {"week": pd.date_range(last + pd.Timedelta(days=7), periods=2, freq="W-MON"), "tv": 0.0}
+    )
+    forecast = engine.posterior_predictive(posterior, plan, seed=1)
+    np.testing.assert_allclose(
+        forecast.mean, [1000.0 + 300.0 * 177 / 337, 1000.0 + 300.0 * 177 / 497], rtol=1e-6
+    )
+    assert forecast.periods == plan["week"].astype(str).tolist()
+
+    # Plan starts three weeks later: the two unseen weeks get zero spend, so
+    # adstock is 110.625 * 0.5**3 = 13.828125 and Hill is 177/817.
+    gap_plan = pd.DataFrame({"week": [last + pd.Timedelta(days=21)], "tv": [0.0]})
+    gap = engine.posterior_predictive(posterior, gap_plan, seed=1)
+    np.testing.assert_allclose(gap.mean, [1000.0 + 300.0 * 177 / 817], rtol=1e-6)
+
+    # Plan dated inside the fitted window (a counterfactual for week 6):
+    # only weeks 1-5 precede it, so adstock is 0.5 * 21.25 = 10.625 -> 17/97.
+    inside = pd.DataFrame({"week": [weeks[5]], "tv": [0.0]})
+    counterfactual = engine.posterior_predictive(posterior, inside, seed=1)
+    np.testing.assert_allclose(counterfactual.mean, [1000.0 + 300.0 * 17 / 97], rtol=1e-6)
+
+    # Undated plans continue straight after the fitted data.
+    undated = engine.posterior_predictive(posterior, pd.DataFrame({"tv": [0.0, 0.0]}), seed=1)
+    np.testing.assert_allclose(undated.mean, forecast.mean, rtol=1e-9)
+
+
+def test_weibull_forecast_carries_adstock_from_fitted_history(tmp_path: object) -> None:
+    _require_engine_tests()
+    engine, posterior, weeks = _carryover_posterior(tmp_path, adstock_family="weibull")
+    plan_spend = [0.0, 30.0, 0.0]
+    plan = pd.DataFrame(
+        {
+            "week": pd.date_range(weeks[-1] + pd.Timedelta(days=7), periods=3, freq="W-MON"),
+            "tv": plan_spend,
+        }
+    )
+    forecast = engine.posterior_predictive(posterior, plan, seed=1)
+
+    full = weibull_adstock(
+        np.asarray(_CARRY_SPEND + plan_spend), shape=1.5, scale=2.0, variant="cdf"
+    )
+    expected = 1000.0 + 300.0 * hill_saturation(full[-3:], ec50=50.0, slope=1.0)
+    np.testing.assert_allclose(forecast.mean, expected, rtol=1e-6)
+    # Carryover is material here: the first plan week has zero spend.
+    assert expected[0] > 1000.0 + 1.0
+
+
+def test_anchored_lognormal_prior_has_exact_mixture_density() -> None:
+    """FR-4.4: the anchored prior's density is (1-w)·p_default + w·p_previous.
+
+    Worked example at w=0.3, default LogNormal(log 6, 0.5), previous
+    posterior mean 4 / sd 0.4. Averaging the lognormal parameters instead
+    would give a different density at every point checked.
+    """
+    _require_engine_tests()
+    import math
+
+    import pymc as pm
+    from scipy.stats import lognorm
+
+    from wanamaker.engine.pymc import _lognormal_params_from_moments, _lognormal_prior
+
+    w, mu_d, sig_d = 0.3, math.log(6.0), 0.5
+    mu_p, sig_p = _lognormal_params_from_moments(4.0, 0.4)
+    with pm.Model() as model:
+        _lognormal_prior(pm, "half_life", mu_d, sig_d, AnchoredPrior(mean=4.0, sd=0.4, weight=w))
+    xs = np.array([2.0, 4.0, 6.0, 12.0])
+    logp = pm.logp(model["half_life"], xs).eval()
+    expected = np.log(
+        (1 - w) * lognorm.pdf(xs, s=sig_d, scale=math.exp(mu_d))
+        + w * lognorm.pdf(xs, s=sig_p, scale=math.exp(mu_p))
+    )
+    np.testing.assert_allclose(logp, expected, rtol=1e-9)
+    # The sampler works on log(half_life): both components share PyMC's log transform.
+    assert model.rvs_to_transforms[model["half_life"]] is not None

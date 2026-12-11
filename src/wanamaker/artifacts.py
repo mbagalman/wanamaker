@@ -351,6 +351,7 @@ def deserialize_summary(json_str: str) -> Any:
         convergence=convergence,
         in_sample_predictive=in_sample_predictive,
         holdout_predictive=holdout_predictive,
+        periods=list(d["periods"]) if d.get("periods") is not None else None,
     )
 
 
@@ -432,7 +433,7 @@ def deserialize_refresh_diff(json_str: str) -> Any:
         json.JSONDecodeError: If ``json_str`` is not valid JSON.
     """
     from wanamaker.refresh.classify import MovementClass
-    from wanamaker.refresh.diff import ParameterMovement, RefreshDiff
+    from wanamaker.refresh.diff import ContributionInterval, ParameterMovement, RefreshDiff
 
     d: dict[str, Any] = _unwrap(json_str, REFRESH_DIFF_SCHEMA_VERSION, "refresh_diff.json")
     movements = [
@@ -448,10 +449,26 @@ def deserialize_refresh_diff(json_str: str) -> Any:
         )
         for m in d.get("movements", [])
     ]
+    new_period_contributions = [
+        ContributionInterval(
+            channel=c["channel"],
+            mean=float(c["mean"]),
+            hdi_low=float(c["hdi_low"]),
+            hdi_high=float(c["hdi_high"]),
+        )
+        for c in d.get("new_period_contributions", [])
+    ]
+    n_comparison = d.get("n_comparison_periods")
     return RefreshDiff(
         previous_run_id=d["previous_run_id"],
         current_run_id=d["current_run_id"],
         movements=movements,
+        comparison_start=d.get("comparison_start"),
+        comparison_end=d.get("comparison_end"),
+        n_comparison_periods=int(n_comparison) if n_comparison is not None else None,
+        new_periods=list(d.get("new_periods", [])),
+        new_period_contributions=new_period_contributions,
+        contributions_compared=bool(d.get("contributions_compared", True)),
     )
 
 

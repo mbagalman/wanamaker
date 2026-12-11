@@ -34,5 +34,8 @@ site/
 # never committed to GitHub).
 archive/research/
 
+# Local product research, excluded from the documentation site.
+/docs/.local/
+
 # Claude Code local settings
 .claude/

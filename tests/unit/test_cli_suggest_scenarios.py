@@ -142,6 +142,10 @@ def _write_run(
         config_text += scenario_generation_yaml
     (run_dir / "config.yaml").write_text(config_text)
     (run_dir / "summary.json").write_text(serialize_summary(summary or _summary()))
+    if csv_path.exists():
+        from wanamaker.artifacts import hash_file
+
+        (run_dir / "data_hash.txt").write_text(hash_file(csv_path))
     (run_dir / "posterior.nc").write_bytes(b"fake")
     return run_dir
 
