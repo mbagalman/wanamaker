@@ -1452,6 +1452,7 @@ def refresh(
 
     from wanamaker import __version__
     from wanamaker.artifacts import (
+        hash_anchor_priors,
         hash_config,
         hash_file,
         make_run_fingerprint,
@@ -1564,6 +1565,9 @@ def refresh(
     config_hash = _analytical_config_hash(cfg, hash_config)
     engine = PyMCEngine()
     engine_version = _get_pymc_version()
+    # The anchor priors carry the previous posterior and the effective weight
+    # (which --anchor-strength can override), so they go into the fingerprint.
+    anchor_digest = hash_anchor_priors(anchor_priors)
     fingerprint = make_run_fingerprint(
         data_hash=data_hash,
         config_hash=config_hash,
@@ -1571,6 +1575,7 @@ def refresh(
         engine_name=engine.name,
         engine_version=engine_version,
         seed=cfg.run.seed,
+        anchor_digest=anchor_digest,
     )
     timestamp_utc = datetime.now(UTC)
     timestamp_str = timestamp_utc.strftime("%Y%m%dT%H%M%SZ")
@@ -1605,6 +1610,11 @@ def refresh(
         wanamaker_version=__version__,
         skip_validation=skip_validation,
         readiness_level=readiness_level,
+        anchoring={
+            "previous_run_id": prev_run_id,
+            "weight": weight,
+            "anchor_priors_digest": anchor_digest,
+        },
     )
     shutil.copy2(config, paths.config)
     paths.data_hash.write_text(data_hash)

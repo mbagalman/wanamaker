@@ -38,6 +38,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -177,6 +178,7 @@ def make_run_fingerprint(
     engine_name: str,
     engine_version: str,
     seed: int,
+    anchor_digest: str | None = None,
 ) -> str:
     """Return a deterministic fingerprint for an analytical setup.
 
@@ -191,21 +193,48 @@ def make_run_fingerprint(
         engine_name: Stable engine identifier (e.g. ``"pymc"``).
         engine_version: Engine library version string.
         seed: The top-level random seed from config.
+        anchor_digest: For refresh runs, ``hash_anchor_priors`` of the
+            anchor priors the fit used. It covers the previous run's
+            posterior and the effective anchor weight, which the config
+            hash does not (the weight can be overridden on the command
+            line). ``None`` for plain fits, whose fingerprints are unchanged.
 
     Returns:
         Lowercase hex BLAKE2b fingerprint (16 bytes, 32 hex chars).
     """
-    payload = "|".join(
-        [
-            data_hash,
-            config_hash,
-            package_version,
-            engine_name,
-            engine_version,
-            str(seed),
-        ]
-    )
+    parts = [
+        data_hash,
+        config_hash,
+        package_version,
+        engine_name,
+        engine_version,
+        str(seed),
+    ]
+    if anchor_digest is not None:
+        parts.append(f"anchor={anchor_digest}")
+    payload = "|".join(parts)
     return hashlib.blake2b(payload.encode(), digest_size=16).hexdigest()
+
+
+def hash_anchor_priors(anchor_priors: Mapping[str, Any]) -> str:
+    """Return a deterministic SHA-256 digest of a refresh's anchor priors.
+
+    Each value must have ``mean``, ``sd`` and ``weight`` attributes (an
+    ``AnchoredPrior``). Keys are sorted and floats are serialised with
+    ``repr`` precision, so the same priors always give the same digest.
+
+    Args:
+        anchor_priors: Anchor priors keyed by parameter name.
+
+    Returns:
+        Lowercase hex SHA-256 digest.
+    """
+    canonical = {
+        name: [float(prior.mean), float(prior.sd), float(prior.weight)]
+        for name, prior in anchor_priors.items()
+    }
+    payload = json.dumps(canonical, sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def run_paths(artifact_dir: Path, run_id: str) -> RunPaths:
@@ -257,8 +286,13 @@ def write_manifest(
     skip_validation: bool,
     readiness_level: str | None,
     summary_schema_version: int = SUMMARY_SCHEMA_VERSION,
+    anchoring: Mapping[str, Any] | None = None,
 ) -> None:
-    """Write ``manifest.json`` to the run artifact directory."""
+    """Write ``manifest.json`` to the run artifact directory.
+
+    ``anchoring`` is recorded for refresh runs only: the previous run ID,
+    the effective anchor weight and the anchor-prior digest.
+    """
     manifest = {
         "schema_version": MANIFEST_SCHEMA_VERSION,
         "summary_schema_version": summary_schema_version,
@@ -271,6 +305,8 @@ def write_manifest(
         "skip_validation": skip_validation,
         "readiness_level": readiness_level,
     }
+    if anchoring is not None:
+        manifest["anchoring"] = dict(anchoring)
     paths.manifest.write_text(json.dumps(manifest, indent=2))
 
 
