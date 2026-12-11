@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -23,6 +24,7 @@ from wanamaker.engine.base import FitResult, Posterior
 from wanamaker.engine.summary import (
     ChannelContributionSummary,
     ConvergenceSummary,
+    LiftTestWindowSummary,
     ParameterSummary,
     PosteriorSummary,
     PredictiveSummary,
@@ -156,9 +158,9 @@ class PyMCEngine:
         holdout_config = getattr(model_spec, "holdout_config", None)
         observed_mask = _observed_mask(data, date_column, holdout_config)
 
-        # Contributions, ROI, and lift-test calibration all use the full input
-        # window, so the calibration spend check does too.
-        _validate_lift_test_spend(model_spec, data)
+        # Each lift test is compared with the model's ROI over the periods it
+        # ran; check those periods exist and had spend before building.
+        _validate_lift_test_spend(model_spec, data, date_column)
 
         period_labels = _period_labels(data, date_column)
 
@@ -568,9 +570,10 @@ class PyMCEngine:
           centring, the spend-invariance check, the EC50 prior median, and
           the trend origin and span (time features are then evaluated at every
           row's actual date).
-        - Full input window: the lift-test calibration's model-implied ROI,
-          ``sum(contribution) / sum(spend)`` over all rows, matching the
-          reported aggregate ROI.
+        - Each lift test's dates: that test's calibration, the model-implied
+          ROI ``sum(contribution) / sum(spend)`` over the rows whose periods
+          overlap the test (holdout rows included). Priors without dates use
+          the full input window.
 
         Returns:
             ``(model, control_means, control_stds, train_start_timestamp,
@@ -773,9 +776,24 @@ class PyMCEngine:
                 # units rather than placing an ROI-scale prior on ``coefficient``
                 # (which is in weekly target units).
                 lift_prior = lift_test_priors.get(channel.name)
-                if lift_prior is not None:
-                    # Full contiguous input window for both numerator and
-                    # denominator, matching the reported aggregate ROI.
+                if lift_prior is not None and lift_prior.windows:
+                    # One observation per test, of the model's ROI over the
+                    # periods the test ran: sum(contribution) / sum(spend)
+                    # over those rows.
+                    for index, window in enumerate(lift_prior.windows):
+                        mask = _lift_window_mask(data, date_column, window)
+                        window_spend = float(np.sum(spend_array[mask]))
+                        positions = np.flatnonzero(mask).astype(np.int64)
+                        implied_roi = pt.sum(contribution[positions]) / window_spend
+                        _add_lift_test_calibration(
+                            pm=pm,
+                            name=f"lift_test__{channel.name}__{index}",
+                            implied_roi=implied_roi,
+                            lift_prior=window,
+                        )
+                elif lift_prior is not None:
+                    # No test dates (a LiftPrior built through the Python
+                    # API): calibrate the ROI over the full input window.
                     total_spend = float(np.sum(spend_array))
                     implied_roi = pt.sum(contribution) / total_spend
                     _add_lift_test_calibration(
@@ -916,7 +934,54 @@ def summarize_inference_data(
         convergence=convergence,
         in_sample_predictive=predictive,
         periods=periods,
+        lift_test_windows=_lift_test_window_summaries(posterior, model_spec, data, date_column, az),
     )
+
+
+def _lift_test_window_summaries(
+    posterior: Any,
+    model_spec: Any,
+    data: pd.DataFrame,
+    date_column: str | None,
+    az: Any,
+) -> list[LiftTestWindowSummary] | None:
+    """The model's ROI over each dated lift test's periods (FR-1.3).
+
+    Uses the same rows as the calibration (``_lift_window_mask``), so the
+    Trust Card compares each test with the quantity it calibrated.
+    """
+    rows: list[LiftTestWindowSummary] = []
+    lift_test_priors = dict(getattr(model_spec, "lift_test_priors", {}) or {})
+    for channel_name, prior in lift_test_priors.items():
+        var_name = f"contribution__{channel_name}"
+        if var_name not in posterior or channel_name not in data.columns:
+            continue
+        values = np.asarray(posterior[var_name].values, dtype=np.float64)
+        draws = values.reshape(-1, values.shape[-1])
+        spend = data[channel_name].to_numpy(dtype=np.float64)
+        for window in prior.windows:
+            mask = _lift_window_mask(data, date_column, window)
+            window_spend = float(spend[mask].sum())
+            if window_spend <= 0.0:
+                continue
+            roi = draws[:, mask].sum(axis=1) / window_spend
+            low, high = _hdi_1d(roi, az)
+            rows.append(
+                LiftTestWindowSummary(
+                    channel=channel_name,
+                    test_start=window.test_start,
+                    test_end=window.test_end,
+                    n_periods=int(mask.sum()),
+                    spend=window_spend,
+                    roi_mean=float(np.mean(roi)),
+                    roi_hdi_low=float(low),
+                    roi_hdi_high=float(high),
+                    lift_roi_mean=float(window.mean_roi),
+                    lift_roi_sd=float(window.sd_roi),
+                    interval_mass=INTERVAL_MASS,
+                )
+            )
+    return rows or None
 
 
 def _contribution_draws_from_idata(idata: Any) -> dict[str, NDArray[np.float64]]:
@@ -987,23 +1052,99 @@ def _validate_model_spec(model_spec: Any) -> None:
             )
 
 
-def _validate_lift_test_spend(model_spec: Any, data: pd.DataFrame) -> None:
-    """Reject lift-test calibration on channels with zero spend in the input window.
+def _validate_lift_test_spend(model_spec: Any, data: pd.DataFrame, date_column: str | None) -> None:
+    """Check that every lift test can be compared with the model.
 
-    The model-implied ROI used for calibration is
-    ``sum(contribution) / sum(spend)`` over the full input window (training
-    and holdout rows), so the zero-spend check covers the same window.
+    A test with dates is compared with the model's ROI over the periods it
+    ran, so it needs at least one period in the input data and positive
+    spend in those periods. A prior without dates uses the full input
+    window and needs positive spend there. A test that only partly overlaps
+    the data is used over the overlap, with a warning.
+
+    Raises:
+        ValueError: If a test falls outside the input data, has no spend in
+            its periods, or has dates but the data has no date column.
     """
     lift_test_priors = dict(getattr(model_spec, "lift_test_priors", {}) or {})
-    for channel_name in lift_test_priors:
+    for channel_name, prior in lift_test_priors.items():
         if channel_name not in data.columns:
             continue
-        total_spend = float(data[channel_name].to_numpy(dtype=np.float64).sum())
-        if total_spend <= 0.0:
+        spend = data[channel_name].to_numpy(dtype=np.float64)
+        if not prior.windows:
+            if float(spend.sum()) <= 0.0:
+                raise ValueError(
+                    f"Cannot apply lift-test calibration to channel {channel_name!r}: "
+                    "total spend in the input window is zero."
+                )
+            continue
+        if not date_column or date_column not in data.columns:
             raise ValueError(
-                f"Cannot apply lift-test calibration to channel {channel_name!r}: "
-                "total spend in the input window is zero."
+                f"the lift tests for channel {channel_name!r} have dates, but the input data "
+                "has no date column to match them against."
             )
+        dates = pd.to_datetime(data[date_column])
+        first, last = dates.min().date(), dates.max().date()
+        for window in prior.windows:
+            label = f"lift test for {channel_name!r} ({window.test_start} to {window.test_end})"
+            mask = _lift_window_mask(data, date_column, window)
+            if not mask.any():
+                raise ValueError(
+                    f"the {label} doesn't overlap the input data ({first} to {last}), so it "
+                    "can't be compared with the model. Remove the row or fit on data that "
+                    "covers the test."
+                )
+            if float(spend[mask].sum()) <= 0.0:
+                raise ValueError(
+                    f"the {label} has zero spend in the input data for those dates, so the "
+                    "model's ROI over the test is undefined. Check the dates and the spend "
+                    "column."
+                )
+            if pd.Timestamp(window.test_start).date() < first or (
+                pd.Timestamp(window.test_end).date() > _period_end(dates).date()
+            ):
+                warnings.warn(
+                    f"The {label} runs outside the input data ({first} to {last}); it is "
+                    "compared with the model's ROI over the overlapping periods only.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+
+
+def _period_end(dates: pd.Series) -> pd.Timestamp:
+    """Return the last day covered by the final period (its start + cadence - 1 day)."""
+    ordered = pd.Series(dates).sort_values().reset_index(drop=True)
+    steps = ordered.diff().dropna()
+    cadence = steps.median() if len(steps) else pd.Timedelta(days=7)
+    return pd.Timestamp(ordered.iloc[-1] + cadence - pd.Timedelta(days=1))
+
+
+def _lift_window_mask(
+    data: pd.DataFrame, date_column: str | None, window: Any
+) -> NDArray[np.bool_]:
+    """Rows whose periods overlap a lift test's ``[test_start, test_end]``.
+
+    Each row's date is read as the first day of its period; a period runs
+    until the next row's date (the last row uses the median spacing, or
+    seven days for a single row). A row is in the window when its period
+    shares at least one day with the test. Weekly rows dated Mondays and a
+    test from Wednesday 3 Jan to Tuesday 16 Jan 2024 therefore select the
+    weeks of 1 Jan, 8 Jan and 15 Jan.
+    """
+    if not date_column or date_column not in data.columns:
+        return np.zeros(len(data), dtype=bool)
+    starts = pd.to_datetime(data[date_column]).reset_index(drop=True)
+    order = np.argsort(starts.to_numpy(), kind="stable")
+    sorted_starts = starts.iloc[order].reset_index(drop=True)
+    steps = sorted_starts.diff().dropna()
+    cadence = steps.median() if len(steps) else pd.Timedelta(days=7)
+    sorted_ends = sorted_starts.shift(-1)
+    sorted_ends.iloc[-1] = sorted_starts.iloc[-1] + cadence
+    test_start = pd.Timestamp(window.test_start)
+    test_end_exclusive = pd.Timestamp(window.test_end) + pd.Timedelta(days=1)
+    sorted_mask = (sorted_starts < test_end_exclusive) & (sorted_ends > test_start)
+    mask = np.zeros(len(data), dtype=bool)
+    mask[order] = sorted_mask.to_numpy(dtype=bool)
+    return mask
 
 
 def _holdout_mask(
@@ -1558,7 +1699,9 @@ def _add_lift_test_calibration(
     """Attach a Gaussian ROI calibration observation from a lift test (FR-1.3, FR-3.3).
 
     Places ``Normal(mu=implied_roi, sigma=lift_prior.sd_roi, observed=lift_prior.mean_roi)``
-    on the model-implied channel ROI ``sum(contribution) / sum(spend)``. This
+    on the model-implied channel ROI ``sum(contribution) / sum(spend)`` over
+    the test's periods (``lift_prior`` is a ``LiftTestWindow``) or, for a
+    prior without dates, over the full input window. This
     operates in exact dimensionless ROI units regardless of spend or target
     scale and leaves adstock and saturation priors untouched.
 

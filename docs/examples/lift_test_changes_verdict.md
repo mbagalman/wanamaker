@@ -96,13 +96,15 @@ EOF
 ```
 
 The required columns are `channel`, `test_start`, `test_end`,
-`roi_estimate`, `roi_ci_lower`, `roi_ci_upper`. The CI bounds are converted
-into a Gaussian prior on the channel's effect; tighter bounds put more
-weight on the experiment.
+`roi_estimate`, `roi_ci_lower`, `roi_ci_upper`. The test is compared with
+the model's ROI over the weeks it ran (here, September 1 to October 15,
+2024), not over the whole history, and the CI bounds set how much weight
+the experiment gets: tighter bounds pull harder. The dates have to fall
+inside the input data.
 
 If you have multiple tests for the same channel (different geos or different
-time windows), put each on its own row. Wanamaker combines them via
-precision-weighted pooling and reports the total in the Trust Card. This
+time windows), put each on its own row. Each is compared over its own weeks,
+and the Trust Card reports the total number of tests. This
 assumes the tests are *independent* — overlapping market/time/audience
 windows trigger a warning, in which case combine the tests externally or
 widen one interval to absorb the correlation.

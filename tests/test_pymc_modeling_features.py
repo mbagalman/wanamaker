@@ -15,6 +15,7 @@ Gated behind ``WANAMAKER_RUN_ENGINE_TESTS=1`` so the fast unit lane stays fast.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 
 import numpy as np
@@ -26,6 +27,7 @@ from wanamaker.model.spec import (
     ChannelSpec,
     HoldoutConfig,
     LiftPrior,
+    LiftTestWindow,
     ModelSpec,
     SeasonalitySpec,
 )
@@ -384,6 +386,63 @@ def test_interior_holdout_roi_and_calibration_use_the_full_window() -> None:
     # training spend is [100, 0, 400, 200, 0, 0].
     assert summary.observed_spend_min == 0.0
     assert summary.observed_spend_max == 400.0
+
+
+def test_dated_lift_tests_calibrate_the_roi_over_their_own_weeks() -> None:
+    """FR-1.3: each dated lift test observes the model's ROI over its dates.
+
+    Worked example weeks start Mondays from 2024-01-01. Test A runs
+    2024-01-15..2024-01-28, the weeks of 15 and 22 Jan (rows 2 and 3, spend
+    400 + 800); test B runs 2024-02-05..2024-02-18, rows 5 and 6 (spend 200).
+    Expected ROIs from the hand-computed contributions:
+    A = (170/33 + 810/113) / 1200, B = (1450/273 + 3.6159600997506236) / 200.
+    Both differ a lot from the full-window ROI of 0.0214.
+    """
+    _require_engine_tests()
+    import arviz as az
+    import pymc as pm
+    import xarray as xr
+
+    from wanamaker.engine.pymc import PyMCEngine, _lift_test_window_summaries, _observed_mask
+
+    roi_a = (170.0 / 33.0 + 810.0 / 113.0) / 1200.0
+    roi_b = (1450.0 / 273.0 + 3.6159600997506236) / 200.0
+    windows = (
+        LiftTestWindow("2024-01-15", "2024-01-28", mean_roi=0.01, sd_roi=0.005),
+        LiftTestWindow("2024-02-05", "2024-02-18", mean_roi=0.04, sd_roi=0.01),
+    )
+    df = _worked_frame()
+    spec = dataclasses.replace(
+        _worked_spec(),
+        lift_test_priors={"tv": LiftPrior(mean_roi=0.02, sd_roi=0.01, windows=windows)},
+    )
+    mask = _observed_mask(df, "week", spec.holdout_config)
+    model, *_ = PyMCEngine()._build_model(pm, spec, df, "revenue", "week", observed_mask=mask)
+
+    assert "lift_test__tv" not in model.named_vars
+    for name, expected, window in (
+        ("lift_test__tv__0", roi_a, windows[0]),
+        ("lift_test__tv__1", roi_b, windows[1]),
+    ):
+        rv = model[name]
+        implied_graph, sigma_graph = rv.owner.op.dist_params(rv.owner)[:2]
+        [implied, sigma] = _evaluate_at_fixed_values(
+            model, [implied_graph, sigma_graph], _WORKED_VALUES
+        )
+        assert float(implied) == pytest.approx(expected, rel=1e-12)
+        assert float(sigma) == pytest.approx(window.sd_roi, rel=1e-12)
+
+    # The summary reports the same window ROIs from contribution draws.
+    draws = np.tile(np.asarray(_WORKED_CONTRIBUTION), (1, 2, 1))
+    posterior = xr.Dataset({"contribution__tv": (("chain", "draw", "time"), draws)})
+    rows = _lift_test_window_summaries(posterior, spec, df, "week", az)
+    assert [(r.test_start, r.n_periods, r.spend) for r in rows] == [
+        ("2024-01-15", 2, 1200.0),
+        ("2024-02-05", 2, 200.0),
+    ]
+    assert rows[0].roi_mean == pytest.approx(roi_a, rel=1e-12)
+    assert rows[1].roi_mean == pytest.approx(roi_b, rel=1e-12)
+    assert rows[1].lift_roi_mean == 0.04
 
 
 def test_intercept_only_model_with_holdout_broadcasts_scalar_mean(tmp_path: object) -> None:

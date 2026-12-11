@@ -12,7 +12,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from wanamaker.engine.summary import ChannelContributionSummary, PosteriorSummary
+from wanamaker.engine.summary import (
+    ChannelContributionSummary,
+    LiftTestWindowSummary,
+    PosteriorSummary,
+)
 from wanamaker.model.spec import LiftPrior
 from wanamaker.refresh.classify import unexplained_fraction
 from wanamaker.refresh.diff import RefreshDiff
@@ -91,7 +95,10 @@ def build_trust_card(
     if lift_test_priors:
         dimensions.append(
             lift_test_consistency_dimension(
-                summary.channel_contributions, lift_test_priors, spend_by_channel
+                summary.channel_contributions,
+                lift_test_priors,
+                spend_by_channel,
+                lift_test_windows=summary.lift_test_windows,
             )
         )
     if validation_skipped:
@@ -302,13 +309,51 @@ def saturation_identifiability_dimension(
     )
 
 
+def _lift_agreement(
+    roi_mean: float,
+    roi_low: float,
+    roi_high: float,
+    lift_mean: float,
+    lift_sd: float,
+) -> str:
+    """Classify a posterior ROI against a lift test's 95% interval.
+
+    Returns ``"conflict"`` when the intervals don't overlap, ``"lower"`` or
+    ``"higher"`` when they overlap but the posterior mean is outside the
+    test's interval, and ``"consistent"`` otherwise.
+    """
+    lift_low = lift_mean - NORMAL_95_Z * lift_sd
+    lift_high = lift_mean + NORMAL_95_Z * lift_sd
+    if not (roi_low <= lift_high and lift_low <= roi_high):
+        return "conflict"
+    if roi_mean < lift_low:
+        return "lower"
+    if roi_mean > lift_high:
+        return "higher"
+    return "consistent"
+
+
 def lift_test_consistency_dimension(
     channel_contributions: Sequence[ChannelContributionSummary],
     lift_test_priors: Mapping[str, LiftPrior],
     spend_by_channel: Mapping[str, float] | None = None,
+    *,
+    lift_test_windows: Sequence[LiftTestWindowSummary] | None = None,
 ) -> TrustDimension:
-    """Compare posterior ROI intervals to supplied lift-test estimates."""
+    """Compare posterior ROI intervals to supplied lift-test estimates.
+
+    A dated lift test is compared with the model's ROI over the periods it
+    ran (``lift_test_windows``), the same quantity the fit was calibrated
+    to. A channel with several tests takes its worst result: any conflict,
+    then any pull lower or higher. A prior without dates, or a summary
+    written before window calibration (``lift_test_windows`` is ``None``),
+    is compared with the channel's ROI over the full input window, which is
+    what those fits were calibrated to.
+    """
     contributions = {contribution.channel: contribution for contribution in channel_contributions}
+    windows_by_channel: dict[str, list[LiftTestWindowSummary]] = {}
+    for row in lift_test_windows or ():
+        windows_by_channel.setdefault(row.channel, []).append(row)
     missing = []
     consistent = []
     pulled_lower = []
@@ -322,26 +367,45 @@ def lift_test_consistency_dimension(
         if spend_by_channel and channel in spend_by_channel:
             calibrated_spend += spend_by_channel[channel]
 
-        contribution = contributions.get(channel)
-        if contribution is None:
-            missing.append(channel)
-            continue
+        if prior.windows and lift_test_windows is not None:
+            # Dated tests: compare each with the model's ROI over its dates.
+            # Runs fit before window calibration have no window rows; they
+            # were calibrated over the full window and are compared there.
+            rows = windows_by_channel.get(channel, [])
+            if not rows:
+                missing.append(channel)
+                continue
+            results = {
+                _lift_agreement(
+                    row.roi_mean,
+                    row.roi_hdi_low,
+                    row.roi_hdi_high,
+                    row.lift_roi_mean,
+                    row.lift_roi_sd,
+                )
+                for row in rows
+            }
+        else:
+            contribution = contributions.get(channel)
+            if contribution is None:
+                missing.append(channel)
+                continue
+            results = {
+                _lift_agreement(
+                    contribution.roi_mean,
+                    contribution.roi_hdi_low,
+                    contribution.roi_hdi_high,
+                    prior.mean_roi,
+                    prior.sd_roi,
+                )
+            }
 
-        lift_low = prior.mean_roi - NORMAL_95_Z * prior.sd_roi
-        lift_high = prior.mean_roi + NORMAL_95_Z * prior.sd_roi
-        posterior_low = contribution.roi_hdi_low
-        posterior_high = contribution.roi_hdi_high
-
-        overlaps = posterior_low <= lift_high and lift_low <= posterior_high
-        posterior_mean_in_lift_interval = lift_low <= contribution.roi_mean <= lift_high
-
-        if not overlaps:
+        if "conflict" in results:
             conflicts.append(channel)
-        elif not posterior_mean_in_lift_interval:
-            if contribution.roi_mean < lift_low:
-                pulled_lower.append(channel)
-            else:
-                pulled_higher.append(channel)
+        elif "lower" in results:
+            pulled_lower.append(channel)
+        elif "higher" in results:
+            pulled_higher.append(channel)
         else:
             consistent.append(channel)
 

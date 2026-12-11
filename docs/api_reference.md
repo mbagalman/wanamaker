@@ -233,7 +233,9 @@ For `calibration.lift_tests.path` (or legacy `lift_test_csv`), Wanamaker support
 - **Outcome Schema:** `incremental_outcome`, `incremental_spend`, `ci_lower_outcome`, and `ci_upper_outcome`. Wanamaker calculates ROI internally as outcome / spend.
 - **Legacy Schema:** Legacy lift fields `lift_estimate`, `ci_lower`, and `ci_upper`. Supported with a deprecation warning.
 
-**Multiple tests per channel.** A channel may appear on more than one row. Wanamaker treats those rows as independent ROI estimates and combines them via precision-weighted (inverse-variance) pooling:
+**Test dates matter.** Each row is compared with the model's ROI over the weeks the test ran: total modeled contribution divided by total spend for the rows whose periods overlap `[test_start, test_end]`. Each row's date is read as the first day of its period. A test measures what spend did while it ran; with saturation and changing spend, that can differ a lot from the channel's ROI over the whole history, which is why the full-history ROI is not used. This is still an average ROI over the test weeks, not the marginal return of the test's extra spend. A test that doesn't overlap the input data, or that covers weeks with zero spend for its channel, stops the fit with an error; a test that only partly overlaps is used over the overlap, with a warning. The Trust Card's lift-test check makes the same comparison.
+
+**Multiple tests per channel.** A channel may appear on more than one row. Each row becomes its own calibration term over its own weeks. When rows share the same weeks, that is equivalent to precision-weighted (inverse-variance) pooling, which is also the summary Wanamaker reports for the channel:
 
 - `precision_i = 1 / σ_i²` for each row's standard deviation `σ_i = (CI_upper − CI_lower) / (2 × 1.96)`.
 - `μ_pooled = Σ(μ_i × precision_i) / Σ precision_i`

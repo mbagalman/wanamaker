@@ -212,8 +212,10 @@ def _generate_lift_test_calibration() -> None:
     lift_tests = pd.DataFrame(
         {
             "channel": ["paid_search"],
-            "test_start": ["2023-09-01"],
-            "test_end": ["2023-12-15"],
+            # Inside the data window (2024-01-01 onward): calibration compares
+            # the test with the model's ROI over the weeks it ran.
+            "test_start": ["2024-09-02"],
+            "test_end": ["2024-12-15"],
             "roi_estimate": [round(true_search_roi, 6)],
             "roi_ci_lower": [lift_low],
             "roi_ci_upper": [lift_high],

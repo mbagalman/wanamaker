@@ -19,7 +19,7 @@ from wanamaker.config import (
 from wanamaker.data.io import load_lift_test_csv
 from wanamaker.engine.pymc import _add_lift_test_calibration, _coefficient_prior
 from wanamaker.model.builder import build_model_spec, pool_lift_priors
-from wanamaker.model.spec import LiftPrior
+from wanamaker.model.spec import LiftPrior, LiftTestWindow
 
 
 def _write_lift_csv(tmp_path: Path, content: str) -> Path:
@@ -520,3 +520,130 @@ class TestTrustCardReportsPooledTestCount:
         result = lift_test_consistency_dimension(contributions, priors)
         # Must say "3 lift tests", not "1 lift test".
         assert "3 lift tests" in result.explanation
+
+
+# ---------------------------------------------------------------------------
+# Test windows (FR-1.3): each test is compared over the dates it ran
+# ---------------------------------------------------------------------------
+
+
+def test_build_model_spec_keeps_each_test_window(tmp_path: Path) -> None:
+    lift_csv = _write_lift_csv(
+        tmp_path,
+        "channel,test_start,test_end,roi_estimate,roi_ci_lower,roi_ci_upper\n"
+        "search,2024-01-01,2024-01-14,2.0,1.216014,2.783986\n"
+        "search,2024-03-04,2024-03-17,3.0,2.216014,3.783986\n",
+    )
+
+    prior = build_model_spec(_config(tmp_path, lift_csv)).lift_test_priors["search"]
+
+    assert prior.n_tests == 2
+    assert [(w.test_start, w.test_end, w.mean_roi) for w in prior.windows] == [
+        ("2024-01-01", "2024-01-14", 2.0),
+        ("2024-03-04", "2024-03-17", 3.0),
+    ]
+    assert all(w.sd_roi == pytest.approx(0.4, rel=1e-6) for w in prior.windows)
+
+
+def test_lift_test_window_rejects_reversed_dates() -> None:
+    with pytest.raises(ValueError, match="before test_start"):
+        LiftTestWindow("2024-02-01", "2024-01-01", mean_roi=1.0, sd_roi=0.1)
+
+
+def _search_contribution(roi_mean: float, low: float, high: float) -> object:
+    from wanamaker.engine.summary import ChannelContributionSummary
+
+    return ChannelContributionSummary(
+        channel="search",
+        mean_contribution=100.0,
+        hdi_low=80.0,
+        hdi_high=120.0,
+        roi_mean=roi_mean,
+        roi_hdi_low=low,
+        roi_hdi_high=high,
+    )
+
+
+def _window_row(roi_mean: float, low: float, high: float) -> object:
+    from wanamaker.engine.summary import LiftTestWindowSummary
+
+    return LiftTestWindowSummary(
+        channel="search",
+        test_start="2024-01-01",
+        test_end="2024-01-14",
+        n_periods=2,
+        spend=1000.0,
+        roi_mean=roi_mean,
+        roi_hdi_low=low,
+        roi_hdi_high=high,
+        lift_roi_mean=2.0,
+        lift_roi_sd=0.2,
+    )
+
+
+_DATED_PRIOR = LiftPrior(
+    mean_roi=2.0,
+    sd_roi=0.2,
+    windows=(LiftTestWindow("2024-01-01", "2024-01-14", mean_roi=2.0, sd_roi=0.2),),
+)
+
+
+class TestTrustCardComparesTestWindows:
+    def test_window_roi_decides_not_full_history_roi(self) -> None:
+        from wanamaker.trust_card.card import TrustStatus
+        from wanamaker.trust_card.compute import lift_test_consistency_dimension
+
+        # Full-history ROI agrees with the test; ROI over the test's own
+        # weeks does not. The window is what was calibrated, so it decides.
+        result = lift_test_consistency_dimension(
+            [_search_contribution(2.0, 1.8, 2.2)],
+            {"search": _DATED_PRIOR},
+            lift_test_windows=[_window_row(0.8, 0.6, 1.0)],
+        )
+        assert result.status == TrustStatus.WEAK
+        assert "search conflicts with test" in result.explanation
+
+    def test_agreeing_window_passes_even_if_full_history_differs(self) -> None:
+        from wanamaker.trust_card.card import TrustStatus
+        from wanamaker.trust_card.compute import lift_test_consistency_dimension
+
+        result = lift_test_consistency_dimension(
+            [_search_contribution(0.8, 0.6, 1.0)],
+            {"search": _DATED_PRIOR},
+            lift_test_windows=[_window_row(2.0, 1.8, 2.2)],
+        )
+        assert result.status == TrustStatus.PASS
+
+    def test_summary_without_window_rows_uses_full_history(self) -> None:
+        # Runs fit before window calibration were calibrated over the full
+        # window, so they are still compared there.
+        from wanamaker.trust_card.card import TrustStatus
+        from wanamaker.trust_card.compute import lift_test_consistency_dimension
+
+        result = lift_test_consistency_dimension(
+            [_search_contribution(0.8, 0.6, 1.0)],
+            {"search": _DATED_PRIOR},
+            lift_test_windows=None,
+        )
+        assert result.status == TrustStatus.WEAK
+
+    def test_dated_prior_with_no_matching_row_is_missing(self) -> None:
+        from wanamaker.trust_card.card import TrustStatus
+        from wanamaker.trust_card.compute import lift_test_consistency_dimension
+
+        result = lift_test_consistency_dimension(
+            [_search_contribution(2.0, 1.8, 2.2)],
+            {"search": _DATED_PRIOR},
+            lift_test_windows=[],
+        )
+        assert result.status == TrustStatus.MODERATE
+        assert "missing posterior summary" in result.explanation
+
+
+def test_summary_round_trips_lift_test_windows() -> None:
+    from wanamaker.artifacts import deserialize_summary, serialize_summary
+    from wanamaker.engine.summary import PosteriorSummary
+
+    summary = PosteriorSummary(lift_test_windows=[_window_row(1.9, 1.5, 2.3)])
+    assert deserialize_summary(serialize_summary(summary)) == summary
+    assert deserialize_summary(serialize_summary(PosteriorSummary())).lift_test_windows is None

@@ -128,6 +128,34 @@ class ConvergenceSummary:
 
 
 @dataclass(frozen=True)
+class LiftTestWindowSummary:
+    """The model's ROI over one lift test's dates, next to the test's result.
+
+    Calibration compares each lift test with the model's ROI over the
+    periods the test ran, not the channel's ROI over the whole history; the
+    Trust Card's lift-test check reads these rows for the same comparison
+    (FR-1.3, FR-3.3).
+    """
+
+    channel: str
+    test_start: str
+    test_end: str
+    n_periods: int
+    """Periods of the input data that overlap the test."""
+    spend: float
+    """Channel spend over those periods."""
+    roi_mean: float
+    """Posterior mean of ``sum(contribution) / sum(spend)`` over those periods."""
+    roi_hdi_low: float
+    roi_hdi_high: float
+    lift_roi_mean: float
+    """The test's ROI estimate."""
+    lift_roi_sd: float
+    """Standard deviation of the test's ROI estimate."""
+    interval_mass: float = 0.95
+
+
+@dataclass(frozen=True)
 class PosteriorSummary:
     """Complete engine-neutral summary of a model fit.
 
@@ -153,3 +181,7 @@ class PosteriorSummary:
     column as text, or row positions ``"0"``, ``"1"``, ... for undated data).
     Refresh uses it to compare two runs' contributions over the periods both
     runs cover. ``None`` in summaries written before this field existed."""
+    lift_test_windows: list[LiftTestWindowSummary] | None = None
+    """The model's ROI over each dated lift test's periods, one row per test.
+    ``None`` when the run had no dated lift tests or was written before this
+    field existed."""
