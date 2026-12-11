@@ -29,7 +29,7 @@ from wanamaker.model.spec import (
     ModelSpec,
     SeasonalitySpec,
 )
-from wanamaker.transforms.adstock import weibull_adstock
+from wanamaker.transforms.adstock import geometric_adstock, weibull_adstock
 from wanamaker.transforms.saturation import hill_saturation
 
 pytestmark = pytest.mark.engine
@@ -58,6 +58,76 @@ def test_weibull_cdf_tensor_matches_canonical_transform() -> None:
         pt.as_tensor_variable(scale, dtype="float64"),
     ).eval()
     np.testing.assert_allclose(actual, expected, rtol=1e-10, atol=1e-10)
+
+
+@pytest.mark.parametrize("decay", [0.0, 1e-12, 0.3, 0.89, 0.999])
+def test_geometric_tensor_matches_canonical_transform(decay: float) -> None:
+    """PyTensor geometric adstock must match ``transforms.adstock.geometric_adstock``."""
+    _require_engine_tests()
+    import pytensor.tensor as pt
+
+    from wanamaker.engine.pymc import _geometric_adstock_tensor
+
+    spend = np.random.default_rng(7).gamma(2.0, 1000.0, size=156)
+    spend[[3, 40, 41, 100]] = 0.0
+    expected = geometric_adstock(spend, decay=decay)
+    actual = _geometric_adstock_tensor(
+        pt,
+        pt.as_tensor_variable(spend),
+        pt.as_tensor_variable(decay, dtype="float64"),
+    ).eval()
+    np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-9)
+
+
+def test_geometric_tensor_gradient_matches_finite_differences() -> None:
+    """The decay gradient is finite at ``decay == 0`` and matches finite differences."""
+    _require_engine_tests()
+    import pytensor
+    import pytensor.tensor as pt
+
+    from wanamaker.engine.pymc import _geometric_adstock_tensor
+
+    rng = np.random.default_rng(11)
+    spend = rng.gamma(2.0, 1000.0, size=60)
+    weights = rng.standard_normal(60)
+    decay = pt.dscalar("decay")
+    loss = (_geometric_adstock_tensor(pt, pt.as_tensor_variable(spend), decay) * weights).sum()
+    loss_fn = pytensor.function([decay], loss)
+    grad_fn = pytensor.function([decay], pytensor.grad(loss, decay))
+
+    assert np.isfinite(grad_fn(0.0))
+    for value in (0.2, 0.7, 0.95):
+        h = 1e-6
+        numeric = (loss_fn(value + h) - loss_fn(value - h)) / (2 * h)
+        np.testing.assert_allclose(grad_fn(value), numeric, rtol=1e-5)
+
+
+def test_adstock_fallback_without_signal_module_matches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Older PyTensor without ``pytensor.tensor.signal`` gets identical adstock values."""
+    _require_engine_tests()
+    import sys
+
+    import pytensor.tensor as pt
+
+    from wanamaker.engine.pymc import _geometric_adstock_tensor, _weibull_cdf_adstock_tensor
+
+    spend = np.random.default_rng(3).gamma(2.0, 1000.0, size=40)
+
+    def both() -> tuple[np.ndarray, np.ndarray]:
+        x = pt.as_tensor_variable(spend)
+        geometric = _geometric_adstock_tensor(pt, x, pt.as_tensor_variable(0.8)).eval()
+        weibull = _weibull_cdf_adstock_tensor(
+            pt, x, pt.as_tensor_variable(1.8), pt.as_tensor_variable(2.7)
+        ).eval()
+        return geometric, weibull
+
+    with_signal = both()
+    monkeypatch.setitem(sys.modules, "pytensor.tensor.signal", None)
+    without_signal = both()
+
+    np.testing.assert_allclose(without_signal[0], with_signal[0], rtol=1e-12)
+    np.testing.assert_allclose(without_signal[1], with_signal[1], rtol=1e-12)
+    np.testing.assert_allclose(with_signal[0], geometric_adstock(spend, decay=0.8), rtol=1e-12)
 
 
 def test_hill_saturation_tensor_matches_canonical_and_handles_large_values() -> None:

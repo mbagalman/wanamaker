@@ -340,7 +340,7 @@ class PyMCEngine:
         control_columns = list(getattr(raw.model_spec, "control_columns", []))
 
         # The model sees [fitted history prefix | zero-spend gap | plan], so
-        # adstock (geometric scan or Weibull convolution) carries spend from
+        # adstock (a causal convolution, geometric or Weibull) carries spend from
         # the fitted data into the plan. Only the plan rows are predicted.
         n_prefix, n_gap = _forecast_history_layout(raw, new_data)
         n_lead = n_prefix + n_gap
@@ -576,7 +576,7 @@ class PyMCEngine:
             ``(model, control_means, control_stds, train_start_timestamp,
             train_time_scale, resolved_spend_invariant_channels)``.
         """
-        pm, _, pt, pytensor = _require_pymc_stack()
+        pm, _, pt, _ = _require_pymc_stack()
 
         if observed_mask is None:
             observed_mask = np.ones(len(data), dtype=bool)
@@ -692,7 +692,7 @@ class PyMCEngine:
                             f"channel__{channel.name}__decay",
                             pt.power(0.5, 1.0 / half_life),
                         )
-                    adstocked = _geometric_adstock_tensor(pytensor, pt, spend_data, decay)
+                    adstocked = _geometric_adstock_tensor(pt, spend_data, decay)
                 elif adstock_family == "weibull":
                     # Weibull CDF adstock (Jin et al. 2017 §3;
                     # docs/references/adstock_and_saturation.md §2.2).
@@ -1360,49 +1360,34 @@ def _new_data_period_labels(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> li
     return [str(i) for i in range(len(new_data))]
 
 
-def _geometric_adstock_tensor(pytensor: Any, pt: Any, spend: Any, decay: Any) -> Any:
-    """Geometric adstock as a ``pytensor.scan`` over the spend tensor.
+def _geometric_adstock_tensor(pt: Any, spend: Any, decay: Any) -> Any:
+    """Geometric adstock in PyTensor, as a causal convolution.
 
-    Using a scan instead of a Python-unrolled loop lets the model accept
-    variable-length data via ``pm.Data`` containers — the scan iterates over
-    whatever length the spend tensor actually has at evaluate time, which is
-    what makes future-plan posterior predictive draws possible.
+    Computes the closed form of the recurrence ``A_t = X_t + d * A_{t-1}``
+    (``A_{-1} = 0``) that ``wanamaker.transforms.adstock.geometric_adstock``
+    owns: ``A_t = sum_{k=0}^{t} d^k * X_{t-k}``, with no truncation. The
+    kernel is ``d^k`` for every lag the series has, so the result is the
+    recurrence exactly, up to float64 rounding.
 
-    For each step the recurrence is ``s_t = x_t + d * s_{t-1}`` with
-    ``s_{-1} = 0``, identical to the previous unrolled implementation.
+    The kernel length follows the spend tensor's runtime length, so the same
+    graph serves variable-length ``pm.Data`` containers during posterior
+    predictive forecasting.
 
-    ``decay`` is passed as a ``non_sequences`` argument rather than captured
-    from the closure so scan can see its full RNG-dependency graph (PyMC's
-    ``LogNormal`` half_life carries a shared RNG that scan cannot infer
-    through a Python closure).
+    ``k == 0`` is masked before calling ``pt.power`` so the gradient never
+    evaluates ``0 * d^-1`` when ``decay`` underflows to 0 for very short
+    half-lives.
+
+    Reference: Jin et al. (2017) §3; ``docs/references/adstock_and_saturation.md`` §2.1.
     """
     spend_tensor = pt.as_tensor_variable(spend, dtype="float64")
-    initial = pt.zeros((), dtype="float64")
-    scan_kwargs: dict[str, Any] = {
-        "fn": lambda x_t, prev, d: x_t + d * prev,
-        "sequences": [spend_tensor],
-        "outputs_info": [initial],
-        "non_sequences": [decay],
-        "strict": True,
-    }
-    # Newer PyTensor deprecates returning the (outputs, updates) pair and asks
-    # for ``return_updates=False``; older releases allowed by ``pymc>=5.0`` do
-    # not accept that argument. Pass it only when supported.
-    if _scan_supports_return_updates(pytensor):
-        return pytensor.scan(**scan_kwargs, return_updates=False)
-    result, _ = pytensor.scan(**scan_kwargs)
-    return result
-
-
-def _scan_supports_return_updates(pytensor: Any) -> bool:
-    """Return True if ``pytensor.scan`` accepts the ``return_updates`` argument."""
-    import inspect
-
-    return "return_updates" in inspect.signature(pytensor.scan).parameters
+    lags = pt.arange(spend_tensor.shape[0])
+    safe_lags = pt.maximum(lags, 1).astype("float64")
+    kernel = pt.where(pt.eq(lags, 0), 1.0, pt.power(decay, safe_lags))
+    return _causal_convolution(pt, spend_tensor, kernel)
 
 
 def _weibull_cdf_adstock_tensor(pt: Any, spend: Any, shape: Any, scale: Any) -> Any:
-    """Weibull CDF adstock as a dynamic lower-triangular convolution in PyTensor.
+    """Weibull CDF adstock in PyTensor, as a causal convolution.
 
     Matches ``wanamaker.transforms.adstock.weibull_adstock(..., variant="cdf")``
     exact lag weights ``w_k = exp(-(k / scale) ** shape)`` for ``k >= 0``
@@ -1415,17 +1400,33 @@ def _weibull_cdf_adstock_tensor(pt: Any, spend: Any, shape: Any, scale: Any) -> 
     Reference: Jin et al. (2017) §3; ``docs/references/adstock_and_saturation.md`` §2.2.
     """
     spend_tensor = pt.as_tensor_variable(spend, dtype="float64")
-    n = spend_tensor.shape[0]
-    idx = pt.arange(n)
-    lag_matrix = idx[:, None] - idx[None, :]
-    safe_lags = pt.maximum(lag_matrix, 1).astype("float64")
-    raw_weights = pt.exp(-pt.power(safe_lags / scale, shape))
-    weights = pt.where(
-        pt.eq(lag_matrix, 0),
-        1.0,
-        pt.where(lag_matrix > 0, raw_weights, 0.0),
-    )
-    return pt.dot(weights, spend_tensor)
+    lags = pt.arange(spend_tensor.shape[0])
+    safe_lags = pt.maximum(lags, 1).astype("float64")
+    kernel = pt.where(pt.eq(lags, 0), 1.0, pt.exp(-pt.power(safe_lags / scale, shape)))
+    return _causal_convolution(pt, spend_tensor, kernel)
+
+
+def _causal_convolution(pt: Any, spend: Any, kernel: Any) -> Any:
+    """Return ``out_t = sum_{k=0}^{t} kernel_k * spend_{t-k}`` for every period ``t``.
+
+    ``kernel`` has one weight per lag, the same length as ``spend``. Adstock
+    is the bulk of the model's gradient cost, so the form matters: a
+    ``pytensor.scan`` recurrence ran as a Python-level loop and made NUTS
+    roughly 20x slower per gradient than this convolution, and building the
+    full lags x periods weight matrix with ``pt.power`` per cell was little
+    better. Older PyTensor releases without ``pytensor.tensor.signal`` fall
+    back to the same lower-triangular matrix built by indexing the kernel,
+    which gives identical values.
+    """
+    n_periods = spend.shape[0]
+    try:
+        from pytensor.tensor.signal import convolve1d
+    except ImportError:  # PyTensor without the signal module
+        idx = pt.arange(n_periods)
+        lag_matrix = idx[:, None] - idx[None, :]
+        weights = pt.where(lag_matrix >= 0, kernel[pt.maximum(lag_matrix, 0)], 0.0)
+        return pt.dot(weights, spend)
+    return convolve1d(spend, kernel, mode="full")[:n_periods]
 
 
 def _hill_saturation_tensor(pt: Any, spend: Any, ec50: Any, slope: Any) -> Any:
