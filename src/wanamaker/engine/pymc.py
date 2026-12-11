@@ -211,12 +211,16 @@ class PyMCEngine:
             spend_invariant_channels=resolved_invariant,
             observed_mask=observed_mask,
         )
+        # One predictive pass over the full reporting window, on every fit.
+        # Reports pair it with full-window contributions (same dates): the
+        # showcase waterfall's baseline is predicted total minus media. When a
+        # holdout is configured, its rows alone feed the holdout accuracy
+        # score. The seed key predates no-holdout runs getting this pass and
+        # is kept so holdout runs reproduce their earlier numbers.
+        _, az, _, _ = _require_pymc_stack()
+        window = self._posterior_predictive_in_sample(raw, derive_seed(seed, "holdout"))
+        holdout_predictive = None
         if not observed_mask.all():
-            # One predictive pass over the full reporting window. Reports pair
-            # it with full-window contributions (same dates); the holdout
-            # rows alone feed the holdout accuracy score.
-            _, az, _, _ = _require_pymc_stack()
-            window = self._posterior_predictive_in_sample(raw, derive_seed(seed, "holdout"))
             holdout_positions = np.flatnonzero(~observed_mask)
             window_draws = np.asarray(window.draws, dtype=np.float64)
             holdout_predictive = _predictive_summary(
@@ -224,11 +228,14 @@ class PyMCEngine:
                 [window.periods[i] for i in holdout_positions],
                 az,
             )
-            summary = dataclasses.replace(
-                summary,
-                in_sample_predictive=window,
-                holdout_predictive=holdout_predictive,
-            )
+        # The full draws matrix (draws x periods) is not stored: nothing reads
+        # it from a saved run, and in full mode it would add hundreds of
+        # thousands of numbers to summary.json.
+        summary = dataclasses.replace(
+            summary,
+            in_sample_predictive=dataclasses.replace(window, draws=None),
+            holdout_predictive=holdout_predictive,
+        )
         diagnostics = {
             "engine": self.name,
             "runtime_mode": runtime_mode,
