@@ -21,6 +21,7 @@ from wanamaker.engine.pymc import (
     PyMCEngine,
     PyMCRawPosterior,
     RuntimeSettings,
+    _add_standardized_draws,
     _apply_control_centering,
     _build_time_features,
     _coefficient_prior,
@@ -243,9 +244,34 @@ class _FakePyMC:
 
 class TestControlAndCoefficientPriors:
     def test_control_prior_scales_with_target_std(self) -> None:
-        fake_pm = _FakePyMC()
-        res = _control_coefficient_prior(fake_pm, "control__promo__coefficient", target_std=12500.0)
-        assert res == ("Normal", "control__promo__coefficient", {"mu": 0.0, "sigma": 12500.0})
+        """Normal(0, target_std), sampled as target_std * z with z ~ Normal(0, 1)."""
+        calls: list[tuple[str, str, dict[str, object]]] = []
+
+        class _UnitScalePyMC:
+            def Normal(self, name: str, **kwargs: object) -> float:  # noqa: N802
+                calls.append(("Normal", name, kwargs))
+                return 0.5  # a stand-in draw of z
+
+            def Deterministic(self, name: str, value: float, **kwargs: object) -> tuple:  # noqa: N802
+                calls.append(("Deterministic", name, kwargs))
+                return ("Deterministic", name, value)
+
+        standardized: dict[str, tuple[str, float, float]] = {}
+        res = _control_coefficient_prior(
+            _UnitScalePyMC(),
+            "control__promo__coefficient",
+            target_std=12500.0,
+            standardized=standardized,
+        )
+        assert calls[0] == (
+            "Normal",
+            "control__promo__coefficient__z",
+            {"mu": 0.0, "sigma": 1.0, "dims": None},
+        )
+        assert res == ("Deterministic", "control__promo__coefficient", 0.0 + 12500.0 * 0.5)
+        assert standardized == {
+            "control__promo__coefficient__z": ("control__promo__coefficient", 0.0, 12500.0)
+        }
 
     def test_coefficient_prior_anchor_weight_zero_uses_halfnormal(self) -> None:
         fake_pm = _FakePyMC()
@@ -493,3 +519,57 @@ class TestSeasonalityAndHoldoutHelpers:
         assert _safe_target_std(np.array([0.0, 0.0])) == pytest.approx(1.0)
         assert _safe_target_std(np.array([])) == pytest.approx(1.0)
         assert _safe_target_std(np.array([10.0, 20.0, 30.0])) == pytest.approx(10.0)
+
+
+class TestStandardizedDrawsFromOlderRuns:
+    """Runs saved before unit-scale sampling hold only the current-unit coefficients."""
+
+    def _posterior(self, data_vars: dict) -> SimpleNamespace:
+        xr = pytest.importorskip("xarray")
+        return SimpleNamespace(posterior=xr.Dataset(data_vars))
+
+    def test_rebuilds_z_from_saved_coefficients(self) -> None:
+        intercept = np.array([[1000.0, 1040.0, 980.0]])
+        fourier = np.array([[[10.0, -5.0], [0.0, 2.5], [25.0, 0.0]]])
+        idata = self._posterior(
+            {
+                "intercept": (("chain", "draw"), intercept),
+                "baseline__fourier": (("chain", "draw", "fourier"), fourier),
+            }
+        )
+        standardized = {
+            "intercept__z": ("intercept", 1010.0, 200.0),
+            "baseline__fourier__z": ("baseline__fourier", 0.0, 50.0),
+        }
+
+        out = _add_standardized_draws(idata, standardized)
+
+        np.testing.assert_allclose(
+            out.posterior["intercept__z"].values, (intercept - 1010.0) / 200.0, rtol=1e-15
+        )
+        np.testing.assert_allclose(
+            out.posterior["baseline__fourier__z"].values, fourier / 50.0, rtol=1e-15
+        )
+        # The map back to coefficients is exact.
+        np.testing.assert_allclose(
+            1010.0 + 200.0 * out.posterior["intercept__z"].values, intercept, rtol=1e-15
+        )
+
+    def test_leaves_present_and_unrecoverable_draws_alone(self) -> None:
+        z = np.array([[0.1, 0.2]])
+        idata = self._posterior(
+            {
+                "intercept": (("chain", "draw"), np.array([[1.0, 2.0]])),
+                "intercept__z": (("chain", "draw"), z),
+            }
+        )
+        standardized = {
+            "intercept__z": ("intercept", 0.0, 1.0),
+            "control__price__coefficient__z": ("control__price__coefficient", 0.0, 1.0),
+        }
+
+        out = _add_standardized_draws(idata, standardized)
+
+        np.testing.assert_array_equal(out.posterior["intercept__z"].values, z)
+        # Missing both z and the coefficient: left for the compatibility check to report.
+        assert "control__price__coefficient__z" not in out.posterior.data_vars

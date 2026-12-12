@@ -232,6 +232,12 @@ def test_pymc_fit_with_weibull_seasonality_holdout_invariant_and_calibration() -
     # 5. Baseline trend term was sampled.
     assert "baseline.trend" in param_map
 
+    # 5b. Baseline and control terms are reported in target units under their
+    #     usual names; the unit-scale variables NUTS samples stay out.
+    assert "intercept" in param_map
+    assert not [name for name in param_map if name.endswith(".z")]
+    assert "baseline.fourier" not in param_map  # vector-valued: never a scalar row
+
     # 6. Holdout predictions cover the 4 held-out weeks; the in-sample
     #    predictive covers the full reporting window, the same dates the
     #    contributions are summed over.
@@ -474,12 +480,17 @@ def test_intercept_only_model_with_holdout_broadcasts_scalar_mean(tmp_path: obje
     df = _worked_frame()
     spec = _holdout_spec(channels=[], holdout_config=_worked_spec().holdout_config)
     mask = _observed_mask(df, "week", spec.holdout_config)
-    model, *_ = PyMCEngine()._build_model(pm, spec, df, "revenue", "week", observed_mask=mask)
+    model, *_, standardized = PyMCEngine()._build_model(
+        pm, spec, df, "revenue", "week", observed_mask=mask
+    )
 
+    # The intercept is sampled as loc + scale * intercept__z; pick the z that
+    # puts the intercept at 1030.
+    _, loc, scale = standardized["intercept__z"]
     target_rv = model["target"]
     mu_graph = target_rv.owner.op.dist_params(target_rv.owner)[0]
-    [mu] = _evaluate_at_fixed_values(model, [mu_graph], {"intercept": 1030.0})
-    assert mu.tolist() == [1030.0] * 6
+    [mu] = _evaluate_at_fixed_values(model, [mu_graph], {"intercept__z": (1030.0 - loc) / scale})
+    np.testing.assert_allclose(mu, [1030.0] * 6, rtol=1e-12)
 
     altered = df.copy()
     altered.loc[3:4, "revenue"] = 1.0e6

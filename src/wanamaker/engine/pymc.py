@@ -41,6 +41,10 @@ _TREND_DATA_NAME = "data__trend"
 _FOURIER_DATA_NAME = "data__fourier"
 _TIME_COORD_NAME = "time"
 _FOURIER_COORD_NAME = "fourier"
+# Suffix of the unit-scale variables NUTS samples in place of the baseline and
+# control coefficients (see ``_standardized_normal``). Sampler coordinates
+# only: they are left out of ``PosteriorSummary.parameters``.
+_STANDARDIZED_SUFFIX = "__z"
 
 _SUPPORTED_ADSTOCK_FAMILIES: tuple[str, ...] = ("geometric", "weibull")
 _WEIBULL_SHAPE_PRIOR_MU: float = math.log(2.0)
@@ -170,6 +174,7 @@ class PyMCEngine:
             train_start_ts,
             train_time_scale,
             resolved_invariant,
+            standardized,
         ) = self._build_model(
             pm,
             model_spec,
@@ -470,6 +475,7 @@ class PyMCEngine:
             train_start_ts,
             train_time_scale,
             resolved_invariant,
+            standardized,
         ) = self._build_model(
             pm,
             model_spec,
@@ -478,6 +484,7 @@ class PyMCEngine:
             date_column,
             observed_mask=observed_mask,
         )
+        idata = _add_standardized_draws(idata, standardized)
         _check_posterior_matches_model(idata, model, n_periods=len(data), run_dir=run_dir)
         return Posterior(
             raw=PyMCRawPosterior(
@@ -546,6 +553,7 @@ class PyMCEngine:
         pd.Timestamp | None,
         float,
         frozenset[str],
+        dict[str, tuple[str, float, float]],
     ]:
         """Build the PyMC model with mutable ``pm.Data`` containers.
 
@@ -574,7 +582,10 @@ class PyMCEngine:
 
         Returns:
             ``(model, control_means, control_stds, train_start_timestamp,
-            train_time_scale, resolved_spend_invariant_channels)``.
+            train_time_scale, resolved_spend_invariant_channels,
+            standardized)``, where ``standardized`` maps each unit-scale
+            sampling variable to ``(name, loc, scale)`` of the variable it
+            rebuilds (``_standardized_normal``).
         """
         pm, _, pt, _ = _require_pymc_stack()
 
@@ -631,18 +642,23 @@ class PyMCEngine:
             control_centered_arrays[control_column] = _apply_control_centering(values, mean, std)
 
         resolved_invariant: set[str] = set()
+        standardized: dict[str, tuple[str, float, float]] = {}
 
         with pm.Model(coords=coords) as model:
-            intercept = pm.Normal(
+            intercept = _standardized_normal(
+                pm,
                 "intercept",
-                mu=float(observed[target_column].mean()),
-                sigma=target_std * 2.0,
+                loc=float(observed[target_column].mean()),
+                scale=target_std * 2.0,
+                standardized=standardized,
             )
             mu = intercept
 
             if trend_vec is not None:
                 trend_data = pm.Data(_TREND_DATA_NAME, trend_vec, dims=_TIME_COORD_NAME)
-                beta_trend = pm.Normal("baseline__trend", mu=0.0, sigma=target_std)
+                beta_trend = _standardized_normal(
+                    pm, "baseline__trend", loc=0.0, scale=target_std, standardized=standardized
+                )
                 mu = mu + beta_trend * trend_data
 
             if fourier_mat is not None:
@@ -651,10 +667,12 @@ class PyMCEngine:
                     fourier_mat,
                     dims=(_TIME_COORD_NAME, _FOURIER_COORD_NAME),
                 )
-                beta_fourier = pm.Normal(
+                beta_fourier = _standardized_normal(
+                    pm,
                     "baseline__fourier",
-                    mu=0.0,
-                    sigma=target_std,
+                    loc=0.0,
+                    scale=target_std,
+                    standardized=standardized,
                     dims=_FOURIER_COORD_NAME,
                 )
                 mu = mu + pt.dot(fourier_data, beta_fourier)
@@ -795,6 +813,7 @@ class PyMCEngine:
                     pm=pm,
                     name=f"control__{control_column}__coefficient",
                     target_std=target_std,
+                    standardized=standardized,
                 )
                 mu = mu + beta * control_data
 
@@ -826,6 +845,7 @@ class PyMCEngine:
             train_start_ts,
             train_time_scale,
             frozenset(resolved_invariant),
+            standardized,
         )
 
 
@@ -879,6 +899,8 @@ def summarize_inference_data(
     parameters = []
     for variable in posterior.data_vars:
         if variable.startswith("contribution__") or variable == "target":
+            continue
+        if variable.endswith(_STANDARDIZED_SUFFIX):
             continue
         values = np.asarray(posterior[variable].values)
         if values.ndim > 2:
@@ -1058,6 +1080,36 @@ def _observed_mask(
 
 class IncompatiblePosteriorError(ValueError):
     """A saved posterior does not match the model graph rebuilt from its config."""
+
+
+def _add_standardized_draws(
+    idata: Any,
+    standardized: dict[str, tuple[str, float, float]],
+) -> Any:
+    """Rebuild unit-scale sampling draws missing from a saved posterior.
+
+    Runs fit before the baseline and control coefficients were sampled on a
+    unit scale (``_standardized_normal``) saved only the coefficients
+    themselves. The map ``coefficient = loc + scale * z`` is exact, and
+    ``loc`` and ``scale`` come from the same training rows the original fit
+    used (``load_posterior`` rebuilds the model from the run's data, whose
+    hash the CLI checks), so ``z = (coefficient - loc) / scale`` recovers the
+    draws the current graph needs. Forecasts from such a run then use the
+    run's own draws rather than requiring a re-fit.
+
+    Variables already present are left alone; so is a missing ``z`` whose
+    coefficient is also absent, which ``_check_posterior_matches_model``
+    then reports.
+    """
+    posterior = idata.posterior
+    additions = {}
+    for z_name, (name, loc, scale) in standardized.items():
+        if z_name in posterior.data_vars or name not in posterior.data_vars:
+            continue
+        additions[z_name] = (posterior[name] - loc) / scale
+    if additions:
+        idata.posterior = posterior.assign(additions)
+    return idata
 
 
 def _check_posterior_matches_model(
@@ -1574,14 +1626,50 @@ def _add_lift_test_calibration(
     )
 
 
-def _control_coefficient_prior(pm: Any, name: str, target_std: float) -> Any:
+def _control_coefficient_prior(
+    pm: Any,
+    name: str,
+    target_std: float,
+    standardized: dict[str, tuple[str, float, float]],
+) -> Any:
     """Weakly informative Normal prior for a standardized control predictor.
 
     Controls are z-scored to mean 0, std 1 while the target stays in raw units,
     so the prior scale must be proportional to ``target_std`` (Gelman et al.
     2008) rather than unit scale.
     """
-    return pm.Normal(name, mu=0.0, sigma=float(target_std))
+    return _standardized_normal(
+        pm, name, loc=0.0, scale=float(target_std), standardized=standardized
+    )
+
+
+def _standardized_normal(
+    pm: Any,
+    name: str,
+    *,
+    loc: float,
+    scale: float,
+    standardized: dict[str, tuple[str, float, float]],
+    dims: str | None = None,
+) -> Any:
+    """``Normal(loc, scale)`` sampled as ``loc + scale * z`` with ``z ~ Normal(0, 1)``.
+
+    An affine map of a standard Normal is exactly ``Normal(loc, scale)``, so the
+    prior, likelihood and posterior are unchanged; only the coordinates NUTS
+    moves in are. Baseline and control coefficients live in target units,
+    which made their posterior sd up to ~1e5 times that of the log-scale
+    channel parameters. Unit-scale coordinates leave the sampler's mass
+    matrix far less to adapt. ``name`` stays available as a deterministic,
+    so summaries, reports and forecasts read the same variable as before.
+
+    Records ``z_name -> (name, loc, scale)`` in ``standardized`` so a saved
+    posterior that predates this parameterization can be mapped onto it
+    (``_add_standardized_draws``).
+    """
+    z_name = f"{name}{_STANDARDIZED_SUFFIX}"
+    z = pm.Normal(z_name, mu=0.0, sigma=1.0, dims=dims)
+    standardized[z_name] = (name, float(loc), float(scale))
+    return pm.Deterministic(name, loc + scale * z, dims=dims)
 
 
 def _safe_target_std(values: NDArray[np.float64]) -> float:
