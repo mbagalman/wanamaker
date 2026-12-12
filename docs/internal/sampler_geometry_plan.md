@@ -129,3 +129,84 @@ benchmarks without worse convergence or recovery.
 
 - Stage 1 spike: half a day. Implementation with tests and docs: one day.
 - Stage 2 spike: about a day. Implementation with docs, migration and review: two to three days.
+
+## Results (2026-12-12)
+
+**Recommendation: adopt neither stage.** Stage 1 is exact but misses the 30% bar. Stage 2 is
+faster, but its ROI recovery is worse on every benchmark. The adoption decision is open.
+
+Code: Stage 1 is commit `db7cf78` on `perf/sampler-geometry`. Stage 2 is commit `47b1881` on
+`perf/normalized-ec50`, stacked on Stage 1. The baseline is the #131 head, `d0ef29e`. Each pair of
+figures below is seed 1 / seed 2.
+
+### Total gradient steps
+
+| Benchmark | Baseline | Stage 1 | Stage 2 |
+|---|---|---|---|
+| synthetic, quick | 440,683 / 451,756 | 348,681 / 366,940 (-21% / -19%) | 250,141 / 265,135 (-43% / -41%) |
+| synthetic, standard | 2,981,604 / 3,126,339 | 3,040,799 / 2,896,853 (+2% / -7%) | 2,039,975 / 1,965,012 (-32% / -37%) |
+| public example, quick | 388,765 / 402,919 | 274,143 / 244,322 (-29% / -39%) | 226,331 / 241,762 (-42% / -40%) |
+| lift test, quick | 89,435 / 92,224 | 73,655 / 80,196 (-18% / -13%) | 61,210 / 67,970 (-32% / -26%) |
+| mirror, quick | 657,233 / 594,691 | not run | 257,585 / 261,446 (-61% / -56%) |
+
+Wall time for Stage 1 barely moved: 847 to 793 s and 844 to 831 s on synthetic quick, and 2,522 to
+2,528 s on synthetic standard seed 1. Standard seed 2 has no usable baseline or Stage 1 wall time,
+because the laptop stalled for hours mid-run. Stage 2 runs shared the machine with a different
+mix of jobs, so their wall times are not compared here.
+
+### ROI recovery
+
+Channels whose true ROI falls inside the 95% HDI, then mean absolute error of the posterior mean.
+The plan named the 90% HDI; the saved summaries hold the 95% interval, so that is what was scored.
+
+| Benchmark | Baseline | Stage 1 | Stage 2 |
+|---|---|---|---|
+| synthetic, quick (12) | 10 / 10; 0.45 / 0.43 | 9 / 9; 0.43 / 0.44 | 7 / 7; 0.51 / 0.52 |
+| synthetic, standard (12) | 9 / 9; 0.44 / 0.44 | 10 / 10; 0.43 / 0.44 | 6 / 7; 0.52 / 0.50 |
+| public example, quick (8) | 6 / 6; 0.28 / 0.29 | 7 / 5; 0.27 / 0.27 | 4 / 4; 0.33 / 0.34 |
+| lift test, quick (3) | 3 / 3; 0.08 / 0.10 | 3 / 3; 0.07 / 0.08 | 2 / 2; 0.20 / 0.19 |
+| mirror, quick (12) | 12 / 11; 0.31 / 0.28 | not run | 9 / 8; 0.31 / 0.32 |
+
+Stage 2's intervals are 14-30% narrower on average, and they cover the truth less often.
+
+The mirror benchmark checks whether the other benchmarks are unfair to Stage 2. It keeps the
+synthetic spend, controls and noise, but scales the true EC50s by the kernel weight so that they
+suit Stage 2's prior. Stage 2 still covers fewer channels there.
+
+**Lift calibration.** The calibrated channel, paid search, is recovered by all three versions
+(1.78-1.79 against a true 1.8). Under Stage 2 the uncalibrated channels move away from the truth:
+linear TV from 0.20 to 0.10-0.11 (true 0.4), and paid social from 0.68-0.79 to 0.41-0.45 (true 0.7).
+
+### Convergence
+
+- **Stuck chains.** Three runs had one chain in a separate mode (max r-hat 1.83-1.85): baseline
+  public seed 2, Stage 1 public seed 1, and baseline mirror seed 1. Wider intervals in those runs
+  make their coverage less reliable, and neither public pair can be used to check Stage 1 agreement.
+- **Stage 2, synthetic standard seed 2** converged poorly: 284 divergences, max r-hat 1.10, min bulk
+  ESS 27. The baseline had 21 and 37 divergences with max r-hat at or below 1.01. Its recovery
+  figures should be read with that in mind; seed 1 converged and shows the same recovery loss.
+
+### Other checks
+
+- **Stage 1 agreement.** On synthetic, posterior means differ from the baseline by about what Monte
+  Carlo error predicts (mean |z| 0.74-0.89; about 0.80 expected), and median sd ratios are about 1.00.
+- **Stage 1, old runs.** Standardized draws rebuild from a saved run. Forecasts from a baseline run
+  were bit-identical under old and new code, so old runs would not need a re-fit.
+- **Stage 2 horizon.** A 3-week and an 8-week plan give the same predictions for the overlapping
+  weeks, for geometric and Weibull adstock.
+- **Stage 2 refresh.** The upgrade refresh skipped EC50 anchoring for all six channels and recorded
+  the reason in the refresh diff and report. The next refresh had no note and anchored EC50 again
+  (18 anchored parameters, then 24).
+
+### Not done
+
+- Standard-mode runs on the public, lift-test and mirror benchmarks.
+- The NFR-2 reproducibility test on either stage. It passed on the baseline.
+- A full rerun of `tests/test_pymc_modeling_features.py` on Stage 2 after its last fixes. It had
+  4 failures; a targeted rerun after the fixes passed (13 tests).
+- Two seeds per benchmark can show a consistent direction, but not a precise coverage rate.
+
+### If this is picked up again
+
+A wider `ec50_norm` prior might keep Stage 2's speed without the overconfidence. That is untested,
+and it is a new prior decision with its own recovery check.
