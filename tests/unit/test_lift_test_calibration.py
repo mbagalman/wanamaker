@@ -639,6 +639,52 @@ class TestTrustCardComparesTestWindows:
         assert result.status == TrustStatus.MODERATE
         assert "missing posterior summary" in result.explanation
 
+    def test_explains_what_the_comparison_can_and_cannot_show(self) -> None:
+        from wanamaker.trust_card.compute import lift_test_consistency_dimension
+
+        result = lift_test_consistency_dimension(
+            [_search_contribution(2.0, 1.8, 2.2)],
+            {"search": _DATED_PRIOR},
+            lift_test_windows=[_window_row(2.0, 1.8, 2.2)],
+        )
+        assert "is not independent confirmation" in result.explanation
+        assert "not the return on the extra spend alone" in result.explanation
+        assert "overlapping dates" not in result.explanation
+
+    @pytest.mark.parametrize(
+        ("second_start", "overlaps"), [("2024-01-14", True), ("2024-01-15", False)]
+    )
+    def test_overlapping_tests_are_flagged(self, second_start: str, overlaps: bool) -> None:
+        from wanamaker.trust_card.compute import lift_test_consistency_dimension
+
+        prior = LiftPrior(
+            mean_roi=2.0,
+            sd_roi=0.2,
+            n_tests=2,
+            windows=(
+                *_DATED_PRIOR.windows,
+                LiftTestWindow(second_start, "2024-01-31", mean_roi=2.0, sd_roi=0.2),
+            ),
+        )
+        result = lift_test_consistency_dimension(
+            [_search_contribution(2.0, 1.8, 2.2)],
+            {"search": prior},
+            lift_test_windows=[_window_row(2.0, 1.8, 2.2)] * 2,
+        )
+        assert ("search has tests with overlapping dates" in result.explanation) is overlaps
+
+    def test_tests_pulling_in_different_directions_are_both_reported(self) -> None:
+        from wanamaker.trust_card.card import TrustStatus
+        from wanamaker.trust_card.compute import lift_test_consistency_dimension
+
+        result = lift_test_consistency_dimension(
+            [_search_contribution(2.0, 1.8, 2.2)],
+            {"search": _DATED_PRIOR},
+            lift_test_windows=[_window_row(1.4, 1.2, 1.8), _window_row(2.6, 2.2, 2.8)],
+        )
+        assert result.status == TrustStatus.MODERATE
+        assert "search sits below one test and above another" in result.explanation
+
 
 def test_summary_round_trips_lift_test_windows() -> None:
     from wanamaker.artifacts import deserialize_summary, serialize_summary

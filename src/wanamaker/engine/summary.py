@@ -129,12 +129,12 @@ class ConvergenceSummary:
 
 @dataclass(frozen=True)
 class LiftTestWindowSummary:
-    """The model's ROI over one lift test's dates, next to the test's result.
+    """The model's ROI for one lift test, next to the test's result.
 
-    Calibration compares each lift test with the model's ROI over the
-    periods the test ran, not the channel's ROI over the whole history; the
-    Trust Card's lift-test check reads these rows for the same comparison
-    (FR-1.3, FR-3.3).
+    Calibration compares each lift test with the return on spend during the
+    test, counted within the test's periods, not the channel's ROI over the
+    whole history; the Trust Card's lift-test check reads these rows for the
+    same comparison (FR-1.3, FR-3.3).
     """
 
     channel: str
@@ -145,7 +145,9 @@ class LiftTestWindowSummary:
     spend: float
     """Channel spend over those periods."""
     roi_mean: float
-    """Posterior mean of ``sum(contribution) / sum(spend)`` over those periods."""
+    """Posterior mean of the contribution that ``spend`` adds within those
+    periods (modelled contribution minus the contribution without that
+    spend), divided by ``spend``."""
     roi_hdi_low: float
     roi_hdi_high: float
     lift_roi_mean: float

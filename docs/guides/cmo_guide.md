@@ -128,7 +128,7 @@ The v1 dimensions are:
 | `prior_sensitivity` | Did results change too much when prior assumptions were perturbed? |
 | `saturation_identifiability` | Did spend vary enough to learn diminishing returns? |
 | `refresh_stability` | When new data arrived, did old estimates move for explainable reasons? |
-| `lift_test_consistency` | Do model estimates agree with any lift-test evidence supplied? |
+| `lift_test_consistency` | Do model estimates agree with any lift-test evidence supplied? The model is fitted to that evidence, so agreement is expected, not separate proof. |
 
 Status values are:
 

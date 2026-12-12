@@ -13,6 +13,7 @@ import dataclasses
 import math
 import warnings
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -43,6 +44,7 @@ from wanamaker.seeding import derive_seed
 # at fit time. These are stable and callers (forecast, scenario comparison) use
 # them indirectly through the captured names in ``PyMCRawPosterior``.
 _CHANNEL_DATA_PREFIX = "data__channel__"
+_LIFT_WINDOW_ROI_PREFIX = "lift_window_roi__"
 _CONTROL_DATA_PREFIX = "data__control__"
 _TARGET_DATA_NAME = "data__target"
 _OBS_INDEX_DATA_NAME = "data__obs_index"
@@ -584,10 +586,10 @@ class PyMCEngine:
           centring, the spend-invariance check, the EC50 prior median, and
           the trend origin and span (time features are then evaluated at every
           row's actual date).
-        - Each lift test's dates: that test's calibration, the model-implied
-          ROI ``sum(contribution) / sum(spend)`` over the rows whose periods
-          overlap the test (holdout rows included). Priors without dates use
-          the full input window.
+        - Each lift test's dates: that test's calibration. The model-implied
+          ROI is the contribution that spend in the test's periods adds within
+          those periods, divided by that spend (holdout rows included).
+          Priors without dates use the ROI over the full input window.
 
         Returns:
             ``(model, control_means, control_stds, train_start_timestamp,
@@ -709,7 +711,7 @@ class PyMCEngine:
                             f"channel__{channel.name}__decay",
                             pt.power(0.5, 1.0 / half_life),
                         )
-                    adstocked = _geometric_adstock_tensor(pt, spend_data, decay)
+                    apply_adstock = partial(_geometric_adstock_tensor, pt, decay=decay)
                 elif adstock_family == "weibull":
                     # Weibull CDF adstock (Jin et al. 2017 §3;
                     # docs/references/adstock_and_saturation.md §2.2).
@@ -738,13 +740,17 @@ class PyMCEngine:
                             f"channel__{channel.name}__half_life",
                             w_scale * pt.power(math.log(2.0), 1.0 / w_shape),
                         )
-                    adstocked = _weibull_cdf_adstock_tensor(pt, spend_data, w_shape, w_scale)
+                    apply_adstock = partial(
+                        _weibull_cdf_adstock_tensor, pt, shape=w_shape, scale=w_scale
+                    )
                 else:
                     valid = ", ".join(_SUPPORTED_ADSTOCK_FAMILIES)
                     raise ValueError(
                         f"Unknown adstock_family {adstock_family!r} for channel "
                         f"{channel.name!r}; expected one of: {valid}"
                     )
+
+                adstocked = apply_adstock(spend_data)
 
                 # --- Hill saturation (FR-3.1, FR-3.2) ---
                 mu_ec50_default = _log_positive_median(observed_spend)
@@ -791,14 +797,32 @@ class PyMCEngine:
                 # (which is in weekly target units).
                 lift_prior = lift_test_priors.get(channel.name)
                 if lift_prior is not None and lift_prior.windows:
-                    # One observation per test, of the model's ROI over the
-                    # periods the test ran: sum(contribution) / sum(spend)
-                    # over those rows.
+                    # One observation per test, of the return on the spend in
+                    # the test's periods, counted within those periods: the
+                    # contribution there minus what it would have been with
+                    # that spend removed. Subtracting the second term takes
+                    # out carryover from spend before the test, which the test
+                    # didn't buy. Adstock is causal, so rows after the test
+                    # can't matter and are left out.
                     for index, window in enumerate(lift_prior.windows):
                         mask = _lift_window_mask(data, date_column, window)
                         window_spend = float(np.sum(spend_array[mask]))
                         positions = np.flatnonzero(mask).astype(np.int64)
-                        implied_roi = pt.sum(contribution[positions]) / window_spend
+                        stop = int(positions[-1]) + 1
+                        spend_without_test = np.where(mask, 0.0, spend_array)[:stop]
+                        saturated_without_test = _hill_saturation_tensor(
+                            pt,
+                            apply_adstock(pt.as_tensor_variable(spend_without_test)),
+                            ec50,
+                            slope,
+                        )
+                        added = contribution[positions] - (
+                            coefficient * saturated_without_test[positions]
+                        )
+                        implied_roi = pm.Deterministic(
+                            f"{_LIFT_WINDOW_ROI_PREFIX}{channel.name}__{index}",
+                            pt.sum(added) / window_spend,
+                        )
                         _add_lift_test_calibration(
                             pm=pm,
                             name=f"lift_test__{channel.name}__{index}",
@@ -808,6 +832,8 @@ class PyMCEngine:
                 elif lift_prior is not None:
                     # No test dates (a LiftPrior built through the Python
                     # API): calibrate the ROI over the full input window.
+                    # Removing all spend leaves no contribution, so no second
+                    # term is needed.
                     total_spend = float(np.sum(spend_array))
                     implied_roi = pt.sum(contribution) / total_spend
                     _add_lift_test_calibration(
@@ -910,7 +936,7 @@ def summarize_inference_data(
 
     parameters = []
     for variable in posterior.data_vars:
-        if variable.startswith("contribution__") or variable == "target":
+        if variable.startswith(("contribution__", _LIFT_WINDOW_ROI_PREFIX)) or variable == "target":
             continue
         values = np.asarray(posterior[variable].values)
         if values.ndim > 2:
@@ -959,26 +985,24 @@ def _lift_test_window_summaries(
     date_column: str | None,
     az: Any,
 ) -> list[LiftTestWindowSummary] | None:
-    """The model's ROI over each dated lift test's periods (FR-1.3).
+    """The model's ROI for each dated lift test (FR-1.3).
 
-    Uses the same rows as the calibration (``_lift_window_mask``), so the
-    Trust Card compares each test with the quantity it calibrated.
+    Reads the draws of the quantity the calibration observed, so the Trust
+    Card compares each test with exactly what it calibrated.
     """
     rows: list[LiftTestWindowSummary] = []
     lift_test_priors = dict(getattr(model_spec, "lift_test_priors", {}) or {})
     for channel_name, prior in lift_test_priors.items():
-        var_name = f"contribution__{channel_name}"
-        if var_name not in posterior or channel_name not in data.columns:
+        if channel_name not in data.columns:
             continue
-        values = np.asarray(posterior[var_name].values, dtype=np.float64)
-        draws = values.reshape(-1, values.shape[-1])
         spend = data[channel_name].to_numpy(dtype=np.float64)
-        for window in prior.windows:
+        for index, window in enumerate(prior.windows):
+            var_name = f"{_LIFT_WINDOW_ROI_PREFIX}{channel_name}__{index}"
+            if var_name not in posterior:
+                continue
             mask = _lift_window_mask(data, date_column, window)
             window_spend = float(spend[mask].sum())
-            if window_spend <= 0.0:
-                continue
-            roi = draws[:, mask].sum(axis=1) / window_spend
+            roi = np.asarray(posterior[var_name].values, dtype=np.float64).reshape(-1)
             low, high = _hdi_1d(roi, az)
             rows.append(
                 LiftTestWindowSummary(
@@ -1129,7 +1153,8 @@ def _period_end(dates: pd.Series) -> pd.Timestamp:
     ordered = pd.Series(dates).sort_values().reset_index(drop=True)
     steps = ordered.diff().dropna()
     cadence = steps.median() if len(steps) else pd.Timedelta(days=7)
-    return pd.Timestamp(ordered.iloc[-1] + cadence - pd.Timedelta(days=1))
+    end: pd.Timestamp = ordered.iloc[-1] + cadence - pd.Timedelta(days=1)
+    return end
 
 
 def _lift_window_mask(

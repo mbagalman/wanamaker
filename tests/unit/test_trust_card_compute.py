@@ -276,8 +276,12 @@ class TestLiftTestConsistencyDimension:
         )
 
         assert result.status == TrustStatus.PASS
-        assert "covering 50% of media spend" in result.explanation
+        assert (
+            "on channels that make up 50% of media spend (all weeks, not just the test weeks)"
+            in result.explanation
+        )
         assert "1 channel agrees with experiment evidence" in result.explanation
+        assert "is not independent confirmation" in result.explanation
 
     def test_moderate_when_intervals_overlap_but_mean_outside_lift_interval(self) -> None:
         result = lift_test_consistency_dimension(

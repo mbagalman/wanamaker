@@ -82,16 +82,18 @@ class ChannelSpec:
 class LiftTestWindow:
     """One lift test's result and the dates it ran (FR-1.3).
 
-    The engine calibrates against the model's ROI over these dates only:
-    ``sum(contribution) / sum(spend)`` over the periods that overlap
-    ``[test_start, test_end]``. A test measures what spend did while it
-    ran; with saturation and changing spend levels that can differ a lot
-    from the channel's ROI over the whole history.
+    The engine calibrates against the return on the spend in the periods that
+    overlap ``[test_start, test_end]``, counted within those periods: the
+    modelled contribution there, minus what it would have been without that
+    spend, divided by that spend. Carryover from earlier spend is therefore
+    left out, and so is any effect after ``test_end``. With long carryover
+    this is well below the channel's ROI over the whole history.
 
     Attributes:
         test_start: First day of the test, ``YYYY-MM-DD``.
         test_end: Last day of the test (inclusive), ``YYYY-MM-DD``.
-        mean_roi: The test's ROI estimate.
+        mean_roi: The test's ROI estimate, counting only the effect measured
+            from ``test_start`` to ``test_end``.
         sd_roi: Standard deviation of that estimate. Must be positive.
     """
 
@@ -112,9 +114,9 @@ class LiftTestWindow:
 class LiftPrior:
     """Informative ROI calibration constraint derived from lift test results.
 
-    Each test in ``windows`` adds a Gaussian observation of the model's ROI
-    over that test's dates, centred at the test's estimate with the test's
-    standard deviation. ``mean_roi`` and ``sd_roi`` are the
+    Each test in ``windows`` adds a Gaussian observation of the model's
+    return on spend during that test (see ``LiftTestWindow``), centred at the
+    test's estimate with the test's standard deviation. ``mean_roi`` and ``sd_roi`` are the
     precision-weighted pool of those tests, kept for summaries; the
     calibration itself uses each window separately. A prior with no
     ``windows`` (built directly through the Python API) calibrates the

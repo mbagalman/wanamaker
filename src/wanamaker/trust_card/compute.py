@@ -333,6 +333,17 @@ def _lift_agreement(
     return "consistent"
 
 
+def _has_overlapping_tests(prior: LiftPrior) -> bool:
+    """Whether any two of a channel's dated tests share at least one day."""
+    windows = sorted(prior.windows, key=lambda window: window.test_start)
+    latest_end = ""
+    for window in windows:
+        if latest_end and window.test_start <= latest_end:
+            return True
+        latest_end = max(latest_end, window.test_end)
+    return False
+
+
 def lift_test_consistency_dimension(
     channel_contributions: Sequence[ChannelContributionSummary],
     lift_test_priors: Mapping[str, LiftPrior],
@@ -342,10 +353,11 @@ def lift_test_consistency_dimension(
 ) -> TrustDimension:
     """Compare posterior ROI intervals to supplied lift-test estimates.
 
-    A dated lift test is compared with the model's ROI over the periods it
-    ran (``lift_test_windows``), the same quantity the fit was calibrated
-    to. A channel with several tests takes its worst result: any conflict,
-    then any pull lower or higher. A prior without dates, or a summary
+    A dated lift test is compared with the model's return on spend during
+    the test (``lift_test_windows``), the same quantity the fit was calibrated
+    to. The check is in-sample, and the explanation says so. A channel with
+    several tests takes its worst result: any conflict, then any pull lower
+    or higher. A prior without dates, or a summary
     written before window calibration (``lift_test_windows`` is ``None``),
     is compared with the channel's ROI over the full input window, which is
     what those fits were calibrated to.
@@ -358,6 +370,7 @@ def lift_test_consistency_dimension(
     consistent = []
     pulled_lower = []
     pulled_higher = []
+    split = []
     conflicts = []
 
     total_spend = sum(spend_by_channel.values()) if spend_by_channel else None
@@ -368,7 +381,7 @@ def lift_test_consistency_dimension(
             calibrated_spend += spend_by_channel[channel]
 
         if prior.windows and lift_test_windows is not None:
-            # Dated tests: compare each with the model's ROI over its dates.
+            # Dated tests: compare each with the quantity it calibrated.
             # Runs fit before window calibration have no window rows; they
             # were calibrated over the full window and are compared there.
             rows = windows_by_channel.get(channel, [])
@@ -402,6 +415,8 @@ def lift_test_consistency_dimension(
 
         if "conflict" in results:
             conflicts.append(channel)
+        elif {"lower", "higher"} <= results:
+            split.append(channel)
         elif "lower" in results:
             pulled_lower.append(channel)
         elif "higher" in results:
@@ -418,7 +433,10 @@ def lift_test_consistency_dimension(
     coverage_str = ""
     if total_spend and total_spend > 0:
         coverage_pct = calibrated_spend / total_spend
-        coverage_str = f" covering {coverage_pct:.0%} of media spend"
+        coverage_str = (
+            f", on channels that make up {coverage_pct:.0%} of media spend "
+            "(all weeks, not just the test weeks)"
+        )
 
     base_explanation = (
         f"Calibrated with {num_tests} lift test{'s' if num_tests != 1 else ''}{coverage_str}."
@@ -444,6 +462,12 @@ def lift_test_consistency_dimension(
             f"{names} {'was' if len(pulled_higher) == 1 else 'were'} pulled higher "
             "and should be treated as experiment-led"
         )
+    if split:
+        names = ", ".join(sorted(split))
+        parts.append(
+            f"{names} {'sits' if len(split) == 1 else 'sit'} below one test and above another, "
+            "so the tests pull in different directions"
+        )
     if conflicts:
         names = ", ".join(sorted(conflicts))
         parts.append(f"{names} conflict{'s' if len(conflicts) == 1 else ''} with test")
@@ -451,11 +475,34 @@ def lift_test_consistency_dimension(
         names = ", ".join(sorted(missing))
         parts.append(f"{names} missing posterior summary")
 
-    explanation = f"{base_explanation} {'; '.join(parts)}."
+    notes = []
+    if consistent:
+        # The tests are part of the likelihood, so this check can't validate
+        # the model independently: a precise test largely sets its own result.
+        notes.append(
+            "The model was fitted to these tests, so agreement is expected and is not "
+            "independent confirmation."
+        )
+    if any(prior.windows for prior in lift_test_priors.values()) and lift_test_windows is not None:
+        notes.append(
+            "Each test is compared with the average return on the channel's spend during the "
+            "test, not the return on the extra spend alone."
+        )
+    overlapping = sorted(
+        channel for channel, prior in lift_test_priors.items() if _has_overlapping_tests(prior)
+    )
+    if overlapping:
+        notes.append(
+            f"{', '.join(overlapping)} {'has' if len(overlapping) == 1 else 'have'} tests with "
+            "overlapping dates. They are treated as independent, so the ROI range may be too "
+            "narrow."
+        )
+
+    explanation = " ".join([f"{base_explanation} {'; '.join(parts)}.", *notes])
 
     if conflicts:
         status = TrustStatus.WEAK
-    elif pulled_lower or pulled_higher or missing:
+    elif pulled_lower or pulled_higher or split or missing:
         status = TrustStatus.MODERATE
     else:
         status = TrustStatus.PASS
