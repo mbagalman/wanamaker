@@ -20,6 +20,13 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
+from wanamaker.data.dates import (
+    describe_gaps,
+    expected_interval,
+    find_close_dates,
+    find_date_gaps,
+    parse_dates,
+)
 from wanamaker.engine.base import FitResult, Posterior
 from wanamaker.engine.summary import (
     ChannelContributionSummary,
@@ -213,12 +220,16 @@ class PyMCEngine:
             spend_invariant_channels=resolved_invariant,
             observed_mask=observed_mask,
         )
+        # One predictive pass over the full reporting window, on every fit.
+        # Reports pair it with full-window contributions (same dates): the
+        # showcase waterfall's baseline is predicted total minus media. When a
+        # holdout is configured, its rows alone feed the holdout accuracy
+        # score. The seed key predates no-holdout runs getting this pass and
+        # is kept so holdout runs reproduce their earlier numbers.
+        _, az, _, _ = _require_pymc_stack()
+        window = self._posterior_predictive_in_sample(raw, derive_seed(seed, "holdout"))
+        holdout_predictive = None
         if not observed_mask.all():
-            # One predictive pass over the full reporting window. Reports pair
-            # it with full-window contributions (same dates); the holdout
-            # rows alone feed the holdout accuracy score.
-            _, az, _, _ = _require_pymc_stack()
-            window = self._posterior_predictive_in_sample(raw, derive_seed(seed, "holdout"))
             holdout_positions = np.flatnonzero(~observed_mask)
             window_draws = np.asarray(window.draws, dtype=np.float64)
             holdout_predictive = _predictive_summary(
@@ -226,11 +237,14 @@ class PyMCEngine:
                 [window.periods[i] for i in holdout_positions],
                 az,
             )
-            summary = dataclasses.replace(
-                summary,
-                in_sample_predictive=window,
-                holdout_predictive=holdout_predictive,
-            )
+        # The full draws matrix (draws x periods) is not stored: nothing reads
+        # it from a saved run, and in full mode it would add hundreds of
+        # thousands of numbers to summary.json.
+        summary = dataclasses.replace(
+            summary,
+            in_sample_predictive=dataclasses.replace(window, draws=None),
+            holdout_predictive=holdout_predictive,
+        )
         diagnostics = {
             "engine": self.name,
             "runtime_mode": runtime_mode,
@@ -342,7 +356,7 @@ class PyMCEngine:
         control_columns = list(getattr(raw.model_spec, "control_columns", []))
 
         # The model sees [fitted history prefix | zero-spend gap | plan], so
-        # adstock (geometric scan or Weibull convolution) carries spend from
+        # adstock (a causal convolution, geometric or Weibull) carries spend from
         # the fitted data into the plan. Only the plan rows are predicted.
         n_prefix, n_gap = _forecast_history_layout(raw, new_data)
         n_lead = n_prefix + n_gap
@@ -579,7 +593,7 @@ class PyMCEngine:
             ``(model, control_means, control_stds, train_start_timestamp,
             train_time_scale, resolved_spend_invariant_channels)``.
         """
-        pm, _, pt, pytensor = _require_pymc_stack()
+        pm, _, pt, _ = _require_pymc_stack()
 
         if observed_mask is None:
             observed_mask = np.ones(len(data), dtype=bool)
@@ -695,7 +709,7 @@ class PyMCEngine:
                             f"channel__{channel.name}__decay",
                             pt.power(0.5, 1.0 / half_life),
                         )
-                    adstocked = _geometric_adstock_tensor(pytensor, pt, spend_data, decay)
+                    adstocked = _geometric_adstock_tensor(pt, spend_data, decay)
                 elif adstock_family == "weibull":
                     # Weibull CDF adstock (Jin et al. 2017 §3;
                     # docs/references/adstock_and_saturation.md §2.2).
@@ -1477,6 +1491,44 @@ def _validate_new_data(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> None:
                 f"new_data has negative spend for channel {channel.name!r}; "
                 "spend must be non-negative."
             )
+    _validate_plan_cadence(raw, new_data)
+
+
+def _validate_plan_cadence(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> None:
+    """Reject a dated plan whose rows are not spaced like the fitted data's.
+
+    Adstock runs row by row, so plan rows must be consecutive periods. A
+    two-row plan can't reveal its own cadence, so the plan's dates are
+    checked against the fitted data's (``wanamaker.data.dates``). The gap
+    between the end of the fitted data and the plan's first period is
+    allowed; ``_forecast_history_layout`` fills it with zero spend.
+    """
+    if len(new_data) < 2 or not raw.period_labels:
+        return
+    fitted = parse_dates(raw.period_labels)
+    interval = expected_interval(fitted) if fitted is not None else None
+    if interval is None:
+        return
+    for col in (c for c in (raw.date_column, "period") if c and c in new_data.columns):
+        plan_dates = parse_dates(new_data[col])
+        if plan_dates is None:
+            continue
+        gaps = find_date_gaps(plan_dates, interval)
+        if gaps:
+            raise ValueError(
+                f"the plan skips periods at the fitted data's cadence: {describe_gaps(gaps)}. "
+                "Carryover is computed row by row, so every period needs a row. Add the "
+                "missing periods (zero spend if nothing is planned)."
+            )
+        close = find_close_dates(plan_dates, interval)
+        if close:
+            raise ValueError(
+                f"the plan's rows are closer together than the fitted data's "
+                f"(about {interval / pd.Timedelta(days=1):g} days apart): "
+                f"{describe_gaps(close)}. Carryover is computed row by row, so it would "
+                "decay too fast. Add the plan's spend up to the same periods as the fitted data."
+            )
+        return
 
 
 def _apply_control_centering(
@@ -1501,49 +1553,34 @@ def _new_data_period_labels(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> li
     return [str(i) for i in range(len(new_data))]
 
 
-def _geometric_adstock_tensor(pytensor: Any, pt: Any, spend: Any, decay: Any) -> Any:
-    """Geometric adstock as a ``pytensor.scan`` over the spend tensor.
+def _geometric_adstock_tensor(pt: Any, spend: Any, decay: Any) -> Any:
+    """Geometric adstock in PyTensor, as a causal convolution.
 
-    Using a scan instead of a Python-unrolled loop lets the model accept
-    variable-length data via ``pm.Data`` containers — the scan iterates over
-    whatever length the spend tensor actually has at evaluate time, which is
-    what makes future-plan posterior predictive draws possible.
+    Computes the closed form of the recurrence ``A_t = X_t + d * A_{t-1}``
+    (``A_{-1} = 0``) that ``wanamaker.transforms.adstock.geometric_adstock``
+    owns: ``A_t = sum_{k=0}^{t} d^k * X_{t-k}``, with no truncation. The
+    kernel is ``d^k`` for every lag the series has, so the result is the
+    recurrence exactly, up to float64 rounding.
 
-    For each step the recurrence is ``s_t = x_t + d * s_{t-1}`` with
-    ``s_{-1} = 0``, identical to the previous unrolled implementation.
+    The kernel length follows the spend tensor's runtime length, so the same
+    graph serves variable-length ``pm.Data`` containers during posterior
+    predictive forecasting.
 
-    ``decay`` is passed as a ``non_sequences`` argument rather than captured
-    from the closure so scan can see its full RNG-dependency graph (PyMC's
-    ``LogNormal`` half_life carries a shared RNG that scan cannot infer
-    through a Python closure).
+    ``k == 0`` is masked before calling ``pt.power`` so the gradient never
+    evaluates ``0 * d^-1`` when ``decay`` underflows to 0 for very short
+    half-lives.
+
+    Reference: Jin et al. (2017) §3; ``docs/references/adstock_and_saturation.md`` §2.1.
     """
     spend_tensor = pt.as_tensor_variable(spend, dtype="float64")
-    initial = pt.zeros((), dtype="float64")
-    scan_kwargs: dict[str, Any] = {
-        "fn": lambda x_t, prev, d: x_t + d * prev,
-        "sequences": [spend_tensor],
-        "outputs_info": [initial],
-        "non_sequences": [decay],
-        "strict": True,
-    }
-    # Newer PyTensor deprecates returning the (outputs, updates) pair and asks
-    # for ``return_updates=False``; older releases allowed by ``pymc>=5.0`` do
-    # not accept that argument. Pass it only when supported.
-    if _scan_supports_return_updates(pytensor):
-        return pytensor.scan(**scan_kwargs, return_updates=False)
-    result, _ = pytensor.scan(**scan_kwargs)
-    return result
-
-
-def _scan_supports_return_updates(pytensor: Any) -> bool:
-    """Return True if ``pytensor.scan`` accepts the ``return_updates`` argument."""
-    import inspect
-
-    return "return_updates" in inspect.signature(pytensor.scan).parameters
+    lags = pt.arange(spend_tensor.shape[0])
+    safe_lags = pt.maximum(lags, 1).astype("float64")
+    kernel = pt.where(pt.eq(lags, 0), 1.0, pt.power(decay, safe_lags))
+    return _causal_convolution(pt, spend_tensor, kernel)
 
 
 def _weibull_cdf_adstock_tensor(pt: Any, spend: Any, shape: Any, scale: Any) -> Any:
-    """Weibull CDF adstock as a dynamic lower-triangular convolution in PyTensor.
+    """Weibull CDF adstock in PyTensor, as a causal convolution.
 
     Matches ``wanamaker.transforms.adstock.weibull_adstock(..., variant="cdf")``
     exact lag weights ``w_k = exp(-(k / scale) ** shape)`` for ``k >= 0``
@@ -1556,17 +1593,33 @@ def _weibull_cdf_adstock_tensor(pt: Any, spend: Any, shape: Any, scale: Any) -> 
     Reference: Jin et al. (2017) §3; ``docs/references/adstock_and_saturation.md`` §2.2.
     """
     spend_tensor = pt.as_tensor_variable(spend, dtype="float64")
-    n = spend_tensor.shape[0]
-    idx = pt.arange(n)
-    lag_matrix = idx[:, None] - idx[None, :]
-    safe_lags = pt.maximum(lag_matrix, 1).astype("float64")
-    raw_weights = pt.exp(-pt.power(safe_lags / scale, shape))
-    weights = pt.where(
-        pt.eq(lag_matrix, 0),
-        1.0,
-        pt.where(lag_matrix > 0, raw_weights, 0.0),
-    )
-    return pt.dot(weights, spend_tensor)
+    lags = pt.arange(spend_tensor.shape[0])
+    safe_lags = pt.maximum(lags, 1).astype("float64")
+    kernel = pt.where(pt.eq(lags, 0), 1.0, pt.exp(-pt.power(safe_lags / scale, shape)))
+    return _causal_convolution(pt, spend_tensor, kernel)
+
+
+def _causal_convolution(pt: Any, spend: Any, kernel: Any) -> Any:
+    """Return ``out_t = sum_{k=0}^{t} kernel_k * spend_{t-k}`` for every period ``t``.
+
+    ``kernel`` has one weight per lag, the same length as ``spend``. Adstock
+    is the bulk of the model's gradient cost, so the form matters: a
+    ``pytensor.scan`` recurrence ran as a Python-level loop and made NUTS
+    roughly 20x slower per gradient than this convolution, and building the
+    full lags x periods weight matrix with ``pt.power`` per cell was little
+    better. Older PyTensor releases without ``pytensor.tensor.signal`` fall
+    back to the same lower-triangular matrix built by indexing the kernel,
+    which gives identical values.
+    """
+    n_periods = spend.shape[0]
+    try:
+        from pytensor.tensor.signal import convolve1d
+    except ImportError:  # PyTensor without the signal module
+        idx = pt.arange(n_periods)
+        lag_matrix = idx[:, None] - idx[None, :]
+        weights = pt.where(lag_matrix >= 0, kernel[pt.maximum(lag_matrix, 0)], 0.0)
+        return pt.dot(weights, spend)
+    return convolve1d(spend, kernel, mode="full")[:n_periods]
 
 
 def _hill_saturation_tensor(pt: Any, spend: Any, ec50: Any, slope: Any) -> Any:

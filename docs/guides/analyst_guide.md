@@ -148,6 +148,13 @@ Weak status should change how you act. For example, a weak saturation
 identifiability flag should make you cautious about reallocating budget into or
 out of that channel based on curve shape.
 
+A run's Trust Card is rebuilt from the run's input files each time you open a
+report, so those files have to be the ones the run was fit on. If the input CSV
+or the lift-test CSV has been edited since the fit, `report`, `trust-card`,
+`export`, `showcase`, `recommend-ramp` and `compare-calibration` stop with an
+error instead of showing an old run with new diagnostics. Restore the original
+files, or fit (or refresh) a new run on the updated ones.
+
 ## Reading the Executive Summary
 
 The executive summary is deterministic text generated from model statistics.
@@ -190,6 +197,9 @@ A few rules about plans:
   the fitted data, so a big campaign in the last fitted weeks still lifts the
   first forecast weeks. If a dated plan starts some weeks after the fitted
   data ends, Wanamaker assumes no spend in the weeks in between.
+- **Plan rows must be spaced like the fitted data.** Carryover is computed row by
+  row, so a weekly model needs a weekly plan. A daily plan, or one that skips
+  weeks, is refused.
 - **Plans in one comparison must cover the same periods.** A 13-week plan
   can't be ranked against a 12-week baseline; the totals would differ by a
   week of outcome. Give every plan the baseline's periods.
@@ -271,6 +281,15 @@ A few practical notes:
 
 MMM needs enough variation over enough time. Fewer than 52 weekly observations
 is usually fragile, and fewer than 26 is usually not recommended.
+
+### Missing Weeks
+
+Every period needs a row. Carryover is computed one row at a time, so if three
+weeks are missing, spend from before the gap decays as if one week had passed:
+a pulse that should carry 12.5% (at a weekly decay of 0.5) would carry 50%.
+`diagnose` treats date gaps as a blocker, and `fit` and `refresh` stop on them.
+If nothing ran in those weeks, add the rows with zero spend and the actual
+outcome. Dated forecast plans follow the same rule.
 
 ### Flat Spend
 

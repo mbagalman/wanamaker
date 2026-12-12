@@ -304,6 +304,8 @@ def fit(
     # 5. Compute hashes and run fingerprint
     # ------------------------------------------------------------------
     data_hash = hash_file(cfg.data.csv_path)
+    lift_csv = _lift_test_csv_path(cfg)
+    lift_test_hash = hash_file(lift_csv) if lift_csv is not None else None
     config_hash = _analytical_config_hash(cfg, hash_config)
     engine = PyMCEngine()
     engine_version = _get_pymc_version()
@@ -314,6 +316,7 @@ def fit(
         engine_name=engine.name,
         engine_version=engine_version,
         seed=cfg.run.seed,
+        lift_test_hash=lift_test_hash,
     )
 
     # ------------------------------------------------------------------
@@ -360,6 +363,8 @@ def fit(
 
     # data_hash.txt
     paths.data_hash.write_text(data_hash)
+    if lift_test_hash is not None:
+        paths.lift_test_hash.write_text(lift_test_hash)
 
     # timestamp.txt
     paths.timestamp.write_text(timestamp_utc.isoformat())
@@ -752,6 +757,7 @@ def export(
     )
     from wanamaker.config import load_config
     from wanamaker.reports import WorkbookMetadata, write_excel_workbook
+    from wanamaker.reports.render import summary_periods
 
     if format != "excel":
         typer.echo(
@@ -806,9 +812,9 @@ def export(
         except ValueError:
             engine_label = "(unknown)"
 
-    if summary.in_sample_predictive and summary.in_sample_predictive.periods:
-        periods = summary.in_sample_predictive.periods
-        period_start, period_end = str(periods[0]), str(periods[-1])
+    periods = summary_periods(summary)
+    if periods:
+        period_start, period_end = periods[0], periods[-1]
         n_periods = len(periods)
     else:
         period_start, period_end, n_periods = "unknown", "unknown", 0
@@ -1281,6 +1287,8 @@ def compare_calibration_cmd(
 
     uncal_cfg = load_config(uncal_paths.config)
     cal_cfg = load_config(cal_paths.config)
+    _require_unchanged_lift_tests(uncal_paths, uncal_cfg, uncalibrated_run)
+    _require_unchanged_lift_tests(cal_paths, cal_cfg, calibrated_run)
     uncal_priors = _load_lift_priors_if_any(uncal_cfg)
     cal_priors = _load_lift_priors_if_any(cal_cfg)
     uncal_calibrated = bool(uncal_priors)
@@ -1452,6 +1460,7 @@ def refresh(
 
     from wanamaker import __version__
     from wanamaker.artifacts import (
+        hash_anchor_priors,
         hash_config,
         hash_file,
         make_run_fingerprint,
@@ -1561,9 +1570,14 @@ def refresh(
     # 6. Hashes, fingerprint, run_id
     # ------------------------------------------------------------------
     data_hash = hash_file(cfg.data.csv_path)
+    lift_csv = _lift_test_csv_path(cfg)
+    lift_test_hash = hash_file(lift_csv) if lift_csv is not None else None
     config_hash = _analytical_config_hash(cfg, hash_config)
     engine = PyMCEngine()
     engine_version = _get_pymc_version()
+    # The anchor priors carry the previous posterior and the effective weight
+    # (which --anchor-strength can override), so they go into the fingerprint.
+    anchor_digest = hash_anchor_priors(anchor_priors)
     fingerprint = make_run_fingerprint(
         data_hash=data_hash,
         config_hash=config_hash,
@@ -1571,6 +1585,8 @@ def refresh(
         engine_name=engine.name,
         engine_version=engine_version,
         seed=cfg.run.seed,
+        anchor_digest=anchor_digest,
+        lift_test_hash=lift_test_hash,
     )
     timestamp_utc = datetime.now(UTC)
     timestamp_str = timestamp_utc.strftime("%Y%m%dT%H%M%SZ")
@@ -1605,9 +1621,16 @@ def refresh(
         wanamaker_version=__version__,
         skip_validation=skip_validation,
         readiness_level=readiness_level,
+        anchoring={
+            "previous_run_id": prev_run_id,
+            "weight": weight,
+            "anchor_priors_digest": anchor_digest,
+        },
     )
     shutil.copy2(config, paths.config)
     paths.data_hash.write_text(data_hash)
+    if lift_test_hash is not None:
+        paths.lift_test_hash.write_text(lift_test_hash)
     paths.timestamp.write_text(timestamp_utc.isoformat())
     paths.engine.write_text(f"{engine.name}=={engine_version}")
     paths.summary.write_text(serialize_summary(result.summary))
@@ -2177,6 +2200,55 @@ def _load_run_for_forecast(artifact_dir: Path, run_id: str) -> tuple[Any, Any, A
     return plan_engine, posterior, summary, paths, int(cfg.run.seed)
 
 
+def _lift_test_csv_path(cfg: Any) -> Path | None:
+    """Return the configured lift-test CSV path, or ``None`` if there is none."""
+    calibration = getattr(cfg, "calibration", None)
+    lift_tests = getattr(calibration, "lift_tests", None)
+    path = getattr(lift_tests, "path", None)
+    if path is None:
+        path = getattr(cfg.data, "lift_test_csv", None)
+    return Path(path) if path is not None else None
+
+
+def _require_unchanged_lift_tests(paths: Any, cfg: Any, run_id: str) -> None:
+    """Exit unless the run's lift-test CSV still matches its recorded hash.
+
+    Reports rebuild the lift-test priors from the configured CSV. If that
+    file has been edited since the fit, the Trust Card's lift-test check and
+    the calibration comparison would judge the saved estimates against
+    experiments the run never saw.
+    """
+    from wanamaker.artifacts import hash_file
+
+    lift_csv = _lift_test_csv_path(cfg)
+    if lift_csv is None:
+        return
+    if not paths.lift_test_hash.exists():
+        _exit_with_error(
+            f"run {run_id!r} has no recorded lift-test hash ({paths.lift_test_hash}), so "
+            "Wanamaker can't confirm the lift-test CSV is the one the run was fit with. "
+            "Re-run 'wanamaker fit'."
+        )
+    if not lift_csv.exists():
+        _exit_with_error(
+            f"the lift-test CSV for run {run_id!r} is missing: {lift_csv}. Restore the "
+            "file the run was fit with, or fit a new run."
+        )
+    if hash_file(lift_csv) != paths.lift_test_hash.read_text().strip():
+        _exit_with_error(
+            f"the lift-test CSV {lift_csv} has changed since run {run_id!r} was fit. "
+            "This run's lift-test checks would compare its saved estimates with "
+            "experiments it never saw. Restore the original file, or fit a new run "
+            "with the updated lift tests."
+        )
+
+
+def _exit_with_error(message: str) -> NoReturn:
+    """Print ``message`` as a red error and exit with code 1."""
+    typer.echo(typer.style(f"Error: {message}", fg=typer.colors.RED), err=True)
+    raise typer.Exit(code=1)
+
+
 def _require_unchanged_input_data(paths: Any, csv_path: Path, run_id: str) -> None:
     """Exit unless ``csv_path`` still matches the data hash recorded for the run.
 
@@ -2206,7 +2278,8 @@ def _require_unchanged_input_data(paths: Any, csv_path: Path, run_id: str) -> No
     if hash_file(Path(csv_path)) != recorded:
         _fail(
             f"the input CSV {csv_path} has changed since run {run_id!r} was fit. "
-            "Forecasts from this run would mix its saved estimates with the edited data. "
+            "Forecasts and diagnostics from this run would mix its saved estimates with "
+            "the edited data. "
             "Restore the original file, or run 'wanamaker refresh' (or 'wanamaker fit') "
             "on the new data and use that run instead."
         )
@@ -2898,9 +2971,18 @@ def _build_run_trust_card(
     *,
     refresh_diff: Any | None = None,
 ) -> tuple[Any, dict[str, float] | None]:
-    """Build a run's Trust Card with full available diagnostics from artifacts."""
+    """Build a run's Trust Card with full available diagnostics from artifacts.
+
+    The holdout accuracy, spend variability and lift-test checks are rebuilt
+    from the run's input files, so both are verified against the hashes
+    recorded at fit time first. Without that, editing a CSV would change an
+    old run's Trust Card without a refit.
+    """
     from wanamaker.trust_card.compute import build_trust_card
 
+    run_id = paths.root.name
+    _require_unchanged_input_data(paths, cfg.data.csv_path, run_id)
+    _require_unchanged_lift_tests(paths, cfg, run_id)
     lift_test_priors = _load_lift_priors_if_any(cfg)
     spend_by_channel, spend_cv_by_channel, holdout_actuals = _training_data_diagnostics(
         cfg, summary

@@ -111,8 +111,8 @@ def build_executive_summary_context(
         trust_card: ``TrustCard`` for the same run.
         period_labels: Ordered period labels (typically ISO date strings)
             covering the training window. Used to set the headline date
-            range. ``None`` falls back to the ``in_sample_predictive``
-            periods, then to a generic placeholder.
+            range. ``None`` falls back to the summary's periods
+            (``summary_periods``), then to a generic placeholder.
         refresh_diff: Optional diff against a prior run. When present, the
             summary includes a brief refresh narrative.
         advisor_recommendations: Optional plain-English bullets from the
@@ -149,11 +149,7 @@ def build_executive_summary_context(
         "period_end": period_end,
         "n_periods": len(period_labels)
         if period_labels is not None
-        else (
-            len(summary.in_sample_predictive.periods)
-            if summary.in_sample_predictive is not None
-            else 0
-        ),
+        else len(summary_periods(summary)),
         "holdout_window": holdout_window(summary),
         "total_media_contribution": float(total_media),
         "channels": channels_ranked,
@@ -350,16 +346,33 @@ def holdout_window(summary: PosteriorSummary) -> dict[str, Any] | None:
     }
 
 
+def summary_periods(summary: PosteriorSummary) -> list[str]:
+    """Labels of the run's reporting window, for report headers.
+
+    Reads ``summary.periods``, which every fit writes. Summaries written
+    before that field existed fall back to ``in_sample_predictive.periods``.
+    That field alone is not enough: a fit only fills it when a holdout is
+    configured, so headers built from it said "unknown" for most runs.
+
+    Returns:
+        The period labels in order, or an empty list when neither is present.
+    """
+    if summary.periods:
+        return [str(p) for p in summary.periods]
+    predictive = summary.in_sample_predictive
+    if predictive and predictive.periods:
+        return [str(p) for p in predictive.periods]
+    return []
+
+
 def _period_range(
     summary: PosteriorSummary,
     period_labels: Sequence[str] | None,
 ) -> tuple[str, str]:
     """Pick the period range string for the headline."""
-    if period_labels:
-        return str(period_labels[0]), str(period_labels[-1])
-    predictive = summary.in_sample_predictive
-    if predictive and predictive.periods:
-        return str(predictive.periods[0]), str(predictive.periods[-1])
+    labels = list(period_labels) if period_labels else summary_periods(summary)
+    if labels:
+        return str(labels[0]), str(labels[-1])
     return "unknown", "unknown"
 
 

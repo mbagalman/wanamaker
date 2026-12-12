@@ -17,6 +17,7 @@ from wanamaker.engine.summary import (
 from wanamaker.forecast.posterior_predictive import (
     ForecastResult,
     forecast,
+    load_plan,
 )
 
 
@@ -302,3 +303,24 @@ def test_forecast_and_load_plan_accept_and_preserve_control_columns() -> None:
     nan_plan.loc[0, "promo_flag"] = float("nan")
     with pytest.raises(ValueError, match="missing values for control"):
         forecast(summary, nan_plan, seed=7, engine=bound)
+
+
+def _dated_plan(weeks: list[str]) -> pd.DataFrame:
+    return pd.DataFrame({"period": weeks, "search": [10.0] * len(weeks), "tv": [5.0] * len(weeks)})
+
+
+def test_load_plan_rejects_a_dated_plan_that_skips_weeks() -> None:
+    plan = _dated_plan(["2026-01-05", "2026-01-12", "2026-01-19", "2026-02-09"])
+    with pytest.raises(ValueError, match=r"skips periods: 2026-01-19 -> 2026-02-09"):
+        load_plan(plan, ["search", "tv"])
+
+
+def test_load_plan_rejects_out_of_order_dates() -> None:
+    plan = _dated_plan(["2026-01-12", "2026-01-05", "2026-01-19"])
+    with pytest.raises(ValueError, match="increasing date order"):
+        load_plan(plan, ["search", "tv"])
+
+
+def test_load_plan_accepts_consecutive_weeks_and_undated_labels() -> None:
+    load_plan(_dated_plan(["2026-01-05", "2026-01-12", "2026-01-19"]), ["search", "tv"])
+    load_plan(_dated_plan(["Q1", "Q2", "Q4"]), ["search", "tv"])

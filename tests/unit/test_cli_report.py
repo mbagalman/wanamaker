@@ -8,7 +8,7 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-from wanamaker.artifacts import serialize_refresh_diff, serialize_summary
+from wanamaker.artifacts import hash_file, serialize_refresh_diff, serialize_summary
 from wanamaker.engine.summary import (
     ChannelContributionSummary,
     ConvergenceSummary,
@@ -88,6 +88,7 @@ def _write_run(
     summary: PosteriorSummary | None = None,
     refresh_diff: RefreshDiff | None = None,
     summary_present: bool = True,
+    lift_csv: Path | None = None,
 ) -> Path:
     run_dir = artifact_dir / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -99,6 +100,7 @@ def _write_run(
               date_column: week
               target_column: revenue
               spend_columns: [search, tv]
+            {f"  lift_test_csv: {lift_csv.as_posix()}" if lift_csv else ""}
             channels:
               - {{name: search, category: paid_search}}
               - {{name: tv, category: linear_tv}}
@@ -108,6 +110,11 @@ def _write_run(
             """
         )
     )
+    # A real fit records the input CSVs' hashes; reports refuse without them.
+    if csv_path.exists():
+        (run_dir / "data_hash.txt").write_text(hash_file(csv_path))
+    if lift_csv is not None:
+        (run_dir / "lift_test_hash.txt").write_text(hash_file(lift_csv))
     if summary_present:
         (run_dir / "summary.json").write_text(serialize_summary(summary or _summary()))
     if refresh_diff is not None:
@@ -160,6 +167,48 @@ class TestReportErrors:
         )
         assert result.exit_code == 1
         assert "summary.json" in result.output.lower()
+
+    def _report(self, artifact_dir: Path) -> object:
+        from wanamaker.cli import app
+
+        return runner.invoke(
+            app,
+            [
+                "report",
+                "--run-id",
+                "00000000_20260101T000000Z",
+                "--artifact-dir",
+                str(artifact_dir),
+            ],
+        )
+
+    def test_edited_input_csv_is_refused(self, tmp_path: Path) -> None:
+        """An old run's Trust Card must not be rebuilt from edited data."""
+        artifact_dir = tmp_path / ".wanamaker"
+        csv = _write_data_csv(tmp_path)
+        _write_run(tmp_path, csv_path=csv, artifact_dir=artifact_dir)
+        csv.write_text(csv.read_text() + "2024-03-01,999,1,1\n")
+
+        result = self._report(artifact_dir)
+        assert result.exit_code == 1
+        assert "has changed since run" in result.output
+
+    def test_edited_lift_test_csv_is_refused(self, tmp_path: Path) -> None:
+        artifact_dir = tmp_path / ".wanamaker"
+        csv = _write_data_csv(tmp_path)
+        lift_csv = tmp_path / "lift.csv"
+        lift_csv.write_text(
+            "channel,test_start,test_end,roi_estimate,roi_ci_lower,roi_ci_upper\n"
+            "search,2024-01-01,2024-01-14,2.0,1.6,2.4\n"
+        )
+        _write_run(tmp_path, csv_path=csv, artifact_dir=artifact_dir, lift_csv=lift_csv)
+        assert self._report(artifact_dir).exit_code == 0
+
+        lift_csv.write_text(lift_csv.read_text().replace("2.0,1.6,2.4", "5.0,4.6,5.4"))
+        result = self._report(artifact_dir)
+        assert result.exit_code == 1
+        assert "lift-test CSV" in result.output
+        assert "has changed since run" in result.output
 
 
 # ---------------------------------------------------------------------------
