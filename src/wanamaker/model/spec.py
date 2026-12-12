@@ -292,8 +292,9 @@ class ModelSpec:
             absent from this dict the engine falls back to
             ``default_priors_for_category(channel.category)``.
         lift_test_priors: Informative ROI priors from lift tests, keyed by
-            channel name.  Replaces the uninformative coefficient prior for
-            channels that have a lift test result.
+            channel name.  Each test enters the fit as an observation of the
+            channel's ROI (FR-3.3); the coefficient, adstock and saturation
+            priors stay as they are.
         holdout_config: Optional hold-out window for Trust Card out-of-
             sample accuracy evaluation.  ``None`` means no holdout.
         seasonality: Optional Fourier seasonality and/or linear trend.

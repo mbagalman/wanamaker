@@ -192,9 +192,10 @@ moved:
 3. **Trust Card** will now show a `lift_test_consistency` dimension. If
    the calibrated model's return for the test weeks sits inside the test's
    range, it shows **pass**. The model was fitted to the test, so a pass is
-   expected and isn't independent confirmation. If the two ranges don't
-   overlap, it shows **weak**: the history is pulling hard against the
-   experiment, and that needs reconciling before you act.
+   expected and isn't independent confirmation. A precise test pulls the
+   model into line with itself, so a pass doesn't rule out a conflict between
+   the test and your history. To look for one, compare the paid-social ROI
+   range in the uncalibrated run from Step 1 with the test's range.
 
 ## Step 5 — See whether the verdict changes
 
@@ -244,9 +245,10 @@ expensive real-world experiment overrides historical correlations.
 
 - Lift tests are **first-class inputs** to Wanamaker, not a separate
   reconciliation step you run by hand.
-- The `lift_test_consistency` dimension on the Trust Card surfaces
-  disagreement between MMM and experiments before it becomes a budget
-  argument.
+- Comparing the uncalibrated and calibrated runs shows how far the model
+  and the experiment were apart. The `lift_test_consistency` dimension on
+  the Trust Card can't show this on its own, because it compares the test
+  with a model already fitted to it.
 - A lift test can change the **direction** of a recommendation, not
   just the magnitude. The calibrated run is the one to act on; the
   uncalibrated run was the best the model could do without the
