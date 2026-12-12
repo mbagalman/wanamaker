@@ -369,6 +369,7 @@ def deserialize_summary(json_str: str) -> Any:
     from wanamaker.engine.summary import (
         ChannelContributionSummary,
         ConvergenceSummary,
+        FitWithoutLiftTests,
         LiftTestWindowSummary,
         ParameterSummary,
         PosteriorSummary,
@@ -394,6 +395,26 @@ def deserialize_summary(json_str: str) -> Any:
         if d.get("holdout_predictive") is not None
         else None
     )
+    comparison = d.get("without_lift_tests")
+    without_lift_tests = (
+        FitWithoutLiftTests(
+            channel_contributions=[
+                ChannelContributionSummary(**c) for c in comparison["channel_contributions"]
+            ],
+            lift_test_windows=(
+                [LiftTestWindowSummary(**w) for w in comparison["lift_test_windows"]]
+                if comparison["lift_test_windows"] is not None
+                else None
+            ),
+            convergence=(
+                ConvergenceSummary(**comparison["convergence"])
+                if comparison["convergence"] is not None
+                else None
+            ),
+        )
+        if comparison is not None
+        else None
+    )
     return PosteriorSummary(
         parameters=parameters,
         channel_contributions=channel_contributions,
@@ -406,6 +427,7 @@ def deserialize_summary(json_str: str) -> Any:
             if d.get("lift_test_windows") is not None
             else None
         ),
+        without_lift_tests=without_lift_tests,
     )
 
 

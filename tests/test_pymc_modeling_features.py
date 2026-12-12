@@ -231,6 +231,16 @@ def test_pymc_fit_with_weibull_seasonality_holdout_invariant_and_calibration() -
     # 4. Lift-test calibration operates in exact ROI units (near 2.0, not 0.001).
     assert 1.3 <= contrib_map["paid_search"].roi_mean <= 2.7
 
+    #    The comparison fit without the lift test is recorded next to it, over
+    #    the same channels, and isn't the calibrated fit under another name.
+    comparison = summary.without_lift_tests
+    assert comparison is not None
+    assert comparison.convergence is not None
+    assert comparison.lift_test_windows is None  # this prior has no dates
+    uncalibrated = {c.channel: c for c in comparison.channel_contributions}
+    assert uncalibrated.keys() == contrib_map.keys()
+    assert uncalibrated["paid_search"].roi_mean != contrib_map["paid_search"].roi_mean
+
     # 5. Baseline trend term was sampled.
     assert "baseline.trend" in param_map
 
@@ -457,6 +467,53 @@ def test_interior_holdout_roi_and_calibration_use_the_full_window() -> None:
     # training spend is [100, 0, 400, 200, 0, 0].
     assert summary.observed_spend_min == 0.0
     assert summary.observed_spend_max == 400.0
+
+
+def test_comparison_model_sees_neither_lift_tests_nor_anchoring() -> None:
+    """FR-5.4: the comparison fit must not learn about a test by any route.
+
+    Anchor priors come from an earlier run's posterior, which may have been
+    calibrated to the same test, so they are dropped with the tests. The
+    comparison model must match a plain model in every term of its density,
+    and still record the ROI that each dated test is compared with.
+    """
+    _require_engine_tests()
+    import pymc as pm
+
+    from wanamaker.engine.pymc import PyMCEngine, _observed_mask
+
+    df = _worked_frame()
+    plain_spec = dataclasses.replace(_worked_spec(), lift_test_priors={})
+    window = LiftTestWindow("2024-01-15", "2024-01-28", mean_roi=0.01, sd_roi=0.005)
+    full_spec = dataclasses.replace(
+        plain_spec,
+        lift_test_priors={"tv": LiftPrior(mean_roi=0.01, sd_roi=0.005, windows=(window,))},
+        anchor_priors={
+            f"channel.tv.{name}": AnchoredPrior(mean=3.0, sd=0.1, weight=0.5)
+            for name in ("coefficient", "half_life", "ec50", "slope")
+        },
+    )
+    mask = _observed_mask(df, "week", plain_spec.holdout_config)
+
+    def build(spec, **kwargs):
+        model, *_ = PyMCEngine()._build_model(
+            pm, spec, df, "revenue", "week", observed_mask=mask, **kwargs
+        )
+        return model
+
+    plain = build(plain_spec)
+    comparison = build(full_spec, without_lift_tests=True)
+    calibrated = build(full_spec)
+
+    assert "lift_test__tv__0" in calibrated.named_vars
+    assert "lift_test__tv__0" not in comparison.named_vars
+    assert "lift_window_roi__tv__0" in comparison.named_vars
+
+    point = {name: value + 0.3 for name, value in plain.initial_point().items()}
+    expected = plain.compile_logp()(point)
+    np.testing.assert_allclose(comparison.compile_logp()(point), expected, rtol=1e-12)
+    # The anchoring was real: it changes how the coefficient is parameterized.
+    assert calibrated.initial_point().keys() != plain.initial_point().keys()
 
 
 def test_dated_lift_tests_calibrate_the_roi_over_their_own_weeks() -> None:

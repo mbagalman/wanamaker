@@ -158,6 +158,24 @@ class LiftTestWindowSummary:
 
 
 @dataclass(frozen=True)
+class FitWithoutLiftTests:
+    """What the same model finds when it isn't shown the lift tests (FR-5.4).
+
+    A calibrated fit is pulled toward its lift tests, so comparing a test
+    with that fit can't reveal a conflict: the more precise the test, the
+    closer the agreement. This second fit leaves out every lift test, and any
+    anchoring to a previous run, whose posterior may already contain the same
+    tests. The Trust Card's lift-test check reads it; no reported ROI,
+    contribution or forecast does.
+    """
+
+    channel_contributions: list[ChannelContributionSummary] = field(default_factory=list)
+    lift_test_windows: list[LiftTestWindowSummary] | None = None
+    """This fit's ROI over each dated test's periods, one row per test."""
+    convergence: ConvergenceSummary | None = None
+
+
+@dataclass(frozen=True)
 class PosteriorSummary:
     """Complete engine-neutral summary of a model fit.
 
@@ -187,3 +205,6 @@ class PosteriorSummary:
     """The model's ROI over each dated lift test's periods, one row per test.
     ``None`` when the run had no dated lift tests or was written before this
     field existed."""
+    without_lift_tests: FitWithoutLiftTests | None = None
+    """The comparison fit for the Trust Card's lift-test check. ``None`` when
+    the run had no lift tests or was written before this field existed."""

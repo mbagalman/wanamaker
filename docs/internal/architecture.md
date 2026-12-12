@@ -228,6 +228,8 @@ All downstream modules (refresh/diff, trust_card, reports, forecast, advisor) de
 | `ChannelContributionSummary` | reports (waterfall), forecast, advisor |
 | `PredictiveSummary` | forecast, trust_card (holdout accuracy) |
 | `ConvergenceSummary` | trust_card (convergence dimension) |
+| `LiftTestWindowSummary` | trust_card (lift-test consistency) |
+| `FitWithoutLiftTests` | trust_card (lift-test consistency): a second fit that sees no lift tests or anchoring |
 | `PosteriorSummary` | top-level container; written to `summary.json` |
 
 **Selected backend:** PyMC. The backend lives at `engine/pymc.py` and implements the `Engine` Protocol. NumPyro/JAX and Stan were rejected for the primary modeling role because their installation and toolchain risks are less compatible with Wanamaker's target persona.
@@ -349,7 +351,7 @@ v1 ships scenario comparison (user-driven). Constrained inverse optimization ("h
 | `refresh_stability` | Fraction of `unexplained` movements in `RefreshDiff` (present only when there is a prior run) |
 | `prior_sensitivity` | Posterior shift under perturbed priors |
 | `saturation_identifiability` | Per-channel; flags spend-invariant channels |
-| `lift_test_consistency` | Posterior vs. lift-test estimate alignment (present only when calibration data provided) |
+| `lift_test_consistency` | Lift tests vs. a second fit without them (`PosteriorSummary.without_lift_tests`), plus calibrated posterior vs. tests (present only when calibration data provided) |
 
 The Trust Card is the connective tissue between model output and recommendations: `weak` on any dimension feeds specific hedged language into the executive summary templates and specific warnings into scenario comparison.
 

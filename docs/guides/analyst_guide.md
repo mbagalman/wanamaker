@@ -136,7 +136,13 @@ The v1 Trust Card dimensions are:
 | Refresh stability | Whether historical estimates changed for explainable reasons | Refreshes should not silently rewrite history |
 | Prior sensitivity | Whether results move too much when priors are perturbed | Prior-driven results need careful language |
 | Saturation identifiability | Whether channel spend variation can support response curves | Flat spend cannot identify saturation |
-| Lift-test consistency | Whether posterior ROI agrees with calibration evidence | Experiments should inform estimates |
+| Lift-test consistency | Whether lift tests conflict with a second fit that never saw them, and whether the calibrated ROI follows them | A precise test pulls the model into line with itself, which would hide a conflict |
+
+Runs with lift tests are fitted twice, with and without the tests, so they take
+about twice as long. The second fit is used only for the lift-test consistency
+check. It also ignores refresh anchoring, because the previous run may already
+have used the same tests. Its ROI ranges are in `summary.json` under
+`without_lift_tests`.
 
 Status values are:
 
