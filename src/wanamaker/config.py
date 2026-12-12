@@ -46,6 +46,20 @@ class ChannelConfig(BaseModel):
     adstock_family: Literal["geometric", "weibull"] = "geometric"
 
 
+class SeasonalityConfig(BaseModel):
+    """Yearly cycle and trend in the baseline (FR-3.1). Both are on by default.
+
+    Without them, media is credited with any sales cycle that spend follows.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    fourier_order: int = Field(default=2, ge=0, le=10)
+    """Sine/cosine pairs for the yearly cycle. ``0`` turns it off."""
+    trend: bool = True
+    """Whether to include a linear trend."""
+
+
 class RefreshConfig(BaseModel):
     """Refresh accountability settings (FR-4)."""
 
@@ -144,6 +158,7 @@ class WanamakerConfig(BaseModel):
 
     data: DataConfig
     channels: list[ChannelConfig] = Field(default_factory=list)
+    seasonality: SeasonalityConfig = Field(default_factory=SeasonalityConfig)
     refresh: RefreshConfig = Field(default_factory=RefreshConfig)
     run: RunConfig = Field(default_factory=RunConfig)
     calibration: CalibrationConfig | None = None

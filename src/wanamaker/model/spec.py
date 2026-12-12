@@ -203,8 +203,8 @@ class SeasonalitySpec:
 
     2. **Linear trend** — a linear time index term.  Useful when the target
        series shows a sustained upward or downward trend over the training
-       window.  Disabled by default because trends can be confounded with
-       marketing effects when data are short.
+       window.  Off by default here, but the YAML config turns it on
+       (``wanamaker.config.SeasonalityConfig``).
 
     Reference: standard Bayesian time-series decomposition; see also
     Prophet (Taylor & Letham, 2018) for the Fourier seasonality formulation.

@@ -289,6 +289,15 @@ A few practical notes:
 MMM needs enough variation over enough time. Fewer than 52 weekly observations
 is usually fragile, and fewer than 26 is usually not recommended.
 
+### Seasonal Sales
+
+If your sales rise every December and so does your spend, a model that ignores
+the season credits media for it. Wanamaker includes a yearly cycle and a trend
+by default. Sharp peaks such as Black Friday still need their own control
+column (for example, a `holiday_flag`), because the yearly cycle is smooth.
+With less than about two years of data, the model can struggle to tell the
+season from media that follows the same calendar.
+
 ### Missing Weeks
 
 Every period needs a row. Carryover is computed one row at a time, so if three

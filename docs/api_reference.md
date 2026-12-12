@@ -212,6 +212,7 @@ Unknown fields are rejected.
 |---|---|---|---|
 | `data` | `DataConfig` | required | Input CSV and column mapping. |
 | `channels` | list of `ChannelConfig` | `[]` | Per-channel category and adstock settings. |
+| `seasonality` | `SeasonalityConfig` | `{fourier_order: 2, trend: true}` | Yearly cycle and trend in the baseline. |
 | `refresh` | `RefreshConfig` | `{anchor_strength: medium}` | Refresh accountability settings. |
 | `run` | `RunConfig` | `{seed: 0, runtime_mode: standard, artifact_dir: .wanamaker}` | Reproducibility and artifact settings. |
 | `calibration` | `CalibrationConfig` | `null` | External evidence and priors. |
@@ -309,6 +310,18 @@ Each entry describes one spend column.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `anchor_strength` | `none`, `light`, `medium`, `heavy`, or float | `medium` | Posterior anchoring preset or numeric weight in `[0, 1]`. |
+
+### `seasonality`
+
+On by default. If sales and spend both follow the calendar and the model has no term for it, media
+gets credit for the season.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `fourier_order` | integer, 0 to 10 | `2` | Sine/cosine pairs for the yearly cycle. `0` turns it off. |
+| `trend` | boolean | `true` | Linear trend in the baseline. |
+
+Models built in Python with `ModelSpec` have neither unless you pass a `SeasonalitySpec`.
 
 ### `run`
 
