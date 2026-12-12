@@ -573,14 +573,16 @@ def test_load_posterior_rejects_posterior_from_a_different_graph(tmp_path: objec
 _CARRY_SPEND = [20.0, 0.0, 40.0, 0.0, 10.0, 100.0]
 
 
-def _carryover_posterior(tmp_path: object, *, adstock_family: str = "geometric"):
+def _carryover_posterior(
+    tmp_path: object, *, adstock_family: str = "geometric", freq: str = "W-MON"
+):
     from pathlib import Path
 
     import arviz as az
 
     from wanamaker.engine.pymc import PyMCEngine
 
-    weeks = pd.date_range("2024-01-01", periods=len(_CARRY_SPEND), freq="W-MON")
+    weeks = pd.date_range("2024-01-01", periods=len(_CARRY_SPEND), freq=freq)
     # Target values only set prior scales here; predictions come from the
     # fixed posterior values below.
     revenue = 1000.0 + 10.0 * np.arange(len(_CARRY_SPEND))
@@ -649,6 +651,27 @@ def test_forecast_carries_adstock_from_fitted_history(tmp_path: object) -> None:
     # Undated plans continue straight after the fitted data.
     undated = engine.posterior_predictive(posterior, pd.DataFrame({"tv": [0.0, 0.0]}), seed=1)
     np.testing.assert_allclose(undated.mean, forecast.mean, rtol=1e-9)
+
+
+def test_monthly_forecast_carries_adstock_from_fitted_history(tmp_path: object) -> None:
+    """The worked example with monthly rows: carryover decays once per month.
+
+    A plan for the very next month gets 177/337 and 177/497, as in the weekly
+    case. A plan three months later has two empty months first: 177/817.
+    """
+    _require_engine_tests()
+    engine, posterior, months = _carryover_posterior(tmp_path, freq="MS")
+    following = pd.date_range(months[-1], periods=4, freq="MS")[1:]
+
+    plan = pd.DataFrame({"week": following[:2], "tv": 0.0})
+    forecast = engine.posterior_predictive(posterior, plan, seed=1)
+    np.testing.assert_allclose(
+        forecast.mean, [1000.0 + 300.0 * 177 / 337, 1000.0 + 300.0 * 177 / 497], rtol=1e-6
+    )
+
+    gap_plan = pd.DataFrame({"week": [following[2]], "tv": [0.0]})
+    gap = engine.posterior_predictive(posterior, gap_plan, seed=1)
+    np.testing.assert_allclose(gap.mean, [1000.0 + 300.0 * 177 / 817], rtol=1e-6)
 
 
 def test_weibull_forecast_carries_adstock_from_fitted_history(tmp_path: object) -> None:

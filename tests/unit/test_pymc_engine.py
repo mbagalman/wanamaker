@@ -26,6 +26,7 @@ from wanamaker.engine.pymc import (
     _build_time_features,
     _coefficient_prior,
     _control_coefficient_prior,
+    _forecast_history_layout,
     _forecast_time_weeks,
     _holdout_mask,
     _is_spend_invariant,
@@ -466,6 +467,55 @@ class TestSeasonalityAndHoldoutHelpers:
         undated = pd.DataFrame({"tv": [1.0, 2.0]})
         assert _forecast_time_weeks(raw, dated).tolist() == pytest.approx([3.0, 4.0])
         assert _forecast_time_weeks(raw, undated).tolist() == pytest.approx([3.0, 4.0])
+
+    @pytest.mark.parametrize(
+        ("freq", "n_fitted", "periods_later", "expected_gap"),
+        [
+            ("W-MON", 24, 1, 0),
+            ("W-MON", 24, 3, 2),
+            ("MS", 24, 1, 0),
+            ("MS", 24, 3, 2),
+            ("MS", 25, 1, 0),  # fitted through January, plan starts 1 February
+            ("MS", 26, 1, 0),  # fitted through February (28 days), plan starts 1 March
+            ("MS", 24, 36, 35),  # 36 months / 31 days would round to 35 and lose one
+            ("D", 24, 8, 7),
+        ],
+    )
+    def test_gap_before_a_plan_is_counted_in_fitted_periods(
+        self, freq: str, n_fitted: int, periods_later: int, expected_gap: int
+    ) -> None:
+        # Adstock decays once per row. Counting the gap in weeks put three
+        # empty rows between monthly data and the very next month.
+        dates = pd.date_range("2024-01-01", periods=n_fitted + periods_later, freq=freq)
+        raw = PyMCRawPosterior(
+            idata=None,
+            model=None,
+            model_spec=SimpleNamespace(),
+            date_column="week",
+            target_column="revenue",
+            period_labels=[str(d.date()) for d in dates[:n_fitted]],
+            train_start_timestamp=dates[0],
+            n_train_periods=n_fitted,
+        )
+        plan = pd.DataFrame({"week": [str(dates[-1].date())]})
+        assert _forecast_history_layout(raw, plan) == (n_fitted, expected_gap)
+
+    def test_undated_monthly_forecast_advances_a_month_per_row(self) -> None:
+        # 2023 has 365 days, so twelve undated rows after it cover one year.
+        dates = pd.date_range("2023-01-01", periods=13, freq="MS")
+        raw = PyMCRawPosterior(
+            idata=None,
+            model=None,
+            model_spec=SimpleNamespace(),
+            date_column="week",
+            target_column="revenue",
+            period_labels=[str(d.date()) for d in dates],
+            train_start_timestamp=dates[0],
+            n_train_periods=13,
+        )
+        weeks = _forecast_time_weeks(raw, pd.DataFrame({"tv": [1.0] * 12}))
+        assert weeks[0] == pytest.approx((365 + 365 / 12) / 7)
+        assert weeks[-1] == pytest.approx(2 * 365 / 7)
 
     def test_undated_forecast_without_dates_continues_after_last_row(self) -> None:
         raw = PyMCRawPosterior(
