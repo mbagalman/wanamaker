@@ -88,6 +88,37 @@ def expected_interval(dates: pd.Series) -> pd.Timedelta | None:
     return cadence
 
 
+def average_interval(dates: pd.Series) -> pd.Timedelta | None:
+    """Return the average length of a regular period, for counting periods.
+
+    The most common interval suits gap checks, but months vary: 36 months
+    divided by 31 days is 35.4, one month short after rounding. This averages
+    the intervals that fit the cadence (within ``GAP_TOLERANCE`` of the most
+    common one), so skipped periods don't stretch it. Regular weekly data
+    gives exactly seven days.
+
+    Args:
+        dates: Parsed dates, in any order; duplicates and NaT are ignored.
+
+    Returns:
+        The average interval, or ``None`` with fewer than two distinct dates.
+
+    Examples:
+        >>> months = pd.Series(pd.date_range("2023-01-01", periods=13, freq="MS"))
+        >>> round(average_interval(months) / pd.Timedelta(days=1), 2)
+        30.42
+    """
+    expected = expected_interval(dates)
+    if expected is None:
+        return None
+    intervals = pd.Series(dates.dropna().drop_duplicates()).sort_values().diff().dropna()
+    regular = intervals[
+        (intervals >= expected / GAP_TOLERANCE) & (intervals <= expected * GAP_TOLERANCE)
+    ]
+    average = pd.Timedelta(regular.mean())
+    return average
+
+
 def find_date_gaps(
     dates: pd.Series,
     interval: pd.Timedelta | None = None,

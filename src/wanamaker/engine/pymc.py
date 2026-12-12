@@ -22,6 +22,7 @@ import pandas as pd
 from numpy.typing import NDArray
 
 from wanamaker.data.dates import (
+    average_interval,
     describe_gaps,
     expected_interval,
     find_close_dates,
@@ -280,7 +281,7 @@ class PyMCEngine:
         applied, and predictions are returned for the plan rows only. A
         dated plan that starts inside the fitted window continues from the
         fitted rows dated before its first period. A plan that starts after
-        a gap assumes no spend in the unseen weeks between the end of the
+        a gap assumes no spend in the unseen periods between the end of the
         fitted data and the plan.
 
         Args:
@@ -1394,18 +1395,33 @@ def _forecast_time_weeks(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> NDArr
                 )
             except (ValueError, TypeError):
                 continue
-    start = _last_fitted_week(raw) + 1.0
-    return np.asarray(start + np.arange(n_new, dtype=np.float64), dtype=np.float64)
+    weeks_per_period = _fitted_period(raw) / pd.Timedelta(days=7)
+    periods_ahead = np.arange(1, n_new + 1, dtype=np.float64)
+    return np.asarray(_last_fitted_week(raw) + weeks_per_period * periods_ahead, dtype=np.float64)
+
+
+def _fitted_period(raw: PyMCRawPosterior) -> pd.Timedelta:
+    """Average length of one fitted row's period.
+
+    A week when there are no usable dates: the fitted time grid then counts
+    one week per row (``_training_time_grid``).
+    """
+    if raw.train_start_timestamp is None or not raw.period_labels:
+        return pd.Timedelta(days=7)
+    fitted = parse_dates(raw.period_labels)
+    period = average_interval(fitted) if fitted is not None else None
+    return pd.Timedelta(days=7) if period is None else period
 
 
 def _forecast_history_layout(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> tuple[int, int]:
-    """Return ``(n_prefix, n_gap)``: fitted rows and empty weeks that precede a plan.
+    """Return ``(n_prefix, n_gap)``: fitted rows and empty periods that precede a plan.
 
     ``n_prefix`` counts the fitted rows dated before the plan's first period
     (all fitted rows when the plan has no usable dates). ``n_gap`` counts
-    the whole weeks between the last fitted period and the plan's first
-    period when the plan starts after the fitted window; those weeks are
-    given zero spend.
+    the whole periods between the last fitted period and the plan's first
+    period when the plan starts after the fitted window; those periods are
+    given zero spend. Adstock decays once per row, so they are counted at the
+    fitted data's cadence (months for monthly data), not in weeks.
     """
     n_fitted = raw.n_train_periods or int(raw.idata.posterior.sizes.get(_TIME_COORD_NAME, 0))
     date_candidates = [c for c in (raw.date_column, "period") if c and c in new_data.columns]
@@ -1423,8 +1439,8 @@ def _forecast_history_layout(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> t
         n_prefix = int(np.sum(fitted_dates < plan_start))
         if n_prefix < len(fitted_dates):
             return n_prefix, 0
-        weeks_after = (plan_start - fitted_dates[-1]) / pd.Timedelta(days=7)
-        return n_prefix, max(int(round(weeks_after)) - 1, 0)
+        periods_after = (plan_start - fitted_dates[-1]) / _fitted_period(raw)
+        return n_prefix, max(int(round(periods_after)) - 1, 0)
     return n_fitted, 0
 
 
@@ -1445,7 +1461,7 @@ def _last_fitted_week(raw: PyMCRawPosterior) -> float:
 
     The grid's origin is the first training date, which may follow leading
     holdout rows, so the row count alone does not locate the last period.
-    Undated forecast plans continue one week after this value.
+    Undated forecast plans continue one fitted period after this value.
     """
     if raw.train_start_timestamp is not None and raw.period_labels:
         try:

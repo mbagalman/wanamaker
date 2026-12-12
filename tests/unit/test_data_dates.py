@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 
 from wanamaker.data.dates import (
     DateGap,
+    average_interval,
     describe_gaps,
     expected_interval,
     find_close_dates,
@@ -63,6 +65,19 @@ def test_close_dates_accept_matching_cadence_and_month_lengths() -> None:
     assert find_close_dates(weeks, pd.Timedelta(days=7)) == []
     months = pd.Series(pd.date_range("2023-01-01", periods=12, freq="MS"))
     assert find_close_dates(months, pd.Timedelta(days=31)) == []
+
+
+def test_average_interval_is_exact_for_weeks_and_averages_months() -> None:
+    weeks = pd.Series(pd.date_range("2024-01-01", periods=30, freq="7D"))
+    assert average_interval(weeks) == pd.Timedelta(days=7)
+    months = pd.Series(pd.date_range("2023-01-01", periods=13, freq="MS"))
+    assert average_interval(months) / pd.Timedelta(days=1) == pytest.approx(365 / 12)
+    assert average_interval(pd.Series(pd.to_datetime(["2024-01-01"]))) is None
+
+
+def test_average_interval_ignores_skipped_periods() -> None:
+    dates = pd.Series(pd.to_datetime(["2024-01-01", "2024-01-08", "2024-01-15", "2024-03-04"]))
+    assert average_interval(dates) == pd.Timedelta(days=7)
 
 
 def test_describe_gaps_truncates() -> None:
