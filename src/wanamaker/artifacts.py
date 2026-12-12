@@ -369,6 +369,7 @@ def deserialize_summary(json_str: str) -> Any:
     from wanamaker.engine.summary import (
         ChannelContributionSummary,
         ConvergenceSummary,
+        LiftTestWindowSummary,
         ParameterSummary,
         PosteriorSummary,
         PredictiveSummary,
@@ -400,6 +401,11 @@ def deserialize_summary(json_str: str) -> Any:
         in_sample_predictive=in_sample_predictive,
         holdout_predictive=holdout_predictive,
         periods=list(d["periods"]) if d.get("periods") is not None else None,
+        lift_test_windows=(
+            [LiftTestWindowSummary(**w) for w in d["lift_test_windows"]]
+            if d.get("lift_test_windows") is not None
+            else None
+        ),
     )
 
 

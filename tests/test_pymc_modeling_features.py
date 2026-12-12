@@ -15,6 +15,7 @@ Gated behind ``WANAMAKER_RUN_ENGINE_TESTS=1`` so the fast unit lane stays fast.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 
 import numpy as np
@@ -26,6 +27,7 @@ from wanamaker.model.spec import (
     ChannelSpec,
     HoldoutConfig,
     LiftPrior,
+    LiftTestWindow,
     ModelSpec,
     SeasonalitySpec,
 )
@@ -457,6 +459,75 @@ def test_interior_holdout_roi_and_calibration_use_the_full_window() -> None:
     assert summary.observed_spend_max == 400.0
 
 
+def test_dated_lift_tests_calibrate_the_roi_over_their_own_weeks() -> None:
+    """FR-1.3: each dated lift test observes the return on its own weeks' spend.
+
+    Worked example weeks start Mondays from 2024-01-01. Test A runs
+    2024-01-15..2024-01-28, the weeks of 15 and 22 Jan (rows 2 and 3, spend
+    400 + 800); test B runs 2024-02-05..2024-02-18, rows 5 and 6 (spend 200).
+
+    Decay is 0.5, so without test A's spend the adstock left from week 0 is
+    25 and 12.5, contributing 10*25/425 = 10/17 and 10*12.5/412.5 = 10/33.
+    Without test B's spend, 253.125 and 126.5625 are left over from earlier
+    weeks, contributing 810/209 and 810/337. Those amounts are not the
+    tests' doing and come off the modelled contribution:
+    A = (170/33 + 810/113 - 10/17 - 10/33) / 1200
+    B = (1450/273 + 3.6159600997506236 - 810/209 - 810/337) / 200
+    """
+    _require_engine_tests()
+    import arviz as az
+    import pymc as pm
+    import xarray as xr
+
+    from wanamaker.engine.pymc import PyMCEngine, _lift_test_window_summaries, _observed_mask
+
+    roi_a = (170.0 / 33.0 + 810.0 / 113.0 - 10.0 / 17.0 - 10.0 / 33.0) / 1200.0
+    roi_b = (1450.0 / 273.0 + 3.6159600997506236 - 810.0 / 209.0 - 810.0 / 337.0) / 200.0
+    windows = (
+        LiftTestWindow("2024-01-15", "2024-01-28", mean_roi=0.01, sd_roi=0.005),
+        LiftTestWindow("2024-02-05", "2024-02-18", mean_roi=0.04, sd_roi=0.01),
+    )
+    df = _worked_frame()
+    spec = dataclasses.replace(
+        _worked_spec(),
+        lift_test_priors={"tv": LiftPrior(mean_roi=0.02, sd_roi=0.01, windows=windows)},
+    )
+    mask = _observed_mask(df, "week", spec.holdout_config)
+    model, *_ = PyMCEngine()._build_model(pm, spec, df, "revenue", "week", observed_mask=mask)
+
+    assert "lift_test__tv" not in model.named_vars
+    for name, expected, window in (
+        ("lift_test__tv__0", roi_a, windows[0]),
+        ("lift_test__tv__1", roi_b, windows[1]),
+    ):
+        rv = model[name]
+        implied_graph, sigma_graph = rv.owner.op.dist_params(rv.owner)[:2]
+        [implied, sigma] = _evaluate_at_fixed_values(
+            model, [implied_graph, sigma_graph], _WORKED_VALUES
+        )
+        assert float(implied) == pytest.approx(expected, rel=1e-12)
+        assert float(sigma) == pytest.approx(window.sd_roi, rel=1e-12)
+
+    # The summary reports the calibrated quantity itself, from its draws.
+    saved = _evaluate_at_fixed_values(
+        model, [model["lift_window_roi__tv__0"], model["lift_window_roi__tv__1"]], _WORKED_VALUES
+    )
+    posterior = xr.Dataset(
+        {
+            f"lift_window_roi__tv__{i}": (("chain", "draw"), np.full((1, 2), float(value)))
+            for i, value in enumerate(saved)
+        }
+    )
+    rows = _lift_test_window_summaries(posterior, spec, df, "week", az)
+    assert [(r.test_start, r.n_periods, r.spend) for r in rows] == [
+        ("2024-01-15", 2, 1200.0),
+        ("2024-02-05", 2, 200.0),
+    ]
+    assert rows[0].roi_mean == pytest.approx(roi_a, rel=1e-12)
+    assert rows[1].roi_mean == pytest.approx(roi_b, rel=1e-12)
+    assert rows[1].lift_roi_mean == 0.04
+
+
 def test_intercept_only_model_with_holdout_broadcasts_scalar_mean(tmp_path: object) -> None:
     """An empty channel list leaves a scalar mean; it must still index cleanly.
 
@@ -723,3 +794,48 @@ def test_anchored_lognormal_prior_has_exact_mixture_density() -> None:
     np.testing.assert_allclose(logp, expected, rtol=1e-9)
     # The sampler works on log(half_life): both components share PyMC's log transform.
     assert model.rvs_to_transforms[model["half_life"]] is not None
+
+
+@pytest.mark.parametrize("family", ["geometric", "weibull"])
+def test_lift_test_roi_leaves_out_carryover_from_earlier_spend(family: str) -> None:
+    """Spend of 1000 the week before a 100-spend test isn't credited to the test.
+
+    The response is linear in practice (slope 1, EC50 = coefficient = 1e12).
+    With geometric decay 0.5 the test week holds 600 of adstocked spend, 500
+    of it carried over, so the test's ROI is 100/100 = 1, not 600/100 = 6.
+    Both families weight the current week's own spend by 1, so Weibull gives
+    the same answer.
+    """
+    _require_engine_tests()
+    import pymc as pm
+
+    from wanamaker.engine.pymc import PyMCEngine
+
+    df = pd.DataFrame(
+        {
+            "week": pd.date_range("2024-01-01", periods=4, freq="W-MON"),
+            "revenue": [1000.0, 1010.0, 1040.0, 1080.0],
+            "tv": [1000.0, 100.0, 300.0, 0.0],
+        }
+    )
+    window = LiftTestWindow("2024-01-08", "2024-01-14", mean_roi=1.0, sd_roi=0.1)
+    spec = dataclasses.replace(
+        _worked_spec(),
+        channels=[ChannelSpec("tv", "linear_tv", adstock_family=family)],
+        holdout_config=None,
+        lift_test_priors={"tv": LiftPrior(mean_roi=1.0, sd_roi=0.1, windows=(window,))},
+    )
+    model, *_ = PyMCEngine()._build_model(pm, spec, df, "revenue", "week")
+    carryover = (
+        {"channel__tv__half_life": 1.0}
+        if family == "geometric"
+        else {"channel__tv__weibull_shape": 2.0, "channel__tv__weibull_scale": 3.0}
+    )
+    values = {
+        **carryover,
+        "channel__tv__ec50": 1e12,
+        "channel__tv__slope": 1.0,
+        "channel__tv__coefficient": 1e12,
+    }
+    [implied] = _evaluate_at_fixed_values(model, [model["lift_window_roi__tv__0"]], values)
+    assert float(implied) == pytest.approx(1.0, rel=1e-6)

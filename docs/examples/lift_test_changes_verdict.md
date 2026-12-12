@@ -96,13 +96,19 @@ EOF
 ```
 
 The required columns are `channel`, `test_start`, `test_end`,
-`roi_estimate`, `roi_ci_lower`, `roi_ci_upper`. The CI bounds are converted
-into a Gaussian prior on the channel's effect; tighter bounds put more
-weight on the experiment.
+`roi_estimate`, `roi_ci_lower`, `roi_ci_upper`. The test is compared with
+the return the model gives to the spend in the weeks it ran (here,
+September 1 to October 15, 2024), counted within those weeks, and the CI
+bounds set how much weight the experiment gets: tighter bounds pull harder.
+The dates have to fall inside the input data.
+
+Enter the return measured between `test_start` and `test_end` only. A
+readout that also counts sales after the test ended is too high for this
+comparison and would push the channel's ROI up.
 
 If you have multiple tests for the same channel (different geos or different
-time windows), put each on its own row. Wanamaker combines them via
-precision-weighted pooling and reports the total in the Trust Card. This
+time windows), put each on its own row. Each is compared over its own weeks,
+and the Trust Card reports the total number of tests. This
 assumes the tests are *independent* — overlapping market/time/audience
 windows trigger a warning, in which case combine the tests externally or
 widen one interval to absorb the correlation.
@@ -184,10 +190,11 @@ moved:
 2. **Paid-social ROI credible interval** will be tighter, because the
    experiment supplied independent information.
 3. **Trust Card** will now show a `lift_test_consistency` dimension. If
-   the calibrated and uncalibrated estimates were close, it shows
-   **pass**. If they disagree more than the joint uncertainty allows,
-   it shows **weak** and explains what the disagreement implies for
-   downstream decisions.
+   the calibrated model's return for the test weeks sits inside the test's
+   range, it shows **pass**. The model was fitted to the test, so a pass is
+   expected and isn't independent confirmation. If the two ranges don't
+   overlap, it shows **weak**: the history is pulling hard against the
+   experiment, and that needs reconciling before you act.
 
 ## Step 5 — See whether the verdict changes
 

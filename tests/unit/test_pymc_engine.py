@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import sys
+import warnings
 from types import SimpleNamespace
 
 import numpy as np
@@ -30,6 +31,7 @@ from wanamaker.engine.pymc import (
     _forecast_time_weeks,
     _holdout_mask,
     _is_spend_invariant,
+    _lift_window_mask,
     _resolve_channel_priors,
     _safe_target_std,
     _training_time_grid,
@@ -43,6 +45,7 @@ from wanamaker.model.spec import (
     ChannelSpec,
     HoldoutConfig,
     LiftPrior,
+    LiftTestWindow,
     ModelSpec,
     SeasonalitySpec,
 )
@@ -387,7 +390,66 @@ class TestChannelPriorsAndAdstockHelpers:
                 "search": [0.0, 0.0, 40.0],
             }
         )
-        _validate_lift_test_spend(spec, data)  # does not raise
+        _validate_lift_test_spend(spec, data, "week")  # does not raise
+
+
+def _windowed_spec(start: str, end: str) -> ModelSpec:
+    window = LiftTestWindow(test_start=start, test_end=end, mean_roi=2.0, sd_roi=0.2)
+    return ModelSpec(
+        channels=[ChannelSpec(name="search", category="paid_search")],
+        target_column="revenue",
+        date_column="week",
+        lift_test_priors={"search": LiftPrior(mean_roi=2.0, sd_roi=0.2, windows=(window,))},
+    )
+
+
+def _weekly_frame(spend: list[float]) -> pd.DataFrame:
+    weeks = pd.date_range("2024-01-01", periods=len(spend), freq="W-MON")
+    return pd.DataFrame({"week": weeks, "revenue": [100.0] * len(spend), "search": spend})
+
+
+class TestLiftTestWindows:
+    def test_mask_selects_weeks_that_overlap_the_test(self) -> None:
+        # Monday-dated weeks; Wed 3 Jan to Tue 16 Jan touches the weeks of
+        # 1, 8 and 15 Jan, not 22 Jan.
+        data = _weekly_frame([1.0] * 5)
+        window = LiftTestWindow("2024-01-03", "2024-01-16", 2.0, 0.2)
+        assert _lift_window_mask(data, "week", window).tolist() == [
+            True,
+            True,
+            True,
+            False,
+            False,
+        ]
+
+    def test_mask_follows_row_dates_not_row_order(self) -> None:
+        data = _weekly_frame([1.0] * 4).iloc[[2, 0, 3, 1]].reset_index(drop=True)
+        window = LiftTestWindow("2024-01-08", "2024-01-14", 2.0, 0.2)
+        selected = data.loc[_lift_window_mask(data, "week", window), "week"]
+        assert [str(d.date()) for d in selected] == ["2024-01-08"]
+
+    def test_test_outside_the_data_raises(self) -> None:
+        spec = _windowed_spec("2023-06-01", "2023-06-30")
+        with pytest.raises(ValueError, match="doesn't overlap the input data"):
+            _validate_lift_test_spend(spec, _weekly_frame([10.0] * 4), "week")
+
+    def test_zero_spend_during_the_test_raises(self) -> None:
+        # Spend exists elsewhere, but not in the test's weeks.
+        spec = _windowed_spec("2024-01-08", "2024-01-21")
+        data = _weekly_frame([10.0, 0.0, 0.0, 10.0])
+        with pytest.raises(ValueError, match="zero spend in the input data for those dates"):
+            _validate_lift_test_spend(spec, data, "week")
+
+    def test_partial_overlap_warns(self) -> None:
+        spec = _windowed_spec("2024-01-15", "2024-02-11")  # data ends week of 22 Jan
+        with pytest.warns(UserWarning, match="overlapping periods only"):
+            _validate_lift_test_spend(spec, _weekly_frame([10.0] * 4), "week")
+
+    def test_test_inside_the_data_is_quiet(self) -> None:
+        spec = _windowed_spec("2024-01-08", "2024-01-21")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _validate_lift_test_spend(spec, _weekly_frame([10.0] * 4), "week")
 
 
 class TestSpendInvariantDetection:

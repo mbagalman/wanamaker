@@ -16,11 +16,13 @@ from __future__ import annotations
 
 import math
 
+import pandas as pd
+
 from wanamaker.config import WanamakerConfig
 from wanamaker.data.io import load_lift_test_csv
 from wanamaker.data.taxonomy import DEFAULT_CHANNEL_CATEGORIES
 from wanamaker.model.priors import default_priors_for_category
-from wanamaker.model.spec import ChannelSpec, LiftPrior, ModelSpec
+from wanamaker.model.spec import ChannelSpec, LiftPrior, LiftTestWindow, ModelSpec
 
 _NORMAL_95_Z = 1.959963984540054
 
@@ -107,10 +109,12 @@ def _load_lift_test_priors(cfg: WanamakerConfig) -> dict[str, LiftPrior]:
     priors: dict[str, LiftPrior] = {}
     for channel, group in lift_tests.groupby("channel"):
         per_test_priors: list[LiftPrior] = []
-        for ci_upper, ci_lower, estimate in zip(
+        for ci_upper, ci_lower, estimate, test_start, test_end in zip(
             group["roi_ci_upper"].astype(float),
             group["roi_ci_lower"].astype(float),
             group["roi_estimate"].astype(float),
+            pd.to_datetime(group["test_start"]),
+            pd.to_datetime(group["test_end"]),
             strict=True,
         ):
             interval_width = float(ci_upper) - float(ci_lower)
@@ -124,6 +128,14 @@ def _load_lift_test_priors(cfg: WanamakerConfig) -> dict[str, LiftPrior]:
                     mean_roi=float(estimate),
                     sd_roi=sd_roi,
                     confidence=0.95,
+                    windows=(
+                        LiftTestWindow(
+                            test_start=str(test_start.date()),
+                            test_end=str(test_end.date()),
+                            mean_roi=float(estimate),
+                            sd_roi=sd_roi,
+                        ),
+                    ),
                 )
             )
         priors[str(channel)] = pool_lift_priors(per_test_priors)
@@ -163,6 +175,7 @@ def pool_lift_priors(priors: list[LiftPrior]) -> LiftPrior:
             sd_roi=original.sd_roi,
             confidence=original.confidence,
             n_tests=max(original.n_tests, 1),
+            windows=original.windows,
         )
 
     precisions = [1.0 / (p.sd_roi * p.sd_roi) for p in priors]
@@ -179,4 +192,5 @@ def pool_lift_priors(priors: list[LiftPrior]) -> LiftPrior:
         sd_roi=pooled_sd,
         confidence=confidence,
         n_tests=sum(p.n_tests for p in priors),
+        windows=tuple(window for p in priors for window in p.windows),
     )

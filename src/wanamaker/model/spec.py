@@ -79,14 +79,49 @@ class ChannelSpec:
 
 
 @dataclass(frozen=True)
-class LiftPrior:
-    """Informative ROI calibration constraint derived from a lift test result.
+class LiftTestWindow:
+    """One lift test's result and the dates it ran (FR-1.3).
 
-    When a channel has a lift test, the measured incremental ROI calibrates
-    the model-implied channel ROI (``sum(contribution) / sum(spend)``) via a
-    Gaussian observation centred at ``mean_roi`` with standard deviation
-    ``sd_roi``. Adstock and saturation parameters continue to use their
-    configured priors.
+    The engine calibrates against the return on the spend in the periods that
+    overlap ``[test_start, test_end]``, counted within those periods: the
+    modelled contribution there, minus what it would have been without that
+    spend, divided by that spend. Carryover from earlier spend is therefore
+    left out, and so is any effect after ``test_end``. With long carryover
+    this is well below the channel's ROI over the whole history.
+
+    Attributes:
+        test_start: First day of the test, ``YYYY-MM-DD``.
+        test_end: Last day of the test (inclusive), ``YYYY-MM-DD``.
+        mean_roi: The test's ROI estimate, counting only the effect measured
+            from ``test_start`` to ``test_end``.
+        sd_roi: Standard deviation of that estimate. Must be positive.
+    """
+
+    test_start: str
+    test_end: str
+    mean_roi: float
+    sd_roi: float
+
+    def __post_init__(self) -> None:
+        """Validate the window and its uncertainty."""
+        if not math.isfinite(self.sd_roi) or self.sd_roi <= 0.0:
+            raise ValueError(f"sd_roi must be strictly positive; got {self.sd_roi!r}")
+        if self.test_end < self.test_start:
+            raise ValueError(f"test_end {self.test_end!r} is before test_start {self.test_start!r}")
+
+
+@dataclass(frozen=True)
+class LiftPrior:
+    """Informative ROI calibration constraint derived from lift test results.
+
+    Each test in ``windows`` adds a Gaussian observation of the model's
+    return on spend during that test (see ``LiftTestWindow``), centred at the
+    test's estimate with the test's standard deviation. ``mean_roi`` and ``sd_roi`` are the
+    precision-weighted pool of those tests, kept for summaries; the
+    calibration itself uses each window separately. A prior with no
+    ``windows`` (built directly through the Python API) calibrates the
+    ROI over the full input window instead. Adstock and saturation
+    parameters continue to use their configured priors.
 
     Reference: FR-1.3, FR-3.3 — lift-test calibration.
 
@@ -104,12 +139,15 @@ class LiftPrior:
             tests for the same channel are pooled (#78), this records
             how many rows the precision-weighted pool consumed so the
             Trust Card calibration message can report the right total.
+        windows: The individual tests and their dates, one per lift-test
+            row. Empty for priors without test dates.
     """
 
     mean_roi: float
     sd_roi: float
     confidence: float = 0.95
     n_tests: int = 1
+    windows: tuple[LiftTestWindow, ...] = ()
 
     def __post_init__(self) -> None:
         """Validate lift-prior uncertainty."""

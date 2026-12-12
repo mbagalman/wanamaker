@@ -233,7 +233,13 @@ For `calibration.lift_tests.path` (or legacy `lift_test_csv`), Wanamaker support
 - **Outcome Schema:** `incremental_outcome`, `incremental_spend`, `ci_lower_outcome`, and `ci_upper_outcome`. Wanamaker calculates ROI internally as outcome / spend.
 - **Legacy Schema:** Legacy lift fields `lift_estimate`, `ci_lower`, and `ci_upper`. Supported with a deprecation warning.
 
-**Multiple tests per channel.** A channel may appear on more than one row. Wanamaker treats those rows as independent ROI estimates and combines them via precision-weighted (inverse-variance) pooling:
+**Test dates matter.** Each row is compared with the return the model gives to the spend in the weeks the test ran (the rows whose periods overlap `[test_start, test_end]`), counted within those weeks: the modeled contribution there, minus what it would have been without that spend, divided by that spend. Carryover from spend before the test is left out, because the test didn't cause it. Each row's date is read as the first day of its period.
+
+**Enter the return measured between `test_start` and `test_end`.** If your readout also counts sales after the test ended (a cooldown or post-test period), don't use that number: compared with the in-test effect it is too high, and it would push the channel's ROI up. For a channel with long carryover, the in-test return is normally well below the channel's full ROI; a 4-week test on a channel with a 6-week half-life sees only about a quarter of it. The model accounts for that, so don't scale the number up yourself.
+
+This is an average return on the channel's spend during the test, not the marginal return of the test's extra spend. When the channel is saturating, the marginal return is lower. A test that doesn't overlap the input data, or that covers weeks with zero spend for its channel, stops the fit with an error; a test that only partly overlaps is used over the overlap, with a warning. The Trust Card's lift-test check makes the same comparison.
+
+**Multiple tests per channel.** A channel may appear on more than one row. Each row becomes its own calibration term over its own weeks. When rows share the same weeks, that is equivalent to precision-weighted (inverse-variance) pooling, which is also the summary Wanamaker reports for the channel:
 
 - `precision_i = 1 / σ_i²` for each row's standard deviation `σ_i = (CI_upper − CI_lower) / (2 × 1.96)`.
 - `μ_pooled = Σ(μ_i × precision_i) / Σ precision_i`
