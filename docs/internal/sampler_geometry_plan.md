@@ -1,7 +1,7 @@
 # Plan: reparameterizing the model so NUTS takes fewer steps
 
-Status: Stage 1 and Stage 2 approved for scratch testing (2026-12-11). Written after the adstock
-speedup (PR #131); this work is based on that branch.
+Status: closed. Both stages were tested and neither was adopted (2026-12-12); see Results. Written
+after the adstock speedup (PR #131); the work was based on that branch.
 
 ## Problem
 
@@ -132,12 +132,12 @@ benchmarks without worse convergence or recovery.
 
 ## Results (2026-12-12)
 
-**Recommendation: adopt neither stage.** Stage 1 is exact but misses the 30% bar. Stage 2 is
-faster, but its ROI recovery is worse on every benchmark. The adoption decision is open.
+**Decision: neither stage is adopted.** Stage 1 is exact but misses the 30% bar. Stage 2 is
+faster, but its ROI recovery is worse on every benchmark. The code stays unmerged.
 
 Code: Stage 1 is commit `db7cf78` on `perf/sampler-geometry`. Stage 2 is commit `47b1881` on
-`perf/normalized-ec50`, stacked on Stage 1. The baseline is the #131 head, `d0ef29e`. Each pair of
-figures below is seed 1 / seed 2.
+`perf/normalized-ec50` (a local branch, not pushed), stacked on Stage 1. The baseline is the #131
+head, `d0ef29e`. Each pair of figures below is seed 1 / seed 2.
 
 ### Total gradient steps
 
