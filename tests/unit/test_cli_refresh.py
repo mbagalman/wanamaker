@@ -540,6 +540,44 @@ class TestAnchorStrengthResolution:
         assert anchor_priors["channel.search.coefficient"].mean == pytest.approx(2.0)
         assert anchor_priors["channel.search.coefficient"].sd == pytest.approx(0.4)
 
+    def test_anchor_strength_changes_fingerprint_and_is_recorded(
+        self, tmp_path: Path, fake_engine_fit
+    ) -> None:
+        # Same data, config and seed; only --anchor-strength differs. The
+        # fitted model differs, so the fingerprints must too.
+        cfg = self._setup(tmp_path)
+        fake_engine_fit(_current_summary_within_ci())
+        prev_run_id = "00000000_20260101T000000Z"
+        runs_dir = tmp_path / ".wanamaker" / "runs"
+
+        from wanamaker.cli import app
+
+        manifests = {}
+        for strength in ("light", "heavy"):
+            before = {p.name for p in runs_dir.iterdir()}
+            result = runner.invoke(
+                app,
+                [
+                    "refresh",
+                    "--config",
+                    str(cfg),
+                    "--previous-run-id",
+                    prev_run_id,
+                    "--anchor-strength",
+                    strength,
+                ],
+            )
+            assert result.exit_code == 0, result.output
+            (new_run,) = [p for p in runs_dir.iterdir() if p.name not in before]
+            manifests[strength] = json.loads((new_run / "manifest.json").read_text())
+
+        assert manifests["light"]["run_fingerprint"] != manifests["heavy"]["run_fingerprint"]
+        for strength, weight in (("light", 0.2), ("heavy", 0.5)):
+            anchoring = manifests[strength]["anchoring"]
+            assert anchoring["previous_run_id"] == prev_run_id
+            assert anchoring["weight"] == pytest.approx(weight)
+            assert len(anchoring["anchor_priors_digest"]) == 64
+
 
 class TestRefreshReadinessAndExplicitPreviousRun:
     def test_refresh_blocks_on_not_recommended_data(self, tmp_path: Path, fake_engine_fit) -> None:

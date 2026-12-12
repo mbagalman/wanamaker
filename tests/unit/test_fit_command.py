@@ -12,12 +12,14 @@ unless the engine extra is installed.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
 import pytest
 
 from wanamaker.artifacts import (
+    hash_anchor_priors,
     hash_config,
     make_run_fingerprint,
     run_paths,
@@ -32,7 +34,7 @@ from wanamaker.engine.summary import (
     PosteriorSummary,
 )
 from wanamaker.model.builder import build_model_spec
-from wanamaker.model.spec import ModelSpec
+from wanamaker.model.spec import AnchoredPrior, ModelSpec
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -189,6 +191,47 @@ class TestRunFingerprint:
 
     def test_different_data_hash_different_fingerprint(self) -> None:
         assert self._fp(data_hash="abc") != self._fp(data_hash="xyz")
+
+    def test_anchor_digest_changes_fingerprint(self) -> None:
+        base = dict(
+            data_hash="abc",
+            config_hash="def",
+            package_version="0.0.0",
+            engine_name="pymc",
+            engine_version="5.0.0",
+            seed=0,
+        )
+        plain = make_run_fingerprint(**base)
+        # A plain fit (no digest) keeps the fingerprint it always had.
+        assert make_run_fingerprint(**base, anchor_digest=None) == plain
+        a = make_run_fingerprint(**base, anchor_digest="a" * 64)
+        b = make_run_fingerprint(**base, anchor_digest="b" * 64)
+        assert len({plain, a, b}) == 3
+
+    def test_lift_test_hash_changes_fingerprint(self) -> None:
+        base = dict(
+            data_hash="abc",
+            config_hash="def",
+            package_version="0.0.0",
+            engine_name="pymc",
+            engine_version="5.0.0",
+            seed=0,
+        )
+        plain = make_run_fingerprint(**base)
+        assert make_run_fingerprint(**base, lift_test_hash=None) == plain
+        one = make_run_fingerprint(**base, lift_test_hash="1" * 64)
+        two = make_run_fingerprint(**base, lift_test_hash="2" * 64)
+        assert len({plain, one, two}) == 3
+
+    def test_hash_anchor_priors_is_deterministic_and_weight_sensitive(self) -> None:
+        light = {
+            "channel.search.coefficient": AnchoredPrior(mean=2.0, sd=0.4, weight=0.2),
+            "channel.search.half_life": AnchoredPrior(mean=1.5, sd=0.3, weight=0.2),
+        }
+        reordered = dict(reversed(list(light.items())))
+        heavy = {k: dataclasses.replace(v, weight=0.5) for k, v in light.items()}
+        assert hash_anchor_priors(light) == hash_anchor_priors(reordered)
+        assert hash_anchor_priors(light) != hash_anchor_priors(heavy)
 
     def test_fingerprint_is_32_hex_chars(self) -> None:
         fp = self._fp()

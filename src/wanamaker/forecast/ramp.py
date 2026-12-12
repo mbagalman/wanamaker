@@ -48,6 +48,7 @@ References:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -552,6 +553,11 @@ def _fractional_kelly(
     the clamp the ``f <= fractional_kelly`` gate becomes decorative; with
     it the gate stays on the same scale as the candidate ramp fractions.
 
+    Degenerate draws: when every draw has the same return the variance is
+    zero, and the clamped value is the limit as variance goes to zero, which
+    is ``1`` for a positive return and ``0`` otherwise. Fewer than two draws
+    give no variance estimate and return ``0``.
+
     The multiplier (``0.5 / 0.25 / 0.10`` for clean / moderate / weak Trust
     Cards) is "fractional Kelly" in the sense of MacLean, Ziemba & Blazenko
     (1992): scaling Kelly down trades long-run growth rate for
@@ -569,10 +575,15 @@ def _fractional_kelly(
     """
     safe_baseline = np.maximum(baseline_outcome_s, 1.0)
     r_s = delta_full_s / safe_baseline
-    var_r = float(np.var(r_s, ddof=1))
-    if var_r <= 0.0:
+    if r_s.size < 2:
+        # No variance estimate from fewer than two draws: don't size the move.
         return 0.0
-    raw = float(np.mean(r_s) / var_r)
+    mean_r = float(np.mean(r_s))
+    var_r = float(np.var(r_s, ddof=1))
+    # When every draw agrees (var == 0), use the limit of mean / var as
+    # var -> 0, so the answer is continuous with nearly-constant draws: a
+    # positive return goes to +inf (clamped to 1), anything else to 0.
+    raw = mean_r / var_r if var_r > 0.0 else (math.inf if mean_r > 0.0 else 0.0)
     clamped = max(0.0, min(1.0, raw))
     multiplier = override if override is not None else _kelly_multiplier(trust_card)
     return clamped * multiplier

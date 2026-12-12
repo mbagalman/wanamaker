@@ -42,6 +42,7 @@ from wanamaker.forecast.ramp import (
     RampCandidate,
     RampRecommendation,
     RiskTolerance,
+    _fractional_kelly,
     recommend_ramp,
 )
 from wanamaker.trust_card.card import TrustCard, TrustDimension, TrustStatus
@@ -496,6 +497,23 @@ class TestKellyClamp:
         # fractional_kelly is at most 0.5.
         for candidate in rec.candidates:
             assert 0.0 <= candidate.fractional_kelly <= 0.5 + 1e-9
+
+    def test_zero_variance_positive_return_matches_near_zero_variance(self) -> None:
+        # Worked example from review 2026-12-11: returns of 10% and 10% used
+        # to get 0, while 10% and 10.000001% got the full clamped 1 x 0.5.
+        baseline = np.array([100.0, 100.0])
+        constant = _fractional_kelly(np.array([10.0, 10.0]), baseline, None)
+        nearly = _fractional_kelly(np.array([10.0, 10.000001]), baseline, None)
+        assert constant == pytest.approx(0.5)
+        assert nearly == pytest.approx(0.5)
+
+    @pytest.mark.parametrize("delta", [0.0, -10.0])
+    def test_zero_variance_non_positive_return_is_zero(self, delta: float) -> None:
+        baseline = np.array([100.0, 100.0])
+        assert _fractional_kelly(np.array([delta, delta]), baseline, None) == 0.0
+
+    def test_single_draw_is_zero(self) -> None:
+        assert _fractional_kelly(np.array([10.0]), np.array([100.0]), None) == 0.0
 
     def test_no_signal_yields_kelly_at_or_near_zero(self) -> None:
         # When delta is dominated by noise, the Kelly numerator is
