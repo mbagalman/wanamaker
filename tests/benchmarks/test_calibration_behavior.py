@@ -18,7 +18,8 @@ fast unit-test CI tier does not run them. CI runs this file on pushes to
 
 Runtime budget: each fit uses ``runtime_mode="quick"`` on the small
 ``lift_test_calibration`` benchmark dataset (80 weeks, 3 channels). On
-a modern laptop a fit completes in ~30–90 seconds. The tests share
+a modern laptop a fit completes in ~30–90 seconds, and a fit with a lift
+test samples twice (with and without it). The tests share
 five module-scoped fits across all assertions to keep total runtime
 bounded.
 """
@@ -271,25 +272,21 @@ def test_trust_card_passes_when_lift_test_agrees_with_data(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Known gap: the Trust Card compares a lift test with the fit that was calibrated "
-        "to it, so a precise test always agrees with itself."
-    ),
-)
 def test_trust_card_weak_when_lift_test_contradicts_the_model(
     baseline_fit,
     calibrated_at_contradiction,
 ) -> None:
     """A precise lift-test far outside what the model finds without it
-    should make ``lift_test_consistency`` weak."""
+    should make ``lift_test_consistency`` weak, even though the calibrated
+    fit follows the test closely."""
     from wanamaker.trust_card.card import TrustStatus
     from wanamaker.trust_card.compute import build_trust_card
 
     _, _, uncalibrated_high = _paid_search_roi(baseline_fit)
     if uncalibrated_high >= _CONTRADICTING_ROI / 2:
         pytest.fail("the 8.0 lift test no longer contradicts the uncalibrated model")
+    calibrated_mean, _, _ = _paid_search_roi(calibrated_at_contradiction)
+    assert calibrated_mean == pytest.approx(_CONTRADICTING_ROI, abs=0.2)
 
     lift_priors = _lift_prior(mean_roi=_CONTRADICTING_ROI, sd_roi=0.05)
     card = build_trust_card(calibrated_at_contradiction.summary, lift_test_priors=lift_priors)

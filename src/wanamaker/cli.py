@@ -333,6 +333,7 @@ def fit(
     # 7. Fit the model
     # ------------------------------------------------------------------
     typer.echo("Fitting model…")
+    _echo_second_fit(model_spec)
     result = engine.fit(
         model_spec=model_spec,
         data=data,
@@ -1599,6 +1600,7 @@ def refresh(
     # 7. Re-fit the model with anchored priors
     # ------------------------------------------------------------------
     typer.echo("Re-fitting model with anchored priors…")
+    _echo_second_fit(model_spec)
     result = engine.fit(
         model_spec=model_spec,
         data=data,
@@ -2840,6 +2842,15 @@ def _ramp_advisor_handoff(
             return "A controlled test would most reduce the binding gate for this recommendation."
         channel = max(contributions, key=lambda c: c.mean_contribution).channel
     return f"A test on `{channel}` would most reduce the binding gate."
+
+
+def _echo_second_fit(model_spec: Any) -> None:
+    """Tell the user why a run with lift tests samples twice."""
+    if getattr(model_spec, "lift_test_priors", None):
+        typer.echo(
+            "  Lift tests supplied: the model is fitted twice, with and without them, to check "
+            "for conflicts. This takes about twice as long."
+        )
 
 
 def _load_lift_priors_if_any(cfg: Any) -> Any:

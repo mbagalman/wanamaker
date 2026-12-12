@@ -33,6 +33,7 @@ from wanamaker.engine.base import FitResult, Posterior
 from wanamaker.engine.summary import (
     ChannelContributionSummary,
     ConvergenceSummary,
+    FitWithoutLiftTests,
     LiftTestWindowSummary,
     ParameterSummary,
     PosteriorSummary,
@@ -141,6 +142,11 @@ class PyMCEngine:
     ) -> FitResult:
         """Fit ``model_spec`` to ``data`` with PyMC.
 
+        When the spec has lift tests, the model is fitted a second time
+        without them, so the Trust Card can tell whether the tests and the
+        rest of the model conflict (``summary.without_lift_tests``). That
+        roughly doubles the runtime and doesn't affect any other result.
+
         Args:
             model_spec: Engine-neutral model specification.
             data: Input data frame containing target, channel, and control columns.
@@ -247,6 +253,15 @@ class PyMCEngine:
             summary,
             in_sample_predictive=dataclasses.replace(window, draws=None),
             holdout_predictive=holdout_predictive,
+            without_lift_tests=self._fit_without_lift_tests(
+                model_spec,
+                data,
+                target_column,
+                date_column,
+                observed_mask=observed_mask,
+                settings=settings,
+                seed=derive_seed(seed, "without_lift_tests"),
+            ),
         )
         diagnostics = {
             "engine": self.name,
@@ -258,6 +273,60 @@ class PyMCEngine:
             "convergence": summary.convergence,
         }
         return FitResult(posterior=Posterior(raw=raw), summary=summary, diagnostics=diagnostics)
+
+    def _fit_without_lift_tests(
+        self,
+        model_spec: Any,
+        data: pd.DataFrame,
+        target_column: str,
+        date_column: str | None,
+        *,
+        observed_mask: NDArray[np.bool_],
+        settings: RuntimeSettings,
+        seed: int,
+    ) -> FitWithoutLiftTests | None:
+        """Fit the model without its lift tests, or return ``None`` if it has none.
+
+        A lift test can only be checked against a posterior that hasn't
+        already used it. The check is a simple interval version of a
+        prior-data conflict check, with the test as the new data (Box 1980;
+        Evans & Moshonov 2006, "Checking for prior-data conflict").
+        """
+        if not getattr(model_spec, "lift_test_priors", None):
+            return None
+        pm, _, _, _ = _require_pymc_stack()
+        model, _, _, _, _, resolved_invariant = self._build_model(
+            pm,
+            model_spec,
+            data,
+            target_column,
+            date_column,
+            observed_mask=observed_mask,
+            without_lift_tests=True,
+        )
+        with model:
+            idata = pm.sample(
+                draws=settings.draws,
+                tune=settings.tune,
+                chains=settings.chains,
+                target_accept=settings.target_accept,
+                random_seed=seed,
+                return_inferencedata=True,
+            )
+        summary = summarize_inference_data(
+            idata,
+            model_spec,
+            data,
+            target_column,
+            date_column,
+            spend_invariant_channels=resolved_invariant,
+            observed_mask=observed_mask,
+        )
+        return FitWithoutLiftTests(
+            channel_contributions=summary.channel_contributions,
+            lift_test_windows=summary.lift_test_windows,
+            convergence=summary.convergence,
+        )
 
     def posterior_predictive(
         self,
@@ -558,6 +627,7 @@ class PyMCEngine:
         date_column: str | None = None,
         *,
         observed_mask: NDArray[np.bool_] | None = None,
+        without_lift_tests: bool = False,
     ) -> tuple[
         Any,
         dict[str, float],
@@ -591,6 +661,11 @@ class PyMCEngine:
           ROI is the contribution that spend in the test's periods adds within
           those periods, divided by that spend (holdout rows included).
           Priors without dates use the ROI over the full input window.
+
+        With ``without_lift_tests``, the ROI each dated test would be compared
+        with is still recorded, but no test is observed and ``anchor_priors``
+        are ignored: they come from an earlier posterior that may have been
+        calibrated to the same tests.
 
         Returns:
             ``(model, control_means, control_stds, train_start_timestamp,
@@ -634,6 +709,8 @@ class PyMCEngine:
         target_std = _safe_target_std(observed[target_column].to_numpy(dtype=np.float64))
 
         anchor_priors = dict(getattr(model_spec, "anchor_priors", {}) or {})
+        if without_lift_tests:
+            anchor_priors = {}
 
         # Pre-compute control centring stats from the training data. The same
         # statistics are reused at predict time so post-fit covariate drift
@@ -824,13 +901,14 @@ class PyMCEngine:
                             f"{_LIFT_WINDOW_ROI_PREFIX}{channel.name}__{index}",
                             pt.sum(added) / window_spend,
                         )
-                        _add_lift_test_calibration(
-                            pm=pm,
-                            name=f"lift_test__{channel.name}__{index}",
-                            implied_roi=implied_roi,
-                            lift_prior=window,
-                        )
-                elif lift_prior is not None:
+                        if not without_lift_tests:
+                            _add_lift_test_calibration(
+                                pm=pm,
+                                name=f"lift_test__{channel.name}__{index}",
+                                implied_roi=implied_roi,
+                                lift_prior=window,
+                            )
+                elif lift_prior is not None and not without_lift_tests:
                     # No test dates (a LiftPrior built through the Python
                     # API): calibrate the ROI over the full input window.
                     # Removing all spend leaves no contribution, so no second

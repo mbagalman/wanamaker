@@ -101,11 +101,12 @@ _CONSEQUENCES: Final[dict[tuple[str, TrustStatus], str]] = {
         "fitted to them, so this is expected, not separate proof."
     ),
     ("lift_test_consistency", TrustStatus.MODERATE): (
-        "The model and field experiments are mostly aligned, with minor disagreements worth noting."
+        "The model and field experiments are broadly aligned, but with minor "
+        "disagreements, or the check for a conflict was inconclusive."
     ),
     ("lift_test_consistency", TrustStatus.WEAK): (
-        "The model disagrees with one or more field experiments. Reconcile "
-        "the two before acting on either."
+        "Your sales history, as the model reads it, disagrees with one or more "
+        "field experiments. Reconcile the two before acting on either."
     ),
     ("data_validation", TrustStatus.WEAK): (
         "Standard pre-fit data checks were skipped for this run. Data quality "

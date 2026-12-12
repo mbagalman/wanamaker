@@ -189,13 +189,17 @@ moved:
    experiment in proportion to their relative precisions).
 2. **Paid-social ROI credible interval** will be tighter, because the
    experiment supplied independent information.
-3. **Trust Card** will now show a `lift_test_consistency` dimension. If
-   the calibrated model's return for the test weeks sits inside the test's
-   range, it shows **pass**. The model was fitted to the test, so a pass is
-   expected and isn't independent confirmation. A precise test pulls the
-   model into line with itself, so a pass doesn't rule out a conflict between
-   the test and your history. To look for one, compare the paid-social ROI
-   range in the uncalibrated run from Step 1 with the test's range.
+3. **Trust Card** will now show a `lift_test_consistency` dimension. The
+   model is fitted to the test, so its agreement with the test proves little.
+   Wanamaker therefore also fits the model without the test, which roughly
+   doubles the fitting time, and compares the two ROI ranges for the test
+   weeks. If they don't overlap, the dimension shows **weak**: your history,
+   as the model reads it, conflicts with the experiment, and that needs
+   reconciling before you act. The fault could lie with the history, the
+   model's default assumptions or the test. If the ranges overlap and the
+   calibrated return sits inside the test's range, it shows **pass**. That
+   rules out a clear conflict and nothing more, because a wide range overlaps
+   with almost anything.
 
 ## Step 5 — See whether the verdict changes
 
@@ -245,10 +249,9 @@ expensive real-world experiment overrides historical correlations.
 
 - Lift tests are **first-class inputs** to Wanamaker, not a separate
   reconciliation step you run by hand.
-- Comparing the uncalibrated and calibrated runs shows how far the model
-  and the experiment were apart. The `lift_test_consistency` dimension on
-  the Trust Card can't show this on its own, because it compares the test
-  with a model already fitted to it.
+- The `lift_test_consistency` dimension on the Trust Card surfaces a clear
+  conflict between your history and an experiment before it becomes a budget
+  argument.
 - A lift test can change the **direction** of a recommendation, not
   just the magnitude. The calibrated run is the one to act on; the
   uncalibrated run was the best the model could do without the

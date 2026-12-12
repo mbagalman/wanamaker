@@ -14,6 +14,7 @@ import numpy as np
 
 from wanamaker.engine.summary import (
     ChannelContributionSummary,
+    FitWithoutLiftTests,
     LiftTestWindowSummary,
     PosteriorSummary,
 )
@@ -99,6 +100,7 @@ def build_trust_card(
                 lift_test_priors,
                 spend_by_channel,
                 lift_test_windows=summary.lift_test_windows,
+                without_lift_tests=summary.without_lift_tests,
             )
         )
     if validation_skipped:
@@ -333,6 +335,52 @@ def _lift_agreement(
     return "consistent"
 
 
+def _conflicts_without_tests(
+    channel: str, prior: LiftPrior, comparison: FitWithoutLiftTests
+) -> list[str] | None:
+    """Describe each of a channel's tests that the fit without tests contradicts.
+
+    A test is contradicted when its 95% interval and that fit's 95% ROI
+    interval don't overlap. When the two are similarly wide this asks for
+    more than a 5% test would: about 2.8 standard errors apart.
+
+    Returns ``None`` when the comparison fit has no ROI for the channel.
+    """
+    ranges: list[tuple[float, float, float, float, float]]
+    if prior.windows:
+        ranges = [
+            (row.roi_mean, row.roi_hdi_low, row.roi_hdi_high, row.lift_roi_mean, row.lift_roi_sd)
+            for row in comparison.lift_test_windows or ()
+            if row.channel == channel
+        ]
+    else:
+        ranges = [
+            (row.roi_mean, row.roi_hdi_low, row.roi_hdi_high, prior.mean_roi, prior.sd_roi)
+            for row in comparison.channel_contributions
+            if row.channel == channel
+        ]
+    if not ranges:
+        return None
+    return [
+        f"ROI {low:.2f} to {high:.2f} against the test's "
+        f"{lift_mean - NORMAL_95_Z * lift_sd:.2f} to {lift_mean + NORMAL_95_Z * lift_sd:.2f}"
+        for mean, low, high, lift_mean, lift_sd in ranges
+        if _lift_agreement(mean, low, high, lift_mean, lift_sd) == "conflict"
+    ]
+
+
+def _comparison_fit_converged(comparison: FitWithoutLiftTests) -> bool:
+    """Whether the fit without tests is sound enough to compare against."""
+    convergence = comparison.convergence
+    return (
+        convergence is not None
+        and convergence.max_r_hat is not None
+        and convergence.min_ess_bulk is not None
+        and convergence.max_r_hat <= CONVERGENCE_RHAT_MODERATE
+        and convergence.min_ess_bulk >= CONVERGENCE_ESS_MODERATE
+    )
+
+
 def _has_overlapping_tests(prior: LiftPrior) -> bool:
     """Whether any two of a channel's dated tests share at least one day."""
     windows = sorted(prior.windows, key=lambda window: window.test_start)
@@ -350,12 +398,19 @@ def lift_test_consistency_dimension(
     spend_by_channel: Mapping[str, float] | None = None,
     *,
     lift_test_windows: Sequence[LiftTestWindowSummary] | None = None,
+    without_lift_tests: FitWithoutLiftTests | None = None,
 ) -> TrustDimension:
     """Compare posterior ROI intervals to supplied lift-test estimates.
 
     A dated lift test is compared with the model's return on spend during
     the test (``lift_test_windows``), the same quantity the fit was calibrated
-    to. The check is in-sample, and the explanation says so. A channel with
+    to. That comparison is in-sample: it shows whether the model settled on the
+    test, not whether the test fits the rest of the evidence. For that, each
+    test is also compared with a fit that never saw any lift test
+    (``without_lift_tests``); intervals that don't overlap make the dimension
+    weak, however closely the calibrated model follows the test. If that fit
+    didn't converge, the dimension is at best moderate. Runs from before this
+    check have no such fit, and the explanation says so. A channel with
     several tests takes its worst result: any conflict, then any pull lower
     or higher. A prior without dates, or a summary
     written before window calibration (``lift_test_windows`` is ``None``),
@@ -372,6 +427,8 @@ def lift_test_consistency_dimension(
     pulled_higher = []
     split = []
     conflicts = []
+    contradicted = []
+    unchecked = False
 
     total_spend = sum(spend_by_channel.values()) if spend_by_channel else None
     calibrated_spend = 0.0
@@ -412,6 +469,17 @@ def lift_test_consistency_dimension(
                     prior.sd_roi,
                 )
             }
+
+        if without_lift_tests is not None:
+            found = _conflicts_without_tests(channel, prior, without_lift_tests)
+            if found:
+                contradicted.append(
+                    f"{channel} conflicts with what the model finds without the tests "
+                    f"({'; '.join(found)})"
+                )
+                continue
+            if found is None:
+                unchecked = True
 
         if "conflict" in results:
             conflicts.append(channel)
@@ -471,6 +539,7 @@ def lift_test_consistency_dimension(
     if conflicts:
         names = ", ".join(sorted(conflicts))
         parts.append(f"{names} conflict{'s' if len(conflicts) == 1 else ''} with test")
+    parts.extend(sorted(contradicted))
     if missing:
         names = ", ".join(sorted(missing))
         parts.append(f"{names} missing posterior summary")
@@ -482,6 +551,28 @@ def lift_test_consistency_dimension(
         notes.append(
             "The model was fitted to these tests, so agreement is expected and is not "
             "independent confirmation."
+        )
+    if contradicted:
+        notes.append(
+            "The model without the tests rests on the sales history and its default "
+            "assumptions, so the conflict could come from either of those or from the test. The "
+            "reported ROI follows the test more closely the more precise the test is."
+        )
+    if without_lift_tests is None:
+        notes.append(
+            "This run was not checked against a fit without the tests, so a conflict could be "
+            "hidden. Refit to run that check."
+        )
+    elif unchecked or not _comparison_fit_converged(without_lift_tests):
+        unchecked = True
+        notes.append(
+            "The fit without the tests was not reliable enough to rule out a conflict. A longer "
+            "runtime mode may help."
+        )
+    elif consistent:
+        notes.append(
+            "A second fit without the tests shows no clear conflict with them. A wide ROI range "
+            "makes that easy to satisfy."
         )
     if any(prior.windows for prior in lift_test_priors.values()) and lift_test_windows is not None:
         notes.append(
@@ -500,9 +591,9 @@ def lift_test_consistency_dimension(
 
     explanation = " ".join([f"{base_explanation} {'; '.join(parts)}.", *notes])
 
-    if conflicts:
+    if conflicts or contradicted:
         status = TrustStatus.WEAK
-    elif pulled_lower or pulled_higher or split or missing:
+    elif pulled_lower or pulled_higher or split or missing or unchecked:
         status = TrustStatus.MODERATE
     else:
         status = TrustStatus.PASS
