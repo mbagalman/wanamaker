@@ -242,13 +242,13 @@ If the posterior median for a channel falls outside the prior range, investigate
 
 ### 7.1 Numerical Stability
 
-- Compute adstock recursively rather than via the full sum to avoid numerical issues with long histories
+- Compute adstock with the recursion or with the exact closed-form sum `sum_k theta^k * X_{t-k}`. Both are stable: every weight `theta^k` is at most 1. Avoid rescaling tricks such as `theta^t * cumsum(X_k * theta^-k)`, which overflow for small `theta` on long histories. The PyMC engine uses the closed-form sum as a causal convolution; it matches the recursion to about 1e-15 (see `tests/test_pymc_modeling_features.py`).
 - For Hill saturation, work in log-space when `x` is large to avoid overflow
 - Clip parameters at boundaries (theta ∈ [0, 0.999]) to avoid degenerate cases
 
 ### 7.2 Vectorization
 
-Adstock is sequential by definition (each value depends on the previous). For per-channel parallelism, vectorize across channels but iterate within each channel's time series. The engine layer should expose a pre-compiled adstock kernel.
+The adstock recursion is sequential, but its closed form is a causal convolution of the spend series with the lag kernel (`theta^k` for geometric, the Weibull CDF weights for Weibull), which needs no loop. Inside the PyMC model, use the convolution: a `pytensor.scan` over the recursion runs as a Python-level loop for the value and again for its gradient, and made sampling about 20x slower per gradient on a 12-channel model. The NumPy reference transforms in `wanamaker.transforms.adstock` keep the recursion.
 
 ### 7.3 Interaction with Lift Calibration
 
