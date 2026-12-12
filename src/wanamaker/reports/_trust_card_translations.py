@@ -102,7 +102,7 @@ _CONSEQUENCES: Final[dict[tuple[str, TrustStatus], str]] = {
         "separate proof."
     ),
     ("lift_test_consistency", TrustStatus.MODERATE): (
-        "The model and field experiments are broadly aligned, with minor disagreements worth noting."
+        "The model and field experiments are broadly aligned, with minor disagreements to note."
     ),
     ("lift_test_consistency", TrustStatus.WEAK): (
         "Your sales history, as the model reads it, disagrees with one or more "

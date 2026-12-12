@@ -898,11 +898,8 @@ def test_one_pager_says_whether_the_conflict_check_ran(comparison, state, shown,
         package_version="0",
         run_fingerprint="f",
     )
-    [sentence] = [
-        d["sentence"]
-        for d in context["dimensions"]
-        if d["name_label"] == "Agreement with experiments"
-    ]
+    sentences = {d["name_label"]: d["sentence"] for d in context["dimensions"]}
+    sentence = sentences["Agreement with experiments"]
     assert shown in sentence
     assert hidden not in sentence
 
