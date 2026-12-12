@@ -243,6 +243,7 @@ def test_pymc_fit_with_weibull_seasonality_holdout_invariant_and_calibration() -
     np.testing.assert_allclose(
         summary.holdout_predictive.mean, summary.in_sample_predictive.mean[-4:], rtol=1e-12
     )
+    assert summary.in_sample_predictive.draws is None
 
     # 7. Posterior predictive on a new future plan works with Weibull + seasonality + lift test.
     future = pd.DataFrame(

@@ -51,6 +51,16 @@ def test_pymc_engine_reproducible_on_synthetic_ground_truth() -> None:
     first = engine.fit(model_spec, data, seed=seed, runtime_mode="quick")
     second = engine.fit(model_spec, data, seed=seed, runtime_mode="quick")
 
+    # No holdout here: every fit still carries the in-sample predictive over
+    # the full window (the showcase waterfall's baseline needs its mean), and
+    # it is covered by the comparison below. The draws matrix is not stored.
+    predictive = first.summary.in_sample_predictive
+    assert predictive is not None
+    assert predictive.periods == data[truth["date_column"]].astype(str).tolist()
+    assert len(predictive.mean) == len(data)
+    assert predictive.draws is None
+    assert first.summary.holdout_predictive is None
+
     failures = _compare(first.summary, second.summary, path="summary")
     if failures:
         msg = "\n".join(f"  {path}: {a!r} vs {b!r}" for path, a, b in failures)
