@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import pandas as pd
 
-from wanamaker.data.dates import DateGap, describe_gaps, expected_interval, find_date_gaps
+from wanamaker.data.dates import (
+    DateGap,
+    describe_gaps,
+    expected_interval,
+    find_close_dates,
+    find_date_gaps,
+)
 
 
 def _dates(*values: str) -> pd.Series:
@@ -42,6 +48,21 @@ def test_explicit_interval_catches_a_two_row_plan_that_skips_weeks() -> None:
 def test_monthly_data_is_regular() -> None:
     dates = pd.Series(pd.date_range("2023-01-01", periods=24, freq="MS"))
     assert find_date_gaps(dates) == []
+
+
+def test_daily_dates_are_too_close_for_a_weekly_cadence() -> None:
+    dates = pd.Series(pd.date_range("2024-01-01", periods=7, freq="D"))
+    assert find_date_gaps(dates, pd.Timedelta(days=7)) == []
+    close = find_close_dates(dates, pd.Timedelta(days=7))
+    assert len(close) == 6
+    assert close[0] == DateGap(pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-02"))
+
+
+def test_close_dates_accept_matching_cadence_and_month_lengths() -> None:
+    weeks = pd.Series(pd.date_range("2024-01-01", periods=8, freq="7D"))
+    assert find_close_dates(weeks, pd.Timedelta(days=7)) == []
+    months = pd.Series(pd.date_range("2023-01-01", periods=12, freq="MS"))
+    assert find_close_dates(months, pd.Timedelta(days=31)) == []
 
 
 def test_describe_gaps_truncates() -> None:

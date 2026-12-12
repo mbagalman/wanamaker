@@ -197,6 +197,9 @@ A few rules about plans:
   the fitted data, so a big campaign in the last fitted weeks still lifts the
   first forecast weeks. If a dated plan starts some weeks after the fitted
   data ends, Wanamaker assumes no spend in the weeks in between.
+- **Plan rows must be spaced like the fitted data.** Carryover is computed row by
+  row, so a weekly model needs a weekly plan. A daily plan, or one that skips
+  weeks, is refused.
 - **Plans in one comparison must cover the same periods.** A 13-week plan
   can't be ranked against a 12-week baseline; the totals would differ by a
   week of outcome. Give every plan the baseline's periods.

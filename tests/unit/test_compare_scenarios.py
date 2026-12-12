@@ -643,6 +643,43 @@ class TestRequiresDraws:
             )
 
 
+class _FixedDrawsEngine(StubEngine):
+    """Returns the given draw matrices in plan order."""
+
+    def __init__(self, *draws_by_plan: list[list[float]]) -> None:
+        super().__init__()
+        self._queue = list(draws_by_plan)
+
+    def posterior_predictive(
+        self, posterior: object, new_data: pd.DataFrame, seed: int
+    ) -> PredictiveSummary:
+        result = super().posterior_predictive(posterior, new_data, seed)
+        return dataclasses.replace(result, draws=self._queue.pop(0))
+
+
+class TestDrawsMustPair:
+    """NumPy would broadcast one baseline draw against many candidate draws
+    and report probabilities with no pairing behind them."""
+
+    PLANS = staticmethod(lambda: [_wide_plan([20.0], [100.0]), _wide_plan([40.0], [100.0])])
+
+    def test_different_draw_counts_raise(self) -> None:
+        engine = _FixedDrawsEngine([[1.0]], [[1.0], [2.0], [3.0]])
+        with pytest.raises(ValueError, match=r"3 posterior draw\(s\), but the baseline has 1"):
+            compare_scenarios(_summary(), self.PLANS(), seed=0, engine=engine)
+
+    def test_wrong_period_count_raises(self) -> None:
+        engine = _FixedDrawsEngine([[1.0, 2.0], [1.0, 2.0]])
+        with pytest.raises(ValueError, match=r"draws for 2 period\(s\), but the plan has 1"):
+            compare_scenarios(_summary(), self.PLANS(), seed=0, engine=engine)
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+    def test_non_finite_draws_raise(self, bad: float) -> None:
+        engine = _FixedDrawsEngine([[1.0], [2.0]], [[1.0], [bad]])
+        with pytest.raises(ValueError, match="missing or infinite"):
+            compare_scenarios(_summary(), self.PLANS(), seed=0, engine=engine)
+
+
 class TestPerDrawHelpers:
     def test_per_draw_totals_accepts_array_like_draws(self) -> None:
         from wanamaker.forecast.scenarios import _per_draw_totals

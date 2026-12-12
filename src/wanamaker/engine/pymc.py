@@ -22,6 +22,7 @@ from numpy.typing import NDArray
 from wanamaker.data.dates import (
     describe_gaps,
     expected_interval,
+    find_close_dates,
     find_date_gaps,
     parse_dates,
 )
@@ -1346,7 +1347,7 @@ def _validate_new_data(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> None:
 
 
 def _validate_plan_cadence(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> None:
-    """Reject a dated plan that skips periods at the fitted data's cadence.
+    """Reject a dated plan whose rows are not spaced like the fitted data's.
 
     Adstock runs row by row, so plan rows must be consecutive periods. A
     two-row plan can't reveal its own cadence, so the plan's dates are
@@ -1370,6 +1371,14 @@ def _validate_plan_cadence(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> Non
                 f"the plan skips periods at the fitted data's cadence: {describe_gaps(gaps)}. "
                 "Carryover is computed row by row, so every period needs a row. Add the "
                 "missing periods (zero spend if nothing is planned)."
+            )
+        close = find_close_dates(plan_dates, interval)
+        if close:
+            raise ValueError(
+                f"the plan's rows are closer together than the fitted data's "
+                f"(about {interval / pd.Timedelta(days=1):g} days apart): "
+                f"{describe_gaps(close)}. Carryover is computed row by row, so it would "
+                "decay too fast. Add the plan's spend up to the same periods as the fitted data."
             )
         return
 

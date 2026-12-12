@@ -177,6 +177,21 @@ class TestPosteriorPredictiveNewDataValidation:
 
         assert "pymc" not in sys.modules
 
+    def test_daily_plan_on_a_weekly_model_raises(self) -> None:
+        raw = dataclasses.replace(
+            _stub_raw(channels=["paid_search"], controls=[]),
+            period_labels=[
+                str(d.date()) for d in pd.date_range("2024-01-01", periods=8, freq="W-MON")
+            ],
+        )
+        days = [str(d.date()) for d in pd.date_range("2024-03-04", periods=7, freq="D")]
+        new_data = pd.DataFrame({"period": days, "paid_search": [1.0] * 7})
+
+        with pytest.raises(ValueError, match="closer together than the fitted data's"):
+            PyMCEngine().posterior_predictive(Posterior(raw=raw), new_data, seed=0)
+
+        assert "pymc" not in sys.modules
+
     def test_missing_channel_column_raises(self) -> None:
         raw = _stub_raw(channels=["paid_search", "tv"], controls=[])
         new_data = pd.DataFrame({"paid_search": [1.0, 2.0]})  # tv missing

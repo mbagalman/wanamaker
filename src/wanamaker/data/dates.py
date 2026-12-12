@@ -18,18 +18,19 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-#: An interval longer than this multiple of the expected one counts as a gap.
+#: An interval longer than this multiple of the expected one counts as a gap,
+#: and one shorter than the expected interval divided by it counts as too close.
 #: 1.5 tolerates month-length variation (28-31 days) in monthly data.
 GAP_TOLERANCE = 1.5
 
 
 @dataclass(frozen=True)
 class DateGap:
-    """Two consecutive dates whose interval is longer than the cadence allows.
+    """Two consecutive dates whose interval does not fit the cadence.
 
     Attributes:
-        before: The last date before the gap.
-        after: The first date after the gap.
+        before: The earlier date.
+        after: The later date.
     """
 
     before: pd.Timestamp
@@ -83,7 +84,8 @@ def expected_interval(dates: pd.Series) -> pd.Timedelta | None:
     positive = intervals[intervals > pd.Timedelta(0)]
     if positive.empty:
         return None
-    return pd.Timedelta(positive.mode().min())
+    cadence: pd.Timedelta = positive.mode().min()
+    return cadence
 
 
 def find_date_gaps(
@@ -122,6 +124,35 @@ def find_date_gaps(
         if after - before > threshold:
             gaps.append(DateGap(before=pd.Timestamp(before), after=pd.Timestamp(after)))
     return gaps
+
+
+def find_close_dates(dates: pd.Series, interval: pd.Timedelta) -> list[DateGap]:
+    """Return every place where consecutive dates are closer than the cadence allows.
+
+    The mirror image of ``find_date_gaps``. Adstock decays once per row, so a
+    daily plan run through a weekly model would decay seven times in a week:
+    at a weekly decay of 0.5, ``0.5 ** 7 = 0.8%`` of a pulse would be left
+    after a week instead of 50%.
+
+    Args:
+        dates: Parsed dates, in any order; duplicates and NaT are ignored.
+        interval: The expected cadence, normally the fitted data's.
+
+    Returns:
+        The pairs of dates that are too close, in date order.
+
+    Examples:
+        >>> days = pd.Series(pd.to_datetime(["2024-01-01", "2024-01-02"]))
+        >>> [pair.describe() for pair in find_close_dates(days, pd.Timedelta(days=7))]
+        ['2024-01-01 -> 2024-01-02']
+    """
+    unique = pd.Series(dates.dropna().drop_duplicates()).sort_values().reset_index(drop=True)
+    threshold = interval / GAP_TOLERANCE
+    return [
+        DateGap(before=pd.Timestamp(before), after=pd.Timestamp(after))
+        for before, after in zip(unique.iloc[:-1], unique.iloc[1:], strict=True)
+        if after - before < threshold
+    ]
 
 
 def describe_gaps(gaps: list[DateGap], limit: int = 3) -> str:

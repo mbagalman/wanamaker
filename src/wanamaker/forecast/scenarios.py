@@ -146,7 +146,9 @@ def compare_scenarios(
         ValueError: If ``plans`` is empty.
         TypeError: If a plan element is not a CSV path or DataFrame.
         ValueError: If a plan is malformed or cannot be forecast, or if the
-            engine returns a forecast without posterior draws.
+            engine returns a forecast without posterior draws, or with draws
+            that can't be paired with the baseline's (different counts,
+            wrong number of periods, or non-finite values).
 
     Examples:
         Compare a baseline plan to an aggressive alternative using a stub
@@ -245,6 +247,12 @@ def compare_scenarios(
                 "interval and the win/loss probabilities need per-draw outcomes. "
                 "Use an engine that returns forecast draws."
             )
+        _validate_draws(
+            plan_name,
+            forecast_result,
+            n_periods=len(normalized.periods),
+            n_baseline_draws=len(per_draw_totals[0]) if per_draw_totals else None,
+        )
         per_draw_totals.append(totals)
 
     baseline_totals = per_draw_totals[0]
@@ -353,6 +361,41 @@ def _per_draw_totals(forecast_result: object) -> np.ndarray | None:
     if arr.ndim != 2 or arr.size == 0:
         return None
     return np.asarray(arr.sum(axis=1), dtype=float)
+
+
+def _validate_draws(
+    plan_name: str,
+    forecast_result: object,
+    *,
+    n_periods: int,
+    n_baseline_draws: int | None,
+) -> None:
+    """Check that a plan's draws can be paired with the baseline's.
+
+    Deltas are taken draw by draw. NumPy would broadcast a single draw
+    against hundreds and return probabilities without any pairing behind them.
+
+    Raises:
+        ValueError: If the draws don't have one column per plan period,
+            contain non-finite values, or differ in number from the baseline's.
+    """
+    arr = np.asarray(getattr(forecast_result, "draws", None), dtype=float)
+    if arr.shape[1] != n_periods:
+        raise ValueError(
+            f"the forecast for plan {plan_name!r} has draws for {arr.shape[1]} period(s), "
+            f"but the plan has {n_periods}."
+        )
+    if not np.isfinite(arr).all():
+        raise ValueError(
+            f"the forecast for plan {plan_name!r} has posterior draws that are missing or "
+            "infinite, so it can't be compared with the baseline."
+        )
+    if n_baseline_draws is not None and arr.shape[0] != n_baseline_draws:
+        raise ValueError(
+            f"the forecast for plan {plan_name!r} has {arr.shape[0]} posterior draw(s), but "
+            f"the baseline has {n_baseline_draws}. The comparison pairs draws one to one, "
+            "so the counts must match."
+        )
 
 
 def _hdi(values: np.ndarray, mass: float = 0.95) -> tuple[float, float]:
