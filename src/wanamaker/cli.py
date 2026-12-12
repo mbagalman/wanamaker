@@ -752,6 +752,7 @@ def export(
     )
     from wanamaker.config import load_config
     from wanamaker.reports import WorkbookMetadata, write_excel_workbook
+    from wanamaker.reports.render import summary_periods
 
     if format != "excel":
         typer.echo(
@@ -806,9 +807,9 @@ def export(
         except ValueError:
             engine_label = "(unknown)"
 
-    if summary.in_sample_predictive and summary.in_sample_predictive.periods:
-        periods = summary.in_sample_predictive.periods
-        period_start, period_end = str(periods[0]), str(periods[-1])
+    periods = summary_periods(summary)
+    if periods:
+        period_start, period_end = periods[0], periods[-1]
         n_periods = len(periods)
     else:
         period_start, period_end, n_periods = "unknown", "unknown", 0
