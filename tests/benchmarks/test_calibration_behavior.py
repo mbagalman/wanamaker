@@ -95,6 +95,18 @@ def _lift_prior(mean_roi: float, sd_roi: float):
     return {"paid_search": LiftPrior(mean_roi=mean_roi, sd_roi=sd_roi, confidence=0.95)}
 
 
+def _dated_lift_prior(mean_roi: float, sd_roi: float):
+    """The same, over the dates of the benchmark's lift-test CSV."""
+    from wanamaker.model.spec import LiftPrior, LiftTestWindow
+
+    window = LiftTestWindow("2024-09-02", "2024-12-15", mean_roi=mean_roi, sd_roi=sd_roi)
+    return {
+        "paid_search": LiftPrior(
+            mean_roi=mean_roi, sd_roi=sd_roi, confidence=0.95, windows=(window,)
+        )
+    }
+
+
 def _paid_search_roi(fit_result: Any) -> tuple[float, float, float]:
     """Pull the ``paid_search`` posterior ROI mean and 95% HDI."""
     for c in fit_result.summary.channel_contributions:
@@ -138,8 +150,12 @@ def calibrated_low():
 
 @pytest.fixture(scope="module")
 def calibrated_at_contradiction():
-    """Precise lift-test far outside the uncalibrated posterior interval."""
-    return _fit(lift_priors=_lift_prior(mean_roi=_CONTRADICTING_ROI, sd_roi=0.05))
+    """Precise, dated lift-test far outside the uncalibrated posterior interval.
+
+    Dated like a test loaded from a CSV, so the comparison runs over the
+    test's own weeks.
+    """
+    return _fit(lift_priors=_dated_lift_prior(mean_roi=_CONTRADICTING_ROI, sd_roi=0.05))
 
 
 # ---------------------------------------------------------------------------
@@ -285,10 +301,10 @@ def test_trust_card_weak_when_lift_test_contradicts_the_model(
     _, _, uncalibrated_high = _paid_search_roi(baseline_fit)
     if uncalibrated_high >= _CONTRADICTING_ROI / 2:
         pytest.fail("the 8.0 lift test no longer contradicts the uncalibrated model")
-    calibrated_mean, _, _ = _paid_search_roi(calibrated_at_contradiction)
-    assert calibrated_mean == pytest.approx(_CONTRADICTING_ROI, abs=0.2)
+    [window] = calibrated_at_contradiction.summary.lift_test_windows
+    assert window.roi_mean == pytest.approx(_CONTRADICTING_ROI, abs=0.2)
 
-    lift_priors = _lift_prior(mean_roi=_CONTRADICTING_ROI, sd_roi=0.05)
+    lift_priors = _dated_lift_prior(mean_roi=_CONTRADICTING_ROI, sd_roi=0.05)
     card = build_trust_card(calibrated_at_contradiction.summary, lift_test_priors=lift_priors)
 
     dim = next(d for d in card.dimensions if d.name == "lift_test_consistency")

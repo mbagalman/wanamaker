@@ -97,8 +97,9 @@ _CONSEQUENCES: Final[dict[tuple[str, TrustStatus], str]] = {
         "left out of reallocation decisions."
     ),
     ("lift_test_consistency", TrustStatus.PASS): (
-        "The model agrees with the field experiments you provided. It was "
-        "fitted to them, so this is expected, not separate proof."
+        "No clear conflict detected with the field experiments you provided. "
+        "The model was fitted to them, so its agreement is expected, not "
+        "separate proof."
     ),
     ("lift_test_consistency", TrustStatus.MODERATE): (
         "The model and field experiments are broadly aligned, but with minor "

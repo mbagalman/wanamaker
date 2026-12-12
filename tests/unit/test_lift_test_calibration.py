@@ -696,7 +696,11 @@ def test_summary_round_trips_lift_test_windows() -> None:
 
 
 def _comparison_fit(
-    roi: tuple[float, float, float], *, r_hat: float | None = 1.0, ess: float | None = 900.0
+    roi: tuple[float, float, float],
+    *,
+    r_hat: float | None = 1.0,
+    ess: float | None = 900.0,
+    divergences: int = 0,
 ):
     from wanamaker.engine.summary import ConvergenceSummary, FitWithoutLiftTests
 
@@ -704,7 +708,7 @@ def _comparison_fit(
         channel_contributions=[_search_contribution(*roi)],
         lift_test_windows=[_window_row(*roi)],
         convergence=ConvergenceSummary(
-            max_r_hat=r_hat, min_ess_bulk=ess, n_divergences=3, n_chains=4, n_draws=1000
+            max_r_hat=r_hat, min_ess_bulk=ess, n_divergences=divergences, n_chains=4, n_draws=1000
         ),
     )
 
@@ -752,7 +756,61 @@ class TestTrustCardChecksTestsAgainstFitWithoutThem:
     def test_unconverged_comparison_cannot_pass(self, r_hat, ess) -> None:
         result = self._check(_comparison_fit((2.0, 1.5, 2.5), r_hat=r_hat, ess=ess))
         assert result.status.value == "moderate"
-        assert "not reliable enough to rule out a conflict" in result.explanation
+        assert "not reliable enough to check for a conflict" in result.explanation
+
+    @pytest.mark.parametrize(
+        ("divergences", "conflict", "clear"), [(80, "weak", "pass"), (81, "moderate", "moderate")]
+    )
+    def test_too_many_divergences_make_the_comparison_inconclusive(
+        self, divergences, conflict, clear
+    ) -> None:
+        # 2% of 4 chains x 1000 draws is 80.
+        conflicting = _comparison_fit((0.8, 0.1, 1.5), divergences=divergences)
+        overlapping = _comparison_fit((2.0, 1.5, 2.5), divergences=divergences)
+        assert self._check(conflicting).status.value == conflict
+        assert self._check(overlapping).status.value == clear
+
+    def test_unconverged_comparison_cannot_declare_a_conflict(self) -> None:
+        result = self._check(_comparison_fit((0.8, 0.1, 1.5), r_hat=1.2))
+        assert result.status.value == "moderate"
+        assert "conflicts with" not in result.explanation
+        assert "not reliable enough to check for a conflict" in result.explanation
+
+    def test_conflict_with_the_calibrated_fit_stays_weak_without_a_comparison(self) -> None:
+        from wanamaker.trust_card.compute import lift_test_consistency_dimension
+
+        result = lift_test_consistency_dimension(
+            [_search_contribution(0.8, 0.6, 1.0)],
+            {"search": _DATED_PRIOR},
+            lift_test_windows=[_window_row(0.8, 0.6, 1.0)],
+            without_lift_tests=_comparison_fit((0.8, 0.1, 1.5), r_hat=1.2),
+        )
+        assert result.status.value == "weak"
+        assert "search conflicts with test" in result.explanation
+
+    def test_clear_result_is_not_claimed_for_a_contradicted_channel(self) -> None:
+        import dataclasses
+
+        from wanamaker.trust_card.compute import lift_test_consistency_dimension
+
+        def tv(row):
+            return dataclasses.replace(row, channel="tv")
+
+        comparison = _comparison_fit((0.8, 0.1, 1.5))
+        comparison = dataclasses.replace(
+            comparison,
+            lift_test_windows=[*comparison.lift_test_windows, tv(_window_row(2.0, 1.5, 2.5))],
+        )
+        result = lift_test_consistency_dimension(
+            [],
+            {"search": _DATED_PRIOR, "tv": _DATED_PRIOR},
+            lift_test_windows=[_window_row(2.0, 1.8, 2.2), tv(_window_row(2.0, 1.8, 2.2))],
+            without_lift_tests=comparison,
+        )
+        assert result.status.value == "weak"
+        assert "search conflicts with what the model finds without" in result.explanation
+        assert "no clear conflict with the test for tv." in result.explanation
+        assert "no clear conflict with them" not in result.explanation
 
     def test_comparison_without_the_channel_cannot_pass(self) -> None:
         from wanamaker.engine.summary import FitWithoutLiftTests

@@ -199,7 +199,8 @@ moved:
    model's default assumptions or the test. If the ranges overlap and the
    calibrated return sits inside the test's range, it shows **pass**. That
    rules out a clear conflict and nothing more, because a wide range overlaps
-   with almost anything.
+   with almost anything. If the fit without the test isn't reliable enough to
+   compare, it shows **moderate** and says so.
 
 ## Step 5 — See whether the verdict changes
 

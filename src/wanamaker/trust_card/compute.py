@@ -34,6 +34,11 @@ REFRESH_UNEXPLAINED_MODERATE = 0.25
 PRIOR_SHIFT_PASS = 0.10
 PRIOR_SHIFT_MODERATE = 0.25
 SPEND_CV_THRESHOLD = 0.10
+# Largest share of divergent draws at which the fit without lift tests is still
+# used. Any divergence can signal bias, but a zero limit would switch the check
+# off for most fits: on the calibration benchmark, fits with up to 0.4% divergent
+# draws gave the same 95% ROI ranges as fits with none (target_accept 0.99).
+COMPARISON_MAX_DIVERGENCE_RATE = 0.02
 NORMAL_95_Z = 1.959963984540054
 
 
@@ -369,11 +374,14 @@ def _conflicts_without_tests(
     ]
 
 
-def _comparison_fit_converged(comparison: FitWithoutLiftTests) -> bool:
+def _comparison_fit_reliable(comparison: FitWithoutLiftTests) -> bool:
     """Whether the fit without tests is sound enough to compare against."""
     convergence = comparison.convergence
+    if convergence is None:
+        return False
+    draws = convergence.n_chains * convergence.n_draws
     return (
-        convergence is not None
+        convergence.n_divergences <= COMPARISON_MAX_DIVERGENCE_RATE * draws
         and convergence.max_r_hat is not None
         and convergence.min_ess_bulk is not None
         and convergence.max_r_hat <= CONVERGENCE_RHAT_MODERATE
@@ -409,7 +417,8 @@ def lift_test_consistency_dimension(
     test is also compared with a fit that never saw any lift test
     (``without_lift_tests``); intervals that don't overlap make the dimension
     weak, however closely the calibrated model follows the test. If that fit
-    didn't converge, the dimension is at best moderate. Runs from before this
+    isn't reliable, it can't show a conflict or rule one out, and the
+    dimension is at best moderate. Runs from before this
     check have no such fit, and the explanation says so. A channel with
     several tests takes its worst result: any conflict, then any pull lower
     or higher. A prior without dates, or a summary
@@ -428,7 +437,15 @@ def lift_test_consistency_dimension(
     split = []
     conflicts = []
     contradicted = []
-    unchecked = False
+    clear = []
+    # A comparison fit that isn't reliable can neither show a conflict nor
+    # rule one out, so its intervals aren't read at all.
+    comparison = (
+        without_lift_tests
+        if without_lift_tests is not None and _comparison_fit_reliable(without_lift_tests)
+        else None
+    )
+    unchecked = without_lift_tests is not None and comparison is None
 
     total_spend = sum(spend_by_channel.values()) if spend_by_channel else None
     calibrated_spend = 0.0
@@ -470,8 +487,8 @@ def lift_test_consistency_dimension(
                 )
             }
 
-        if without_lift_tests is not None:
-            found = _conflicts_without_tests(channel, prior, without_lift_tests)
+        if comparison is not None:
+            found = _conflicts_without_tests(channel, prior, comparison)
             if found:
                 contradicted.append(
                     f"{channel} conflicts with what the model finds without the tests "
@@ -480,6 +497,8 @@ def lift_test_consistency_dimension(
                 continue
             if found is None:
                 unchecked = True
+            else:
+                clear.append(channel)
 
         if "conflict" in results:
             conflicts.append(channel)
@@ -563,16 +582,16 @@ def lift_test_consistency_dimension(
             "This run was not checked against a fit without the tests, so a conflict could be "
             "hidden. Refit to run that check."
         )
-    elif unchecked or not _comparison_fit_converged(without_lift_tests):
-        unchecked = True
+    elif unchecked:
         notes.append(
-            "The fit without the tests was not reliable enough to rule out a conflict. A longer "
+            "The fit without the tests was not reliable enough to check for a conflict. A longer "
             "runtime mode may help."
         )
-    elif consistent:
+    elif clear:
+        tests = f"the test for {', '.join(sorted(clear))}" if contradicted else "them"
         notes.append(
-            "A second fit without the tests shows no clear conflict with them. A wide ROI range "
-            "makes that easy to satisfy."
+            f"A second fit without the tests shows no clear conflict with {tests}. A wide ROI "
+            "range makes that easy to satisfy."
         )
     if any(prior.windows for prior in lift_test_priors.values()) and lift_test_windows is not None:
         notes.append(
