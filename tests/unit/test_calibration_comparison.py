@@ -391,7 +391,7 @@ def _write_run(
     data_hash: str,
     calibration: bool,
 ) -> Path:
-    from wanamaker.artifacts import serialize_summary
+    from wanamaker.artifacts import hash_file, serialize_summary
 
     run_dir = artifact_dir / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -406,6 +406,7 @@ def _write_run(
             "search,2024-01-01,2024-01-14,2.0,1.6,2.4\n",
             encoding="utf-8",
         )
+        (run_dir / "lift_test_hash.txt").write_text(hash_file(lift_csv))
         cal_block = f"  lift_test_csv: {lift_csv.as_posix()}\n"
     else:
         cal_block = ""

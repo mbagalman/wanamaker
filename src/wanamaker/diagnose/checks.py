@@ -24,6 +24,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from wanamaker.data.dates import describe_gaps, expected_interval, find_date_gaps
 from wanamaker.diagnose.readiness import CheckResult, CheckSeverity
 
 # ---------------------------------------------------------------------------
@@ -172,8 +173,9 @@ def check_date_regularity(df: pd.DataFrame, date_column: str) -> list[CheckResul
     The expected cadence is inferred from the most common positive interval
     between sorted unique dates, using the smallest interval as a deterministic
     tie-break. Duplicate dates are blockers because they make the row grain
-    ambiguous; gaps are warnings because they may be intentional but need review
-    before fitting.
+    ambiguous. Gaps are blockers too: adstock advances one row at a time, so a
+    missing period would shorten the decay across it (see
+    ``wanamaker.data.dates``).
 
     Args:
         df: Input data frame.
@@ -204,30 +206,24 @@ def check_date_regularity(df: pd.DataFrame, date_column: str) -> list[CheckResul
             )
         )
 
-    unique_dates = pd.Series(dates.dropna().drop_duplicates()).sort_values().reset_index(drop=True)
+    unique_dates = pd.Series(dates.dropna().drop_duplicates())
     if len(unique_dates) < 3:
         return results
 
-    intervals = unique_dates.diff().dropna()
-    positive_intervals = intervals[intervals > pd.Timedelta(0)]
-    if positive_intervals.empty:
-        return results
-
-    expected_interval = positive_intervals.mode().min()
-    gap_threshold = expected_interval * 1.5
-    gap_mask = positive_intervals > gap_threshold
-
-    if bool(gap_mask.any()):
-        gap_count = int(gap_mask.sum())
-        max_gap_days = int(positive_intervals[gap_mask].max() / pd.Timedelta(days=1))
-        expected_days = int(expected_interval / pd.Timedelta(days=1))
+    interval = expected_interval(unique_dates)
+    gaps = find_date_gaps(unique_dates, interval)
+    if gaps and interval is not None:
+        expected_days = int(interval / pd.Timedelta(days=1))
         results.append(
             CheckResult(
                 name="date_regularity",
-                severity=CheckSeverity.WARNING,
+                severity=CheckSeverity.BLOCKER,
                 message=(
-                    f"'{date_column}' has {gap_count} gap(s). The expected interval is "
-                    f"about {expected_days} day(s), but the largest gap is {max_gap_days} day(s)."
+                    f"'{date_column}' has {len(gaps)} gap(s) in a series spaced about "
+                    f"{expected_days} day(s) apart: {describe_gaps(gaps)}. Carryover is "
+                    "computed row by row, so a missing period would make spend before it "
+                    "decay too little. Add a row for each missing period (zero spend if "
+                    "nothing ran, with the actual outcome), or fit on a stretch without gaps."
                 ),
             )
         )
