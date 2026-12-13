@@ -21,6 +21,7 @@ package loader so they ship with installed wheels.
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
@@ -100,6 +101,25 @@ def render_plan_suggestion(context: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _marginal_coverage(summary: PosteriorSummary) -> dict[str, Any] | None:
+    """What the combined marginal ROI leaves out, or ``None`` if it covers all spend.
+
+    The combined average ROI covers every channel with spend; the combined
+    marginal ROI covers only the channels that have one. Reports say so when
+    the two differ.
+    """
+    overall = summary.overall_roi
+    if overall is None or overall.mroi_mean is None or overall.mroi_evaluation_spend is None:
+        return None
+    covered = set(overall.mroi_channels)
+    left_out = [c.channel for c in summary.channel_contributions if c.channel not in covered]
+    share = overall.mroi_evaluation_spend / overall.total_spend
+    if not left_out or share >= 1.0 - 1e-9:
+        return None
+    # Never round partial coverage up to 100 %.
+    return {"left_out": left_out, "share": min(share, 0.99)}
+
+
 def build_executive_summary_context(
     summary: PosteriorSummary,
     trust_card: TrustCard,
@@ -158,6 +178,9 @@ def build_executive_summary_context(
         "holdout_window": holdout_window(summary),
         "total_media_contribution": float(total_media),
         "channels": channels_ranked,
+        "overall_roi": summary.overall_roi,
+        "marginal_coverage": _marginal_coverage(summary),
+        "has_marginal_roi": any(c["mroi_mean"] is not None for c in channels),
         "trust_card": trust_card,
         "trust_card_link": trust_card_link or "trust_card.md",
         "weak_dimensions": weak_dimensions,
@@ -376,6 +399,13 @@ def _channel_view(
         "observed_spend_min": float(contribution.observed_spend_min),
         "observed_spend_max": float(contribution.observed_spend_max),
         "confidence": confidence,
+        # None when the run didn't record a marginal ROI for this channel.
+        "mroi_mean": contribution.mroi_mean,
+        "mroi_hdi_low": contribution.mroi_hdi_low,
+        "mroi_hdi_high": contribution.mroi_hdi_high,
+        "response_curve": [
+            dataclasses.asdict(point) for point in (contribution.response_curve or [])
+        ],
     }
 
 

@@ -11,9 +11,11 @@ from wanamaker.engine.base import Engine, FitResult, Posterior
 from wanamaker.engine.summary import (
     ChannelContributionSummary,
     ConvergenceSummary,
+    OverallRoiSummary,
     ParameterSummary,
     PosteriorSummary,
     PredictiveSummary,
+    ResponseCurvePoint,
 )
 
 __all__ = [
@@ -25,4 +27,6 @@ __all__ = [
     "ChannelContributionSummary",
     "PredictiveSummary",
     "ConvergenceSummary",
+    "OverallRoiSummary",
+    "ResponseCurvePoint",
 ]
