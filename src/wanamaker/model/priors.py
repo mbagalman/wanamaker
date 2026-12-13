@@ -49,6 +49,18 @@ All categories share sigma = 0.50 on the log scale, giving a 90 %
 prior range of approximately [0.66, 3.4] around median 1.5, which
 spans the canonical [0.5, 3.0] range from Jin et al. (2017) § 3.2.
 
+**Channel coefficient: set on the ROI scale**
+
+When the target is revenue, each channel's coefficient prior is a HalfNormal
+scaled so that the ROI it implies averages ``EXPECTED_ROI`` = 1, which is
+break-even. That leaves about a 5% chance of an ROI above 2.5 and less than 1%
+above 3.3, before adding the uncertainty in carryover and saturation.
+Every channel gets the same expected ROI. The earlier scale, the standard
+deviation of revenue, made the expected ROI fall as a channel's spend rose.
+``roi_scaled_coefficient_sigma`` does the conversion. Setting media priors on
+ROI follows Zhang et al. (2024), *Media Mix Model Calibration With Bayesian
+Priors* (Google), the approach used in Meridian.
+
 **Sources**
 
 - Jin, Y., Wang, Y., Sun, Y., Chan, D., & Koehler, J. (2017). *Bayesian
@@ -74,7 +86,13 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import numpy as np
+from numpy.typing import NDArray
+
 from wanamaker.data.taxonomy import DEFAULT_CHANNEL_CATEGORIES
+
+EXPECTED_ROI = 1.0
+"""Prior mean ROI of every channel when the target is revenue: break-even."""
 
 
 @dataclass(frozen=True)
@@ -267,6 +285,39 @@ if _missing:
     raise RuntimeError(  # pragma: no cover
         f"Missing default priors for categories: {_missing}. Update _PRIORS in model/priors.py."
     )
+
+
+def roi_scaled_coefficient_sigma(
+    spend: NDArray[np.float64],
+    saturated: NDArray[np.float64],
+    expected_roi: float = EXPECTED_ROI,
+) -> float | None:
+    """HalfNormal scale for a coefficient whose implied ROI averages ``expected_roi``.
+
+    A channel's ROI is ``coefficient * sum(saturated) / sum(spend)``, and a
+    ``HalfNormal(sigma)`` has mean ``sigma * sqrt(2 / pi)``, so::
+
+        sigma = expected_roi * sum(spend) / (sqrt(2 / pi) * sum(saturated))
+
+    Args:
+        spend: The channel's spend per period.
+        saturated: Its saturation response (0 to 1) over the same periods, with
+            carryover and saturation at their prior medians.
+        expected_roi: Prior mean ROI.
+
+    Returns:
+        The scale in target units per period, or ``None`` when the channel has
+        no spend and therefore no ROI.
+
+    Examples:
+        >>> round(roi_scaled_coefficient_sigma(np.array([100.0]), np.array([0.5])), 2)
+        250.66
+    """
+    total_spend = float(np.sum(spend))
+    total_response = float(np.sum(saturated))
+    if total_spend <= 0.0 or total_response <= 0.0:
+        return None
+    return expected_roi * total_spend / (math.sqrt(2.0 / math.pi) * total_response)
 
 
 def default_priors_for_category(category: str) -> ChannelPriors:

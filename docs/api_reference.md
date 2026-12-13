@@ -225,6 +225,7 @@ Unknown fields are rejected.
 | `csv_path` | path | required | Weekly aggregate input CSV. |
 | `date_column` | string | required | Date column in the CSV. |
 | `target_column` | string | required | Target metric column, such as revenue or conversions. |
+| `target_type` | `revenue` or `other` | `revenue` | `revenue` means money in the same units as spend (not thousands against dollars). The model then starts from the assumption that each channel roughly breaks even. Use `other` for conversions or leads. |
 | `spend_columns` | list of strings | `[]` | Paid media spend columns. |
 | `control_columns` | list of strings | `[]` | Non-media controls such as price, promotions, holidays, or macro indicators. |
 | `lift_test_csv` | path or null | `null` | **Deprecated.** Optional lift-test calibration CSV. Use `calibration.lift_tests.path` instead. |

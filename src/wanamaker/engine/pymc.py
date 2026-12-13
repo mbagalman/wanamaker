@@ -39,8 +39,18 @@ from wanamaker.engine.summary import (
     PosteriorSummary,
     PredictiveSummary,
 )
-from wanamaker.model.priors import ChannelPriors, default_priors_for_category
+from wanamaker.model.priors import (
+    ChannelPriors,
+    default_priors_for_category,
+    roi_scaled_coefficient_sigma,
+)
 from wanamaker.seeding import derive_seed
+from wanamaker.transforms.adstock import (
+    geometric_adstock,
+    half_life_to_decay,
+    weibull_adstock,
+)
+from wanamaker.transforms.saturation import hill_saturation
 
 # Naming conventions for the ``pm.Data`` containers wired into the model graph
 # at fit time. These are stable and callers (forecast, scenario comparison) use
@@ -704,8 +714,10 @@ class PyMCEngine:
         # Data-adaptive scale for priors whose natural magnitude is proportional
         # to the target.  Using 2 × std for the intercept gives a weakly
         # informative prior that covers plausible baseline values without
-        # constraining the model.  The same scale (1 × std) is used for channel
-        # coefficients, controls, and baseline time terms (Gelman et al. 2008).
+        # constraining the model.  The same scale (1 × std) is used for controls
+        # and baseline time terms (Gelman et al. 2008), and for channel
+        # coefficients when the target isn't revenue; for revenue, those are
+        # scaled to ROI instead (see ``_coefficient_prior_sigma``).
         target_std = _safe_target_std(observed[target_column].to_numpy(dtype=np.float64))
 
         anchor_priors = dict(getattr(model_spec, "anchor_priors", {}) or {})
@@ -860,7 +872,15 @@ class PyMCEngine:
                     pm=pm,
                     name=f"channel__{channel.name}__coefficient",
                     anchor_prior=anchor_priors.get(f"channel.{channel.name}.coefficient"),
-                    default_sigma=target_std,
+                    default_sigma=_coefficient_prior_sigma(
+                        target_type=getattr(model_spec, "target_type", "revenue"),
+                        spend=spend_array,
+                        observed_positions=observed_positions,
+                        priors=priors,
+                        adstock_family=adstock_family,
+                        ec50=math.exp(mu_ec50_default),
+                        target_std=target_std,
+                    ),
                 )
                 contribution = pm.Deterministic(
                     f"contribution__{channel.name}",
@@ -1815,6 +1835,38 @@ def _lognormal_prior(
                 ],
             )
     return pm.LogNormal(name, mu=mu_default, sigma=sigma_default)
+
+
+def _coefficient_prior_sigma(
+    *,
+    target_type: str,
+    spend: NDArray[np.float64],
+    observed_positions: NDArray[np.int64],
+    priors: ChannelPriors,
+    adstock_family: str,
+    ec50: float,
+    target_std: float,
+) -> float:
+    """Scale of a channel's default coefficient prior (FR-3.1).
+
+    For a revenue target, the scale that makes the prior mean ROI break-even at
+    the prior-median carryover and saturation (``model/priors.py``). Carryover
+    runs over every row, as in the model; the ROI uses training rows only.
+    Otherwise, and for a channel with no spend, the target's standard deviation.
+    """
+    if target_type != "revenue":
+        return target_std
+    if adstock_family == "weibull":
+        adstocked = weibull_adstock(
+            spend,
+            shape=math.exp(_WEIBULL_SHAPE_PRIOR_MU),
+            scale=math.exp(_weibull_scale_prior_mu(priors.half_life_mu)),
+        )
+    else:
+        adstocked = geometric_adstock(spend, half_life_to_decay(math.exp(priors.half_life_mu)))
+    saturated = hill_saturation(adstocked, ec50=ec50, slope=math.exp(priors.hill_alpha_mu))
+    sigma = roi_scaled_coefficient_sigma(spend[observed_positions], saturated[observed_positions])
+    return target_std if sigma is None else sigma
 
 
 def _coefficient_prior(

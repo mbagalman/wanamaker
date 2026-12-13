@@ -31,6 +31,9 @@ class DataConfig(BaseModel):
     csv_path: Path
     date_column: str
     target_column: str
+    target_type: Literal["revenue", "other"] = "revenue"
+    """Whether the target is money, in the same currency units as spend. Sets the
+    default prior on channel effects; use ``"other"`` for conversions or leads."""
     spend_columns: list[str] = Field(default_factory=list)
     control_columns: list[str] = Field(default_factory=list)
     lift_test_csv: Path | None = None

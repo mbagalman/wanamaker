@@ -89,6 +89,7 @@ def build_model_spec(cfg: WanamakerConfig) -> ModelSpec:
     return ModelSpec(
         channels=channel_specs,
         target_column=cfg.data.target_column,
+        target_type=cfg.data.target_type,
         date_column=cfg.data.date_column,
         control_columns=list(cfg.data.control_columns),
         channel_priors=channel_priors,
