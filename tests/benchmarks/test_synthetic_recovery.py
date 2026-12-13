@@ -18,6 +18,17 @@ from wanamaker.benchmarks.loaders import load_synthetic_ground_truth
 
 pytestmark = [pytest.mark.benchmark, pytest.mark.engine]
 
+RECOVERY_TARGET = 0.15
+"""FR-3.1 acceptance criterion for total media contribution."""
+
+RECOVERY_REGRESSION_BOUND = 0.25
+"""Worst recovery error tolerated while the target is unmet.
+
+Not an acceptance criterion. The fit measured about 21 % when this was set;
+the margin allows for differences between platforms. Tighten it as recovery
+improves, and delete it once ``RECOVERY_TARGET`` is met.
+"""
+
 
 @pytest.fixture(scope="module")
 def synthetic_fit():
@@ -51,8 +62,29 @@ def synthetic_fit():
     return fit_result, gt
 
 
+def _total_media_error(synthetic_fit) -> tuple[float, str]:
+    """Relative error of recovered total media contribution, and a description."""
+    fit_result, gt = synthetic_fit
+    expected = float(gt["total_media_contribution"])
+    recovered = sum(c.mean_contribution for c in fit_result.summary.channel_contributions)
+    error = abs(recovered - expected) / expected
+    return error, (
+        f"Total media contribution recovered {recovered:,.0f} "
+        f"vs expected {expected:,.0f} — error {error:.2%}"
+    )
+
+
+def test_total_media_recovery_has_not_regressed(synthetic_fit) -> None:
+    """Fails if the known gap below gets worse, which an xfail can't show."""
+    error, detail = _total_media_error(synthetic_fit)
+    assert error <= RECOVERY_REGRESSION_BOUND, (
+        f"{detail} is worse than the {RECOVERY_REGRESSION_BOUND:.0%} regression bound."
+    )
+
+
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason=(
         "Known gap: the default quick-mode fit recovers total media about 21 % "
         "below truth (FR-3.1 target is 15 %). Strict, so the marker must be "
@@ -60,16 +92,8 @@ def synthetic_fit():
     ),
 )
 def test_total_media_contribution_recovered_within_15pct(synthetic_fit) -> None:
-    fit_result, gt = synthetic_fit
-    expected = float(gt["total_media_contribution"])
-    recovered = sum(c.mean_contribution for c in fit_result.summary.channel_contributions)
-
-    error = abs(recovered - expected) / expected
-    assert error <= 0.15, (
-        f"Total media contribution recovered {recovered:,.0f} "
-        f"vs expected {expected:,.0f} — error {error:.2%} exceeds the "
-        "FR-3.1 15 % target."
-    )
+    error, detail = _total_media_error(synthetic_fit)
+    assert error <= RECOVERY_TARGET, f"{detail} exceeds the FR-3.1 15 % target."
 
 
 def test_top_3_channels_ranked_at_least_two_correct(synthetic_fit) -> None:
