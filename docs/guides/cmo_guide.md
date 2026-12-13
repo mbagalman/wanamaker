@@ -113,6 +113,13 @@ How to act on it:
 - Do not use ROI for spend-invariant channels as if Wanamaker learned a response
   curve from data.
 
+The table shows two figures. **Average ROI** is what the spend so far returned
+per dollar. **Marginal ROI** is the model's estimate of what one more dollar
+would return. Marginal ROI is usually the lower of the two, because channels
+have diminishing returns. When you are deciding where to add or trim budget,
+marginal ROI is the one to read: a channel can have earned well on average and
+still have little left to give.
+
 ## Model Trust Card
 
 The Trust Card is Wanamaker's credibility audit. It does not say "trust the

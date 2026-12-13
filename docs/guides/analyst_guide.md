@@ -330,6 +330,46 @@ A channel with the highest mean ROI is not always the best place to move budget.
 Look at the interval, saturation identifiability, historical spend range, and
 operational reality.
 
+### Reading Average ROI as the Return on More Spend
+
+Wanamaker reports two ROI figures per channel, each with a 95% credible
+interval:
+
+- **Average ROI** is the channel's total contribution divided by its total
+  spend. It describes the spend already made.
+- **Marginal ROI** is the model's estimate of the return on a further 1% of
+  spend, added in every period in proportion to what was spent there. It
+  describes the next dollar.
+
+Channels have diminishing returns, so marginal ROI is usually lower than average
+ROI. A channel with a high average ROI can have a low marginal ROI: most of its
+return has already been bought, and moving budget into it would pay less than
+the average suggests. Use marginal ROI when the question is "what if we spent a
+bit more or a bit less?", and average ROI when the question is "what did this
+channel do for us?".
+
+Things to keep in mind:
+
+- Marginal ROI depends on the shape of the saturation curve, which is harder to
+  estimate than the channel's total contribution. Expect wider intervals than
+  for average ROI.
+- It is a statement about a small change. The report's response-curve table
+  shows the return on larger steps (from 50% to 150% of what was spent). Steps
+  above 100% are beyond the spend the model saw.
+- Channels whose spend didn't vary get no marginal ROI. Their curve's shape
+  comes from prior knowledge only, so a marginal figure would not be an
+  estimate from your data.
+- The "all paid media" marginal ROI is the return on 1% more spend on every
+  channel at once, in the current mix. It is not the return on putting the next
+  dollar into the strongest channel. Channels without a marginal ROI are left
+  out of it, though the average ROI beside it includes them; the report then
+  names them and gives the share of spend the marginal figure covers.
+
+The definitions and formulas are in `wanamaker.model.marginal`. The values are
+in `summary.json` under each channel (`mroi_mean`, `mroi_hdi_low`,
+`mroi_hdi_high`, `mroi_evaluation_spend`, `response_curve`) and under
+`overall_roi`.
+
 ### Treating Extrapolation as Evidence
 
 If a future plan spends far above anything in history, the forecast is partly an

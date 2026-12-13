@@ -896,3 +896,49 @@ def test_lift_test_roi_leaves_out_carryover_from_earlier_spend(family: str) -> N
     }
     [implied] = _evaluate_at_fixed_values(model, [model["lift_window_roi__tv__0"]], values)
     assert float(implied) == pytest.approx(1.0, rel=1e-6)
+
+
+def test_scaled_totals_match_the_canonical_transforms() -> None:
+    """Marginal ROI inputs (#108): the model's contribution at scaled spend.
+
+    Worked example above (half-life 1 week, EC50 400, slope 1, coefficient 10).
+    Each scaled total must equal the canonical adstock and Hill transforms
+    applied to the scaled spend, so marginal ROI is a property of the same
+    curve the fit uses.
+    """
+    _require_engine_tests()
+    import pymc as pm
+
+    from wanamaker.engine.pymc import (
+        _SCALED_SPEND_MULTIPLIERS,
+        _SCALED_TOTAL_PREFIX,
+        PyMCEngine,
+        _observed_mask,
+    )
+    from wanamaker.model.marginal import SPEND_STEP, marginal_roi
+    from wanamaker.transforms.adstock import geometric_adstock
+    from wanamaker.transforms.saturation import hill_saturation
+
+    df = _worked_frame()
+    spec = _worked_spec()
+    mask = _observed_mask(df, "week", spec.holdout_config)
+    model, *_ = PyMCEngine()._build_model(pm, spec, df, "revenue", "week", observed_mask=mask)
+
+    graphs = [
+        model[f"{_SCALED_TOTAL_PREFIX}tv__{index}"]
+        for index in range(len(_SCALED_SPEND_MULTIPLIERS))
+    ]
+    totals = _evaluate_at_fixed_values(model, graphs, _WORKED_VALUES)
+
+    spend = np.asarray(_WORKED_SPEND)
+    for multiplier, total in zip(_SCALED_SPEND_MULTIPLIERS, totals, strict=True):
+        expected = 10.0 * np.sum(
+            hill_saturation(geometric_adstock(spend * multiplier, 0.5), ec50=400.0, slope=1.0)
+        )
+        assert float(total) == pytest.approx(expected, rel=1e-10)
+
+    # The 1 % step gives a marginal ROI below the average ROI (slope 1 is concave).
+    base = float(np.sum(_WORKED_CONTRIBUTION))
+    [mroi] = marginal_roi(np.array([base]), np.array([float(totals[-1])]), float(spend.sum()))
+    assert _SCALED_SPEND_MULTIPLIERS[-1] == 1.0 + SPEND_STEP
+    assert 0.0 < mroi < _WORKED_ROI
