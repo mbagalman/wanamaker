@@ -239,7 +239,8 @@ A run is not a self-contained file. Loading it rebuilds the model from the
 CSV it was fit on, so that file must still be available and unchanged;
 `load_run` checks it against the hash recorded at fit time and refuses a run
 whose data has been edited. If the CSV has moved, pass its new location with
-`data_csv=`. Everything runs on your machine.
+`data_csv=`. The same goes for the lift-test CSV of a calibrated run, with
+`lift_test_csv=`. Everything runs on your machine.
 
 ## Refresh Workflow
 

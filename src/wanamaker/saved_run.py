@@ -16,8 +16,9 @@ without going through the command line::
 
 A run is not self-contained. Rebuilding the model needs the CSV the run was
 fit on, because control scaling and the spend medians behind each response
-curve are computed from it. ``load_run`` checks that file against the hash
-recorded at fit time and refuses to load a run whose data has changed.
+curve are computed from it, and a calibrated run also needs its lift-test CSV.
+``load_run`` checks those files against the hashes recorded at fit time and
+refuses to load a run whose data has changed.
 
 Everything here runs locally; nothing is sent anywhere.
 """
@@ -201,11 +202,87 @@ def check_input_data_unchanged(paths: RunPaths, csv_path: Path, run_id: str) -> 
         )
 
 
+def lift_test_csv_path(cfg: WanamakerConfig) -> Path | None:
+    """Return the configured lift-test CSV path, or ``None`` if there is none."""
+    if cfg.calibration is not None and cfg.calibration.lift_tests is not None:
+        return Path(cfg.calibration.lift_tests.path)
+    return Path(cfg.data.lift_test_csv) if cfg.data.lift_test_csv is not None else None
+
+
+def check_lift_tests_unchanged(paths: RunPaths, cfg: WanamakerConfig, run_id: str) -> None:
+    """Raise unless the run's lift-test CSV still matches its recorded hash.
+
+    The lift-test priors are rebuilt from this CSV. If it has been edited
+    since the fit, the rebuilt model, the Trust Card's lift-test check and the
+    calibration comparison would pair the saved estimates with experiments
+    the run never saw. Runs without lift tests always pass.
+
+    Args:
+        paths: The run's ``RunPaths``.
+        cfg: The run's configuration, with the lift-test CSV's current path.
+        run_id: Run identifier, for the error message.
+
+    Raises:
+        SavedRunError: If the run has no recorded lift-test hash, the CSV is
+            missing, or its contents differ from what the run was fit with.
+    """
+    from wanamaker.artifacts import hash_file
+
+    lift_csv = lift_test_csv_path(cfg)
+    if lift_csv is None:
+        return
+    if not paths.lift_test_hash.exists():
+        raise SavedRunError(
+            f"run {run_id!r} has no recorded lift-test hash ({paths.lift_test_hash}), so "
+            "Wanamaker can't confirm the lift-test CSV is the one the run was fit with. "
+            "Re-run 'wanamaker fit'."
+        )
+    if not lift_csv.exists():
+        raise SavedRunError(
+            f"the lift-test CSV for run {run_id!r} is missing: {lift_csv}. Restore the "
+            "file the run was fit with, or fit a new run."
+        )
+    if hash_file(lift_csv) != paths.lift_test_hash.read_text().strip():
+        raise SavedRunError(
+            f"the lift-test CSV {lift_csv} has changed since run {run_id!r} was fit. "
+            "This run would be rebuilt with, and checked against, experiments it never "
+            "saw. Restore the original file, or fit a new run with the updated lift tests."
+        )
+
+
+def _with_moved_files(
+    cfg: WanamakerConfig,
+    run_id: str,
+    data_csv: str | Path | None,
+    lift_test_csv: str | Path | None,
+) -> WanamakerConfig:
+    """The run's config with its CSV paths replaced by the ones given."""
+    data: dict[str, Any] = {}
+    calibration = cfg.calibration
+    if data_csv is not None:
+        data["csv_path"] = Path(data_csv)
+    if lift_test_csv is not None:
+        if lift_test_csv_path(cfg) is None:
+            raise SavedRunError(
+                f"run {run_id!r} was fit without lift tests, so lift_test_csv does not "
+                "apply to it. To calibrate, add the lift tests to the config and fit a new run."
+            )
+        if calibration is not None and calibration.lift_tests is not None:
+            lift_tests = calibration.lift_tests.model_copy(update={"path": Path(lift_test_csv)})
+            calibration = calibration.model_copy(update={"lift_tests": lift_tests})
+        else:
+            data["lift_test_csv"] = Path(lift_test_csv)
+    return cfg.model_copy(
+        update={"data": cfg.data.model_copy(update=data), "calibration": calibration}
+    )
+
+
 def load_run(
     run_id: str,
     artifact_dir: str | Path = DEFAULT_ARTIFACT_DIR,
     *,
     data_csv: str | Path | None = None,
+    lift_test_csv: str | Path | None = None,
 ) -> SavedRun:
     """Load a fitted run so it can forecast from Python.
 
@@ -218,13 +295,15 @@ def load_run(
             when the path in the run's config no longer resolves, for
             example a relative path used from a different working
             directory. The file must be the same one: its hash is checked.
+        lift_test_csv: The same, for the lift-test CSV of a calibrated run.
 
     Returns:
         A ``SavedRun`` ready for ``forecast`` and ``compare``.
 
     Raises:
         SavedRunError: If the run or one of its files is missing, the
-            training CSV is missing or has changed since the fit, or the
+            training or lift-test CSV is missing or has changed since the
+            fit, ``lift_test_csv`` is given for an uncalibrated run, or the
             saved posterior does not match the model rebuilt from the
             run's config.
 
@@ -268,12 +347,9 @@ def load_run(
     if not paths.summary.exists():
         raise SavedRunError(f"summary.json missing for run {run_id!r} at {paths.summary}.")
 
-    cfg = load_config(paths.config)
-    if data_csv is not None:
-        cfg = cfg.model_copy(
-            update={"data": cfg.data.model_copy(update={"csv_path": Path(data_csv)})}
-        )
+    cfg = _with_moved_files(load_config(paths.config), run_id, data_csv, lift_test_csv)
     check_input_data_unchanged(paths, cfg.data.csv_path, run_id)
+    check_lift_tests_unchanged(paths, cfg, run_id)
     data = load_input_csv(cfg.data)
     model_spec = build_model_spec(cfg)
     summary = deserialize_summary(paths.summary.read_text())

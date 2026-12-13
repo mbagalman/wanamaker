@@ -20,7 +20,8 @@ from tests.unit.test_cli_forecast import (
     _write_run,
     stub_engine,  # noqa: F401 — pytest fixture
 )
-from wanamaker.saved_run import SavedRun, SavedRunError, load_run
+from wanamaker.artifacts import hash_file
+from wanamaker.saved_run import SavedRun, SavedRunError, lift_test_csv_path, load_run
 
 RUN_ID = "00000000_20260101T000000Z"
 
@@ -151,3 +152,63 @@ def test_incompatible_posterior_becomes_saved_run_error(
 
     with pytest.raises(SavedRunError, match="do not match the rebuilt model"):
         load_run(RUN_ID, artifact_dir)
+
+
+# ---------------------------------------------------------------------------
+# Calibrated runs
+# ---------------------------------------------------------------------------
+
+_LIFT_CSV = (
+    "channel,test_start,test_end,roi_estimate,roi_ci_lower,roi_ci_upper\n"
+    "search,2024-01-01,2024-01-14,2.0,1.6,2.4\n"
+)
+
+
+def _calibrated_run(tmp_path: Path, *, legacy_field: bool = False) -> tuple[Path, Path]:
+    """A saved run calibrated with one lift test; returns (artifact_dir, lift CSV)."""
+    artifact_dir, _ = _run(tmp_path)
+    run_dir = artifact_dir / "runs" / RUN_ID
+    lift_csv = tmp_path / "lift.csv"
+    lift_csv.write_text(_LIFT_CSV, encoding="utf-8")
+    (run_dir / "lift_test_hash.txt").write_text(hash_file(lift_csv))
+    config = run_dir / "config.yaml"
+    text = config.read_text()
+    if legacy_field:
+        text = text.replace("data:\n", f"data:\n  lift_test_csv: {lift_csv.as_posix()}\n")
+    else:
+        text += f"calibration:\n  lift_tests:\n    path: {lift_csv.as_posix()}\n"
+    config.write_text(text)
+    return artifact_dir, lift_csv
+
+
+@pytest.mark.parametrize("legacy_field", [False, True])
+def test_lift_test_csv_points_at_a_moved_copy(
+    tmp_path: Path,
+    stub_engine,  # noqa: F811
+    legacy_field: bool,
+) -> None:
+    artifact_dir, lift_csv = _calibrated_run(tmp_path, legacy_field=legacy_field)
+    moved = tmp_path / "moved_lift.csv"
+    lift_csv.rename(moved)
+
+    with pytest.raises(SavedRunError, match="lift-test CSV for run .* is missing"):
+        load_run(RUN_ID, artifact_dir)
+
+    run = load_run(RUN_ID, artifact_dir, lift_test_csv=moved)
+    assert lift_test_csv_path(run.config) == moved
+    assert list(stub_engine["model_spec"].lift_test_priors) == ["search"]
+
+
+def test_edited_lift_test_csv_is_refused(tmp_path: Path, stub_engine) -> None:  # noqa: F811
+    artifact_dir, lift_csv = _calibrated_run(tmp_path)
+    lift_csv.write_text(_LIFT_CSV.replace("2.0", "3.0"), encoding="utf-8")
+
+    with pytest.raises(SavedRunError, match="lift-test CSV .* has changed since run"):
+        load_run(RUN_ID, artifact_dir)
+    assert "data_rows" not in stub_engine
+
+
+def test_lift_test_csv_for_an_uncalibrated_run_is_refused(tmp_path: Path) -> None:
+    artifact_dir, _ = _run(tmp_path)
+    with pytest.raises(SavedRunError, match="was fit without lift tests"):
+        load_run(RUN_ID, artifact_dir, lift_test_csv=tmp_path / "lift.csv")
