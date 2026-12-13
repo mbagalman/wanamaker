@@ -215,6 +215,32 @@ A few rules about plans:
   forecast from a saved run stop with an error. Restore the original file, or
   run `refresh` on the new data and forecast from that run.
 
+### Forecasting From Python
+
+Another tool (a planning spreadsheet's backend, a notebook, a scheduled job)
+can load a fitted run and forecast from it without the command line:
+
+```python
+import wanamaker
+
+run = wanamaker.load_run("<run_id>")  # looks in ./.wanamaker
+result = run.forecast("plans/q3.csv")  # or a pandas DataFrame
+result.mean, result.hdi_low, result.hdi_high  # one value per plan period
+result.draws  # per-draw outcomes
+
+ranked = run.compare(["plans/q3.csv", "plans/q3_shift.csv"])
+```
+
+These are the same computations as `wanamaker forecast` and
+`wanamaker compare-scenarios`, with the same warnings for spend outside the
+range the model saw. `run.summary` holds the ROI and contribution estimates.
+
+A run is not a self-contained file. Loading it rebuilds the model from the
+CSV it was fit on, so that file must still be available and unchanged;
+`load_run` checks it against the hash recorded at fit time and refuses a run
+whose data has been edited. If the CSV has moved, pass its new location with
+`data_csv=`. Everything runs on your machine.
+
 ## Refresh Workflow
 
 Refresh is one of Wanamaker's headline features. When new data arrives, you can

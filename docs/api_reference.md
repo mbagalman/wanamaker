@@ -370,6 +370,14 @@ run:
 
 ::: wanamaker.cli
 
+### Saved Runs
+
+`wanamaker.load_run` opens a fitted run from Python and returns a `SavedRun`
+that forecasts budget plans. It is the supported way for another tool to get
+predictions from a fitted model.
+
+::: wanamaker.saved_run
+
 ### Configuration
 
 ::: wanamaker.config
