@@ -21,6 +21,7 @@ package loader so they ship with installed wheels.
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
@@ -153,6 +154,8 @@ def build_executive_summary_context(
         "holdout_window": holdout_window(summary),
         "total_media_contribution": float(total_media),
         "channels": channels_ranked,
+        "overall_roi": summary.overall_roi,
+        "has_marginal_roi": any(c["mroi_mean"] is not None for c in channels),
         "trust_card": trust_card,
         "trust_card_link": trust_card_link or "trust_card.md",
         "weak_dimensions": weak_dimensions,
@@ -301,6 +304,13 @@ def _channel_view(
         "observed_spend_min": float(contribution.observed_spend_min),
         "observed_spend_max": float(contribution.observed_spend_max),
         "confidence": confidence,
+        # None when the run didn't record a marginal ROI for this channel.
+        "mroi_mean": contribution.mroi_mean,
+        "mroi_hdi_low": contribution.mroi_hdi_low,
+        "mroi_hdi_high": contribution.mroi_hdi_high,
+        "response_curve": [
+            dataclasses.asdict(point) for point in (contribution.response_curve or [])
+        ],
     }
 
 

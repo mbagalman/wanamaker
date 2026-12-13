@@ -51,6 +51,29 @@ class ParameterSummary:
 
 
 @dataclass(frozen=True)
+class ResponseCurvePoint:
+    """A channel's modelled contribution at a multiple of its observed spend.
+
+    Every period's spend is multiplied by ``spend_multiplier`` and the
+    contribution recomputed through the fitted adstock and saturation
+    (``wanamaker.model.marginal``).
+    """
+
+    spend_multiplier: float
+    total_spend: float
+    """Channel spend over the reporting window at this multiple."""
+    contribution_mean: float
+    contribution_hdi_low: float
+    contribution_hdi_high: float
+    step_roi_mean: float
+    """Return on the spend added since the previous point (since zero spend
+    for the first point): added contribution divided by added spend."""
+    step_roi_hdi_low: float
+    step_roi_hdi_high: float
+    interval_mass: float = 0.95
+
+
+@dataclass(frozen=True)
 class ChannelContributionSummary:
     """Posterior summary of a channel's absolute contribution to the target.
 
@@ -83,6 +106,47 @@ class ChannelContributionSummary:
     """
     spend_invariant: bool = False
     """True when saturation could not be estimated from data (FR-3.2)."""
+    mroi_mean: float | None = None
+    """Marginal ROI: the return on a further 1 % of spend in every period,
+    added contribution divided by added spend (``wanamaker.model.marginal``).
+    Lower than ``roi_mean`` when the channel has diminishing returns at its
+    observed spend.
+
+    ``None`` when the channel had no spend, when its spend didn't vary (the
+    curve's shape then comes from the prior, not the data), or in summaries
+    written before this field existed."""
+    mroi_hdi_low: float | None = None
+    mroi_hdi_high: float | None = None
+    mroi_evaluation_spend: float | None = None
+    """Channel spend over the reporting window, the level the marginal ROI is
+    taken at."""
+    response_curve: list[ResponseCurvePoint] | None = None
+    """Contribution at fixed multiples of observed spend, lowest first.
+    ``None`` in the same cases as ``mroi_mean``."""
+
+
+@dataclass(frozen=True)
+class OverallRoiSummary:
+    """Average and marginal ROI of all paid media together.
+
+    The average covers every channel with spend. The marginal ROI is the
+    return on a further 1 % of spend on every channel at once, so it describes
+    the next dollar spread across the current mix, not the next dollar on the
+    strongest channel. It covers only the channels that report a marginal ROI
+    (``mroi_channels``).
+    """
+
+    total_spend: float
+    roi_mean: float
+    roi_hdi_low: float
+    roi_hdi_high: float
+    mroi_mean: float | None = None
+    mroi_hdi_low: float | None = None
+    mroi_hdi_high: float | None = None
+    mroi_evaluation_spend: float | None = None
+    """Spend of the channels in ``mroi_channels`` over the reporting window."""
+    mroi_channels: list[str] = field(default_factory=list)
+    interval_mass: float = 0.95
 
 
 @dataclass(frozen=True)
@@ -208,3 +272,6 @@ class PosteriorSummary:
     without_lift_tests: FitWithoutLiftTests | None = None
     """The comparison fit for the Trust Card's lift-test check. ``None`` when
     the run had no lift tests or was written before this field existed."""
+    overall_roi: OverallRoiSummary | None = None
+    """Average and marginal ROI of all paid media together. ``None`` when no
+    channel had spend or the summary was written before this field existed."""

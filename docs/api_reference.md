@@ -398,6 +398,8 @@ run:
 
 ::: wanamaker.model.priors
 
+::: wanamaker.model.marginal
+
 ::: wanamaker.model.builder
 
 ### Engine

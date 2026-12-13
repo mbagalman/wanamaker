@@ -88,6 +88,29 @@ No channel contributions were estimated for this run.
 ## ROI summary
 
 {% if channels %}
+{% if has_marginal_roi %}
+Average ROI is what the spend so far returned per unit. Marginal ROI is the
+model's estimate of what a further 1% of spend would return per unit. A channel
+with a high average ROI can have a low marginal ROI: most of its return may
+already have been bought.
+
+| Channel | Average ROI | 95% credible interval | Marginal ROI | 95% credible interval | Confidence |
+|---|---|---|---|---|---|
+{% for channel in channels %}
+{% if channel.spend_invariant %}
+| `{{ channel.name }}` | n/a | n/a | n/a | n/a | weak (spend invariant) |
+{% else %}
+| `{{ channel.name }}` | {{ "{:.2f}".format(channel.roi_mean) }} | {{ "{:.2f}".format(channel.roi_hdi_low) }}–{{ "{:.2f}".format(channel.roi_hdi_high) }} | {% if channel.mroi_mean is not none %}{{ "{:.2f}".format(channel.mroi_mean) }} | {{ "{:.2f}".format(channel.mroi_hdi_low) }}–{{ "{:.2f}".format(channel.mroi_hdi_high) }}{% else %}n/a | n/a{% endif %} | {{ channel.confidence }} |
+{% endif %}
+{% endfor %}
+{% if overall_roi %}
+| **All paid media** | {{ "{:.2f}".format(overall_roi.roi_mean) }} | {{ "{:.2f}".format(overall_roi.roi_hdi_low) }}–{{ "{:.2f}".format(overall_roi.roi_hdi_high) }} | {% if overall_roi.mroi_mean is not none %}{{ "{:.2f}".format(overall_roi.mroi_mean) }} | {{ "{:.2f}".format(overall_roi.mroi_hdi_low) }}–{{ "{:.2f}".format(overall_roi.mroi_hdi_high) }}{% else %}n/a | n/a{% endif %} | |
+{% endif %}
+
+The marginal ROI for all paid media is the return on 1% more spend on every
+channel at once, in the current mix. It is not the return on putting the next
+unit of spend into the strongest channel.
+{% else %}
 | Channel | ROI (mean) | 95% credible interval | Confidence |
 |---|---|---|---|
 {% for channel in channels %}
@@ -97,6 +120,7 @@ No channel contributions were estimated for this run.
 | `{{ channel.name }}` | {{ "{:.2f}".format(channel.roi_mean) }} | {{ "{:.2f}".format(channel.roi_hdi_low) }}–{{ "{:.2f}".format(channel.roi_hdi_high) }} | {{ channel.confidence }} |
 {% endif %}
 {% endfor %}
+{% endif %}
 {% else %}
 ROI estimates were not available for this run.
 {% endif %}
