@@ -32,6 +32,10 @@ How the search works:
    those forecasts, not the interpolated ones, are what is reported. A
    suggested plan saved to CSV and passed to ``wanamaker forecast`` gives the
    same numbers.
+5. For a target, interpolation only says where to start looking. A plan is
+   accepted when its own forecast reaches the target with the requested
+   probability, and the search moves up or down in spend until it has the
+   lowest such plan next to one that falls short (see ``_lowest_reaching``).
 
 The limits are the per-channel ones in ``ScenarioGenerationConstraints``:
 ``max_channel_change``, locked and excluded channels, ``min_spend`` and
@@ -43,8 +47,8 @@ are not used: here the budget is what the caller asks for.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -143,7 +147,7 @@ class UnreachedTarget:
 
     requested_probability: float
     best_probability: float
-    """The highest probability found within the limits (interpolated)."""
+    """The highest probability among the plans forecast in the search."""
     at_total_spend: float
 
 
@@ -240,6 +244,11 @@ def channel_limits(
         One ``ChannelLimit`` per channel, in the summary's order. A channel
         that can't move has ``low == high == baseline_spend`` and a
         ``held_reason``.
+
+    Raises:
+        ValueError: If the limits leave a channel no allowed spend, including a
+            channel held at a baseline outside its own ``min_spend`` or
+            ``max_spend``.
     """
     locked = set(constraints.locked_channels)
     excluded = set(constraints.excluded_channels)
@@ -260,6 +269,9 @@ def channel_limits(
         elif baseline <= 0:
             reason = "zero_baseline"
         if reason is not None:
+            _require_held_within_bounds(
+                channel, baseline, reason, min_spend.get(channel), max_spend.get(channel)
+            )
             limits.append(ChannelLimit(channel, baseline, baseline, baseline, reason))
             continue
 
@@ -289,6 +301,32 @@ def channel_limits(
     return limits
 
 
+_HELD_BECAUSE = {
+    "locked": "it is listed in scenario_generation.locked_channels",
+    "excluded": "it is listed in scenario_generation.excluded_channels",
+    "spend_invariant": "its spend didn't vary in the fitted data",
+    "zero_baseline": "it has no baseline spend to scale",
+}
+
+
+def _require_held_within_bounds(
+    channel: str, baseline: float, reason: str, minimum: float | None, maximum: float | None
+) -> None:
+    """Raise if a channel that can't move sits outside its own spend bounds."""
+    tolerance = 1e-9 * max(abs(baseline), 1.0)
+    if minimum is not None and baseline < minimum - tolerance:
+        problem = f"below scenario_generation.min_spend ({minimum:,.2f})"
+    elif maximum is not None and baseline > maximum + tolerance:
+        problem = f"above scenario_generation.max_spend ({maximum:,.2f})"
+    else:
+        return
+    raise ValueError(
+        f"channel {channel!r} is held at its baseline spend of {baseline:,.2f} because "
+        f"{_HELD_BECAUSE[reason]}, but that is {problem}. Change the bound, or change the "
+        "channel's spend in the baseline plan."
+    )
+
+
 def suggest_plan(
     posterior_summary: PosteriorSummary,
     baseline: str | Path | pd.DataFrame,
@@ -303,8 +341,9 @@ def suggest_plan(
     """Suggest a plan for a budget, or the lowest-budget plans for a target.
 
     With ``target`` and no ``budget``, returns one plan per entry of
-    ``TARGET_PROBABILITIES``: the lowest total spend whose best split reaches
-    the target with at least that probability. Otherwise returns one plan: the
+    ``TARGET_PROBABILITIES``: the lowest total spend found whose best split
+    reaches the target with at least that probability in the engine's own
+    forecast. Otherwise returns one plan: the
     best split of ``budget`` (the baseline's total when ``budget`` is ``None``),
     with its probability of reaching ``target`` if one is given.
 
@@ -364,22 +403,31 @@ def suggest_plan(
     plans: list[EvaluatedPlan] = []
     unreached: list[UnreachedTarget] = []
     if target is not None and budget is None:
-        probabilities = search.target_probabilities(target)
+        candidates = search.candidates()
+        estimated = search.estimated_probabilities(candidates, target)
+        checked: dict[int, EvaluatedPlan] = {}
+
+        def probability_at(index: int) -> float:
+            if index not in checked:
+                checked[index] = evaluate("candidate", candidates[index], None)
+            probability = checked[index].probability_reaches_target
+            assert probability is not None  # a target was given
+            return probability
+
         seen: set[int] = set()
         for requested in TARGET_PROBABILITIES:
-            reaching = np.flatnonzero(probabilities >= requested)
-            if reaching.size == 0:
-                at = int(np.argmax(probabilities))
+            found = _lowest_reaching(probability_at, estimated, requested)
+            if found is None:
+                at = max(sorted(checked), key=probability_at)
                 unreached.append(
-                    UnreachedTarget(requested, float(probabilities[at]), search.total_spend(at))
+                    UnreachedTarget(requested, probability_at(at), checked[at].total_spend)
                 )
                 continue
-            units = int(reaching[0])
-            if units in seen:
+            if found in seen:
                 continue
-            seen.add(units)
+            seen.add(found)
             label = f"target_{round(requested * 100)}pct"
-            plans.append(evaluate(label, search.spends(units), requested))
+            plans.append(replace(checked[found], label=label, requested_probability=requested))
     else:
         wanted = sum(baseline_spends.values()) if budget is None else float(budget)
         tolerance = 1e-9 * max(abs(highest), 1.0)
@@ -401,6 +449,64 @@ def suggest_plan(
         unreached=unreached,
         spend_range=(lowest, highest),
     )
+
+
+def _lowest_reaching(
+    probability_at: Callable[[int], float],
+    estimated: NDArray[np.float64],
+    requested: float,
+) -> int | None:
+    """Index of the lowest-spend candidate that reaches ``requested``.
+
+    ``estimated`` (interpolated) picks the starting point and
+    ``probability_at`` (an engine forecast, so worth using sparingly) decides.
+    From the start the search steps away in doubling strides until it has one
+    candidate that falls short and one, at higher spend, that reaches; then it
+    halves the gap until they are neighbours. The returned candidate always
+    reaches. It is the lowest overall when the probability rises with spend;
+    if it dips somewhere, a lower candidate could have been passed over.
+
+    When the estimate says nothing reaches, only the candidate with the
+    highest estimate and the highest-spend candidate are tried.
+
+    Returns:
+        The index, or ``None`` if no candidate tried reaches.
+    """
+    last = estimated.size - 1
+    reaching = np.flatnonzero(estimated >= requested)
+    start = int(reaching[0]) if reaching.size else int(np.argmax(estimated))
+
+    short = -1  # highest index known to fall short; -1 is below every candidate
+    if probability_at(start) >= requested:
+        reaches = start
+        stride = 1
+        while reaches > 0:
+            lower = max(reaches - stride, 0)
+            if probability_at(lower) < requested:
+                short = lower
+                break
+            reaches = lower
+            stride *= 2
+    else:
+        short = start
+        stride = 1 if reaching.size else last + 1
+        while True:
+            if short == last:
+                return None
+            higher = min(short + stride, last)
+            if probability_at(higher) >= requested:
+                reaches = higher
+                break
+            short = higher
+            stride *= 2
+
+    while reaches - short > 1:
+        middle = (reaches + short) // 2
+        if probability_at(middle) >= requested:
+            reaches = middle
+        else:
+            short = middle
+    return reaches
 
 
 class _Search:
@@ -429,12 +535,6 @@ class _Search:
         self._floor = sum(limit.low for limit in limits)
         self._span = sum(limit.high - limit.low for limit in self._free)
 
-    def total_spend(self, units: int, unit: float | None = None) -> float:
-        return self._floor + units * (self._unit() if unit is None else unit)
-
-    def _unit(self) -> float:
-        return self._span / BUDGET_UNITS if self._span > 0 else 0.0
-
     def _mean_response(
         self, limit: ChannelLimit, spend: NDArray[np.float64]
     ) -> NDArray[np.float64]:
@@ -445,7 +545,7 @@ class _Search:
     def _solve(self, unit: float) -> tuple[NDArray[np.float64], list[NDArray[np.int64]]]:
         values = []
         for limit in self._free:
-            max_units = int(np.floor((limit.high - limit.low) / unit + 1e-9)) if unit > 0 else 0
+            max_units = int(np.floor((limit.high - limit.low) / unit + 1e-9))
             spend = limit.low + unit * np.arange(max_units + 1, dtype=np.float64)
             values.append(self._mean_response(limit, spend))
         return best_splits(values)
@@ -453,47 +553,83 @@ class _Search:
     def _spends_from_split(self, split: list[int], unit: float) -> dict[str, float]:
         spends = {limit.channel: limit.low for limit in self._limits}
         for limit, units in zip(self._free, split, strict=True):
-            spends[limit.channel] = limit.low + units * unit
+            spends[limit.channel] = min(limit.low + units * unit, limit.high)
         return spends
 
-    def spends(self, units: int) -> dict[str, float]:
-        """Best split at ``units`` of the default unit above the lowest spend."""
-        unit = self._unit()
-        _, choices = self._solve(unit)
-        return self._spends_from_split(split_for(choices, units), unit)
+    def _at_lowest(self) -> dict[str, float]:
+        return {limit.channel: limit.low for limit in self._limits}
+
+    def candidates(self) -> list[dict[str, float]]:
+        """The best split at each total spend searched, lowest spend first.
+
+        Totals rise one budget unit at a time. Each channel's range is cut to
+        whole units, so the last of those can stop short of the highest
+        allowed spend; every channel at its limit is added as a final one.
+        """
+        if self._span <= 0:
+            return [self._at_lowest()]
+        unit = self._span / BUDGET_UNITS
+        best, choices = self._solve(unit)
+        plans = [
+            self._spends_from_split(split_for(choices, units), unit) for units in range(best.size)
+        ]
+        highest = {limit.channel: limit.high for limit in self._limits}
+        if sum(highest.values()) - sum(plans[-1].values()) > 1e-9 * self._span:
+            plans.append(highest)
+        return plans
 
     def spends_for_budget(self, budget: float) -> dict[str, float]:
         """Best split of exactly ``budget``."""
-        extra = budget - self._floor
-        if not self._free or extra <= 0 or self._span <= 0:
-            return {limit.channel: limit.low for limit in self._limits}
+        extra = min(budget - self._floor, self._span)
+        if extra <= 0:
+            return self._at_lowest()
         # Pick a unit that divides the money above the floor exactly.
         n_units = max(1, round(BUDGET_UNITS * extra / self._span))
         unit = extra / n_units
         best, choices = self._solve(unit)
-        # Rounding each channel's range down to whole units can leave the top
-        # of the range out of reach; fall back to the largest total that fits.
+        # Near the top of the range, whole units may not hold the full budget:
+        # each channel's range is cut to whole units. Place what is left in the
+        # room below the channels' limits, best average return first.
         n_units = min(n_units, best.size - 1)
-        return self._spends_from_split(split_for(choices, n_units), unit)
+        spends = self._spends_from_split(split_for(choices, n_units), unit)
+        return self._place_remainder(spends, budget - sum(spends.values()))
 
-    def target_probabilities(self, target: float) -> NDArray[np.float64]:
-        """Probability of reaching ``target`` at each number of budget units.
+    def _place_remainder(self, spends: dict[str, float], remainder: float) -> dict[str, float]:
+        placed = dict(spends)
+        while remainder > 1e-9 * self._span:
+            best_channel, best_amount, best_return = None, 0.0, -np.inf
+            for limit in self._free:
+                now = placed[limit.channel]
+                amount = min(remainder, limit.high - now)
+                if amount <= 1e-12 * self._span:
+                    continue
+                before, after = self._mean_response(limit, np.array([now, now + amount]))
+                if (after - before) / amount > best_return:
+                    best_channel, best_amount = limit.channel, amount
+                    best_return = (after - before) / amount
+            if best_channel is None:
+                break
+            placed[best_channel] += best_amount
+            remainder -= best_amount
+        return placed
 
-        Uses the interpolated response: baseline draws plus each channel's
-        change in contribution, per draw.
+    def estimated_probabilities(
+        self, candidates: Sequence[dict[str, float]], target: float
+    ) -> NDArray[np.float64]:
+        """Interpolated probability that each candidate reaches ``target``.
+
+        Baseline draws plus each channel's change in contribution, per draw.
+        Guides the search only; the engine's forecast decides.
         """
-        unit = self._unit()
-        best, choices = self._solve(unit)
-        probabilities = np.zeros(best.size)
         at_baseline = {
             limit.channel: self._draws_at(limit, limit.baseline_spend) for limit in self._free
         }
-        for units in range(best.size):
+        probabilities = np.zeros(len(candidates))
+        for index, spends in enumerate(candidates):
             totals = self._baseline_totals.copy()
-            for limit, taken in zip(self._free, split_for(choices, units), strict=True):
-                spend = limit.low + taken * unit
-                totals += self._draws_at(limit, spend) - at_baseline[limit.channel]
-            probabilities[units] = probability_of_reaching(totals, target)
+            for limit in self._free:
+                totals += self._draws_at(limit, spends[limit.channel]) - at_baseline[limit.channel]
+            probabilities[index] = probability_of_reaching(totals, target)
         return probabilities
 
     def _draws_at(self, limit: ChannelLimit, spend: float) -> NDArray[np.float64]:

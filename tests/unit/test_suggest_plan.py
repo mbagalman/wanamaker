@@ -368,3 +368,138 @@ def test_compare_scenarios_reports_target_probability() -> None:
     # reaches it for k >= 0.9.
     assert by_name["Plan 1"].probability_reaches_target == 0.25
     assert by_name["Plan 2"].probability_reaches_target == 0.75
+
+
+# ---------------------------------------------------------------------------
+# Exact forecasts decide; interpolation only guides the search
+# ---------------------------------------------------------------------------
+
+
+class _StepEngine(_SqrtEngine):
+    """Channel a pays nothing until a step, placed between two grid points.
+
+    Interpolating across the step credits spend below it with outcome the
+    engine's own forecast doesn't give.
+    """
+
+    step = 560.0  # grid points around it: 550 and 600 (baseline 500)
+
+    def _totals(self, spend_by_channel: dict[str, float]) -> np.ndarray:
+        media = 100.0 * (spend_by_channel["a"] >= self.step) + 0.001 * spend_by_channel["b"]
+        return _DRAW_SCALES * media
+
+    def channel_response(self, posterior_summary, new_data, multipliers, seed):
+        a, b = float(new_data["a"].sum()), float(new_data["b"].sum())
+        return {
+            "a": np.stack([_DRAW_SCALES * 100.0 * (m * a >= self.step) for m in multipliers]),
+            "b": np.stack([_DRAW_SCALES * 0.001 * m * b for m in multipliers]),
+        }
+
+
+@pytest.mark.parametrize("step", [510.0, 560.0, 590.0])
+def test_target_plans_meet_their_probability_in_the_exact_forecast(step: float) -> None:
+    engine = _StepEngine()
+    engine.step = step
+
+    result = suggest_plan(
+        _summary(), _baseline(), _constraints(), seed=0, engine=engine, target=50.0
+    )
+
+    assert result.plans
+    for plan in result.plans:
+        assert plan.requested_probability is not None
+        assert plan.probability_reaches_target is not None
+        assert plan.probability_reaches_target >= plan.requested_probability
+        assert plan.spend_by_channel["a"] >= step
+    # The lowest such spend is just above the step, with b at zero.
+    assert result.plans[0].total_spend <= step + 2 * 2000.0 / 400
+
+
+def test_unreached_target_reports_an_exact_probability() -> None:
+    """The step sits above a's highest allowed spend, so nothing reaches 50."""
+    engine = _StepEngine()
+    engine.step = 590.0
+
+    result = suggest_plan(
+        _summary(),
+        _baseline(),
+        _constraints(max_channel_change=0.16),
+        seed=0,
+        engine=engine,
+        target=50.0,
+    )
+
+    assert result.plans == []
+    assert [row.best_probability for row in result.unreached] == [0.0, 0.0, 0.0]
+
+
+def _three_to_one_baseline() -> pd.DataFrame:
+    return pd.DataFrame({"period": ["2026-01-05"], "a": [1003.0], "b": [997.0]})
+
+
+@pytest.mark.parametrize("budget", [1000.0, 1777.7, 2000.0, 2995.0, 2999.9, 3000.0])
+def test_budget_is_spent_in_full_when_channel_ranges_do_not_divide_evenly(budget: float) -> None:
+    result = suggest_plan(
+        _summary(),
+        _three_to_one_baseline(),
+        _constraints(max_channel_change=0.5),
+        seed=0,
+        engine=_SqrtEngine(),
+        budget=budget,
+    )
+
+    [plan] = result.plans
+    assert plan.total_spend == pytest.approx(budget, rel=1e-9)
+    for limit in result.limits:
+        spend = plan.spend_by_channel[limit.channel]
+        assert limit.low - 1e-9 <= spend <= limit.high + 1e-9
+
+
+def test_target_reached_only_at_the_highest_allowed_spend() -> None:
+    """Every channel at its limit must be considered, not just whole units."""
+    top = 3 * np.sqrt(1003.0 * 1.5) + np.sqrt(997.0 * 1.5)
+    result = suggest_plan(
+        _summary(),
+        _three_to_one_baseline(),
+        _constraints(max_channel_change=0.5),
+        seed=0,
+        engine=_SqrtEngine(),
+        target=float(1.1 * top * (1 - 1e-9)),
+    )
+
+    [plan] = result.plans
+    assert plan.requested_probability == 0.5
+    assert plan.total_spend == pytest.approx(3000.0)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "summary_overrides", "reason"),
+    [
+        ({"locked_channels": ("a",), "min_spend": (("a", 600.0),)}, {}, "locked"),
+        ({"excluded_channels": ("a",), "max_spend": (("a", 400.0),)}, {}, "excluded"),
+        ({"max_spend": (("a", 400.0),)}, {"a": {"spend_invariant": True}}, "vary"),
+    ],
+)
+def test_held_channel_outside_its_bounds_is_refused(
+    overrides: dict, summary_overrides: dict, reason: str
+) -> None:
+    with pytest.raises(ValueError, match=f"channel 'a'.*{reason}"):
+        channel_limits(_summary(**summary_overrides), _baseline(), _constraints(**overrides))
+
+
+def test_zero_baseline_channel_with_a_minimum_is_refused() -> None:
+    with pytest.raises(ValueError, match="channel 'a'.*no baseline spend"):
+        channel_limits(
+            _summary(),
+            _baseline().assign(a=[0.0, 0.0]),
+            _constraints(min_spend=(("a", 10.0),)),
+        )
+
+
+def test_held_channel_within_its_bounds_is_accepted() -> None:
+    [a, _] = channel_limits(
+        _summary(),
+        _baseline(),
+        _constraints(locked_channels=("a",), min_spend=(("a", 500.0),), max_spend=(("a", 500.0),)),
+    )
+    assert (a.low, a.high, a.held_reason) == (500.0, 500.0, "locked")
