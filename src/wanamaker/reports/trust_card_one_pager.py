@@ -108,7 +108,7 @@ def build_trust_card_one_pager_context(
             {
                 "name_label": label_for(d.name),
                 "status": d.status.value,
-                "sentence": consequence_for(d.name, d.status),
+                "sentence": consequence_for(d.name, d.status, d.incomplete_check),
             }
         )
         if d.status == TrustStatus.WEAK:

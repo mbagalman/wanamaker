@@ -470,6 +470,7 @@ def deserialize_trust_card(json_str: str) -> Any:
             name=dim["name"],
             status=TrustStatus(dim["status"]),
             explanation=dim["explanation"],
+            incomplete_check=dim.get("incomplete_check"),
         )
         for dim in d.get("dimensions", [])
     ]
