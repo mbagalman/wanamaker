@@ -138,6 +138,12 @@ RUNTIME_SETTINGS: dict[str, RuntimeSettings] = {
 }
 
 
+# Draws for the lift-test comparison fit, as a multiple of the main fit's. In
+# quick mode (500 draws) the channel a test covers fell short of the Trust
+# Card's ESS limit of 100 without the test, so the check came back inconclusive.
+_COMPARISON_DRAWS_MULTIPLIER = 2
+
+
 class PyMCEngine:
     """Concrete PyMC implementation of the ``Engine`` Protocol."""
 
@@ -301,6 +307,10 @@ class PyMCEngine:
         already used it. The check is a simple interval version of a
         prior-data conflict check, with the test as the new data (Box 1980;
         Evans & Moshonov 2006, "Checking for prior-data conflict").
+
+        It samples ``_COMPARISON_DRAWS_MULTIPLIER`` times the main fit's draws:
+        with no lift test to pin a channel down, its coefficient mixes more
+        slowly, and the check is only read from a reliable fit.
         """
         if not getattr(model_spec, "lift_test_priors", None):
             return None
@@ -316,7 +326,7 @@ class PyMCEngine:
         )
         with model:
             idata = pm.sample(
-                draws=settings.draws,
+                draws=settings.draws * _COMPARISON_DRAWS_MULTIPLIER,
                 tune=settings.tune,
                 chains=settings.chains,
                 target_accept=settings.target_accept,
