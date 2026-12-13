@@ -278,7 +278,7 @@ In the default flow, the data validation step is required before model fitting. 
 ### 5.3 Model Fitting
 
 **FR-3.1 — Default Model Specification**
-Geometric adstock (per-channel half-life prior driven by channel category), Hill saturation (per-channel slope and EC50 priors driven by channel category), additive linear combination of transformed media plus controls, weakly-informative priors on all coefficients.
+Geometric adstock (per-channel half-life prior driven by channel category), Hill saturation (per-channel slope and EC50 priors driven by channel category), additive linear combination of transformed media plus controls, a yearly cycle and linear trend in the baseline (on by default, configurable), weakly-informative priors on all coefficients.
 
 *Acceptance:* On a synthetic ground-truth dataset with known media contributions, the default model must (a) recover total media contribution within 15%, (b) rank the top 3 channels correctly in at least 80% of simulation runs, and (c) produce 95% credible intervals that cover the true parameter at a rate between 90% and 99% across simulation runs (a basic frequentist check on Bayesian credible interval honesty).
 

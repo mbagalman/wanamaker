@@ -29,17 +29,22 @@ def synthetic_fit():
     """
     pytest.importorskip("pymc")
 
+    from wanamaker.config import SeasonalityConfig
     from wanamaker.engine.pymc import PyMCEngine
-    from wanamaker.model.spec import ChannelSpec, ModelSpec
+    from wanamaker.model.spec import ChannelSpec, ModelSpec, SeasonalitySpec
 
     df, gt = load_synthetic_ground_truth()
 
     channels = [ChannelSpec(name=ch["name"], category=ch["category"]) for ch in gt["channels"]]
+    default = SeasonalityConfig()  # what a YAML user gets
     model_spec = ModelSpec(
         channels=channels,
         target_column=gt["target_column"],
         date_column=gt["date_column"],
         control_columns=list(gt["control_columns"]),
+        seasonality=SeasonalitySpec(
+            fourier_order=default.fourier_order, include_trend=default.trend
+        ),
     )
     engine = PyMCEngine()
     fit_result = engine.fit(model_spec, df, seed=42, runtime_mode="quick")

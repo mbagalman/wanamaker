@@ -22,7 +22,13 @@ from wanamaker.config import WanamakerConfig
 from wanamaker.data.io import load_lift_test_csv
 from wanamaker.data.taxonomy import DEFAULT_CHANNEL_CATEGORIES
 from wanamaker.model.priors import default_priors_for_category
-from wanamaker.model.spec import ChannelSpec, LiftPrior, LiftTestWindow, ModelSpec
+from wanamaker.model.spec import (
+    ChannelSpec,
+    LiftPrior,
+    LiftTestWindow,
+    ModelSpec,
+    SeasonalitySpec,
+)
 
 _NORMAL_95_Z = 1.959963984540054
 
@@ -73,6 +79,13 @@ def build_model_spec(cfg: WanamakerConfig) -> ModelSpec:
     channel_priors = {ch.name: default_priors_for_category(ch.category) for ch in cfg.channels}
     lift_test_priors = _load_lift_test_priors(cfg)
 
+    seasonality = None
+    if cfg.seasonality.fourier_order > 0 or cfg.seasonality.trend:
+        seasonality = SeasonalitySpec(
+            fourier_order=cfg.seasonality.fourier_order,
+            include_trend=cfg.seasonality.trend,
+        )
+
     return ModelSpec(
         channels=channel_specs,
         target_column=cfg.data.target_column,
@@ -80,6 +93,7 @@ def build_model_spec(cfg: WanamakerConfig) -> ModelSpec:
         control_columns=list(cfg.data.control_columns),
         channel_priors=channel_priors,
         lift_test_priors=lift_test_priors,
+        seasonality=seasonality,
         runtime_mode=cfg.run.runtime_mode,
     )
 
