@@ -310,6 +310,7 @@ def build_showcase_context(
         "channels": exec_ctx["channels"],
         "total_media_contribution": exec_ctx["total_media_contribution"],
         "overall_roi": exec_ctx["overall_roi"],
+        "marginal_coverage": exec_ctx["marginal_coverage"],
         "has_marginal_roi": exec_ctx["has_marginal_roi"],
         "marginal_curve_header": RESPONSE_CURVE_MULTIPLIERS,
         # Trust card.

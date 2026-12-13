@@ -2091,7 +2091,7 @@ def _overall_roi_summary(
 ) -> OverallRoiSummary | None:
     """Average and marginal ROI of all paid media together, per draw.
 
-    The marginal ROI is the return on 1 % more spend on every channel at once.
+    The marginal ROI is the return on 1 % more spend on every channel it covers.
     Channels add up in the model, so that is the channels' added contribution
     summed, over their added spend summed. It covers the channels that report
     a marginal ROI.

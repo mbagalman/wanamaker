@@ -7,6 +7,7 @@ derivative, the summaries the engine builds from posterior draws, the
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, datetime
 
 import numpy as np
@@ -306,6 +307,37 @@ def test_executive_summary_shows_average_and_marginal_roi() -> None:
     assert "can have a low marginal ROI" in text
 
 
+def _squash(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_executive_summary_says_what_the_combined_marginal_roi_leaves_out() -> None:
+    """Radio never varied: the marginal figure covers 300 of 320 in spend."""
+    context = build_executive_summary_context(_reported_summary(), _card())
+    text = _squash(render_executive_summary(context))
+
+    assert context["marginal_coverage"] == {"left_out": ["radio"], "share": 300.0 / 320.0}
+    assert "(94% of spend)" in text
+    assert "together account for 94% of spend. It leaves out `radio`:" in text
+    assert "every channel at once" not in text
+
+
+def test_executive_summary_with_full_coverage_describes_every_channel() -> None:
+    spec = _spec("tv", "search")
+    channels = _channel_contribution_summaries(_posterior(), spec, _frame(), az)
+    summary = dataclasses.replace(
+        _reported_summary(),
+        channel_contributions=channels,
+        overall_roi=_overall_roi_summary(_posterior(), spec, _frame(), channels, az),
+    )
+    context = build_executive_summary_context(summary, _card())
+    text = _squash(render_executive_summary(context))
+
+    assert context["marginal_coverage"] is None
+    assert "return on 1% more spend on every channel at once" in text
+    assert "of spend)" not in text
+
+
 def test_executive_summary_without_marginal_roi_keeps_the_average_table() -> None:
     summary = PosteriorSummary(
         channel_contributions=[
@@ -344,5 +376,7 @@ def test_showcase_shows_marginal_roi_and_step_returns() -> None:
 
     assert "Average and marginal ROI" in html
     assert "All paid media" in html
+    assert ", 94% of spend" in html
+    assert "It leaves out radio:" in _squash(html)
     assert "Return on each further step of spend" in html
     assert "<th>150%</th>" in html

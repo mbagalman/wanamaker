@@ -96,6 +96,25 @@ def render_ramp_recommendation(context: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _marginal_coverage(summary: PosteriorSummary) -> dict[str, Any] | None:
+    """What the combined marginal ROI leaves out, or ``None`` if it covers all spend.
+
+    The combined average ROI covers every channel with spend; the combined
+    marginal ROI covers only the channels that have one. Reports say so when
+    the two differ.
+    """
+    overall = summary.overall_roi
+    if overall is None or overall.mroi_mean is None or overall.mroi_evaluation_spend is None:
+        return None
+    covered = set(overall.mroi_channels)
+    left_out = [c.channel for c in summary.channel_contributions if c.channel not in covered]
+    share = overall.mroi_evaluation_spend / overall.total_spend
+    if not left_out or share >= 1.0 - 1e-9:
+        return None
+    # Never round partial coverage up to 100 %.
+    return {"left_out": left_out, "share": min(share, 0.99)}
+
+
 def build_executive_summary_context(
     summary: PosteriorSummary,
     trust_card: TrustCard,
@@ -155,6 +174,7 @@ def build_executive_summary_context(
         "total_media_contribution": float(total_media),
         "channels": channels_ranked,
         "overall_roi": summary.overall_roi,
+        "marginal_coverage": _marginal_coverage(summary),
         "has_marginal_roi": any(c["mroi_mean"] is not None for c in channels),
         "trust_card": trust_card,
         "trust_card_link": trust_card_link or "trust_card.md",

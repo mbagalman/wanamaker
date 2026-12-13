@@ -104,12 +104,21 @@ already have been bought.
 {% endif %}
 {% endfor %}
 {% if overall_roi %}
-| **All paid media** | {{ "{:.2f}".format(overall_roi.roi_mean) }} | {{ "{:.2f}".format(overall_roi.roi_hdi_low) }}–{{ "{:.2f}".format(overall_roi.roi_hdi_high) }} | {% if overall_roi.mroi_mean is not none %}{{ "{:.2f}".format(overall_roi.mroi_mean) }} | {{ "{:.2f}".format(overall_roi.mroi_hdi_low) }}–{{ "{:.2f}".format(overall_roi.mroi_hdi_high) }}{% else %}n/a | n/a{% endif %} | |
+| **All paid media** | {{ "{:.2f}".format(overall_roi.roi_mean) }} | {{ "{:.2f}".format(overall_roi.roi_hdi_low) }}–{{ "{:.2f}".format(overall_roi.roi_hdi_high) }} | {% if overall_roi.mroi_mean is not none %}{{ "{:.2f}".format(overall_roi.mroi_mean) }}{% if marginal_coverage %} ({{ "{:.0%}".format(marginal_coverage.share) }} of spend){% endif %} | {{ "{:.2f}".format(overall_roi.mroi_hdi_low) }}–{{ "{:.2f}".format(overall_roi.mroi_hdi_high) }}{% else %}n/a | n/a{% endif %} | |
 {% endif %}
 
+{% if marginal_coverage %}
+The marginal ROI in the last row does not cover all paid media. It is the return
+on 1% more spend on every channel that has a marginal ROI, which together
+account for {{ "{:.0%}".format(marginal_coverage.share) }} of spend. It leaves out {% for name in marginal_coverage.left_out %}`{{ name }}`{{ ", " if not loop.last else "" }}{% endfor %}:
+the data can't say what more spend there would return. The average ROI in the
+same row covers every channel, so the two figures describe different spend. It
+is not the return on putting the next unit of spend into the strongest channel.
+{% else %}
 The marginal ROI for all paid media is the return on 1% more spend on every
 channel at once, in the current mix. It is not the return on putting the next
 unit of spend into the strongest channel.
+{% endif %}
 {% else %}
 | Channel | ROI (mean) | 95% credible interval | Confidence |
 |---|---|---|---|

@@ -130,7 +130,7 @@ class OverallRoiSummary:
     """Average and marginal ROI of all paid media together.
 
     The average covers every channel with spend. The marginal ROI is the
-    return on a further 1 % of spend on every channel at once, so it describes
+    return on a further 1 % of spend on every channel it covers, so it describes
     the next dollar spread across the current mix, not the next dollar on the
     strongest channel. It covers only the channels that report a marginal ROI
     (``mroi_channels``).

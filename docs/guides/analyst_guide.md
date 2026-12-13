@@ -361,7 +361,9 @@ Things to keep in mind:
   estimate from your data.
 - The "all paid media" marginal ROI is the return on 1% more spend on every
   channel at once, in the current mix. It is not the return on putting the next
-  dollar into the strongest channel.
+  dollar into the strongest channel. Channels without a marginal ROI are left
+  out of it, though the average ROI beside it includes them; the report then
+  names them and gives the share of spend the marginal figure covers.
 
 The definitions and formulas are in `wanamaker.model.marginal`. The values are
 in `summary.json` under each channel (`mroi_mean`, `mroi_hdi_low`,
