@@ -406,6 +406,8 @@ predictions from a fitted model.
 
 ::: wanamaker.model.priors
 
+::: wanamaker.model.marginal
+
 ::: wanamaker.model.builder
 
 ### Engine

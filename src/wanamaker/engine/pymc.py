@@ -35,9 +35,17 @@ from wanamaker.engine.summary import (
     ConvergenceSummary,
     FitWithoutLiftTests,
     LiftTestWindowSummary,
+    OverallRoiSummary,
     ParameterSummary,
     PosteriorSummary,
     PredictiveSummary,
+    ResponseCurvePoint,
+)
+from wanamaker.model.marginal import (
+    RESPONSE_CURVE_MULTIPLIERS,
+    SPEND_STEP,
+    marginal_roi,
+    step_returns,
 )
 from wanamaker.model.priors import ChannelPriors, default_priors_for_category
 from wanamaker.seeding import derive_seed
@@ -47,6 +55,17 @@ from wanamaker.seeding import derive_seed
 # them indirectly through the captured names in ``PyMCRawPosterior``.
 _CHANNEL_DATA_PREFIX = "data__channel__"
 _LIFT_WINDOW_ROI_PREFIX = "lift_window_roi__"
+
+# A channel's total contribution with every period's spend multiplied by a
+# fixed factor: ``scaled_total__<channel>__<index into _SCALED_SPEND_MULTIPLIERS>``.
+# The summary turns these into marginal ROI and the response curve
+# (``wanamaker.model.marginal``). The last factor is the 1 % step behind
+# marginal ROI; factor 1 is the channel's ordinary contribution.
+_SCALED_TOTAL_PREFIX = "scaled_total__"
+_SCALED_SPEND_MULTIPLIERS: tuple[float, ...] = (
+    *(m for m in RESPONSE_CURVE_MULTIPLIERS if m != 1.0),
+    1.0 + SPEND_STEP,
+)
 _CONTROL_DATA_PREFIX = "data__control__"
 _TARGET_DATA_NAME = "data__target"
 _OBS_INDEX_DATA_NAME = "data__obs_index"
@@ -869,6 +888,22 @@ class PyMCEngine:
                 )
                 mu = mu + contribution
 
+                # --- contribution at scaled spend (marginal ROI, response curve) ---
+                # Recorded per draw, through the same adstock and saturation,
+                # and used by nothing in the likelihood. Skipped when spend
+                # doesn't vary: the curve's shape is then prior-only (FR-3.2).
+                if not is_invariant:
+                    for index, multiplier in enumerate(_SCALED_SPEND_MULTIPLIERS):
+                        pm.Deterministic(
+                            f"{_SCALED_TOTAL_PREFIX}{channel.name}__{index}",
+                            pt.sum(
+                                coefficient
+                                * _hill_saturation_tensor(
+                                    pt, apply_adstock(spend_data * multiplier), ec50, slope
+                                )
+                            ),
+                        )
+
                 # --- lift-test calibration on implied ROI (FR-1.3, FR-3.3) ---
                 # Calibrate total_contribution / total_spend directly in ROI
                 # units rather than placing an ROI-scale prior on ``coefficient``
@@ -1011,11 +1046,19 @@ def summarize_inference_data(
     """
     _, az, _, _ = _require_pymc_stack()
     posterior = idata.posterior
-    az_summary = az.summary(idata, hdi_prob=INTERVAL_MASS)
+    # Scaled-spend totals are left out of the convergence figures: they are
+    # functions of parameters that are already in them.
+    az_summary = az.summary(
+        idata,
+        var_names=[f"~{_SCALED_TOTAL_PREFIX}"],
+        filter_vars="like",
+        hdi_prob=INTERVAL_MASS,
+    )
 
     parameters = []
     for variable in posterior.data_vars:
-        if variable.startswith(("contribution__", _LIFT_WINDOW_ROI_PREFIX)) or variable == "target":
+        derived = ("contribution__", _LIFT_WINDOW_ROI_PREFIX, _SCALED_TOTAL_PREFIX)
+        if variable.startswith(derived) or variable == "target":
             continue
         values = np.asarray(posterior[variable].values)
         if values.ndim > 2:
@@ -1054,6 +1097,7 @@ def summarize_inference_data(
         in_sample_predictive=predictive,
         periods=periods,
         lift_test_windows=_lift_test_window_summaries(posterior, model_spec, data, date_column, az),
+        overall_roi=_overall_roi_summary(posterior, model_spec, data, channel_contributions, az),
     )
 
 
@@ -1959,6 +2003,19 @@ def _channel_contribution_summaries(
         roi_samples = totals / total_spend if total_spend > 0 else np.zeros_like(totals)
         roi_hdi_low, roi_hdi_high = _hdi_1d(roi_samples, az)
         mean_total = float(np.mean(totals))
+        invariant = _is_spend_invariant(channel.name, fitted_spend, explicit_invariant)
+        scaled = None if invariant else _scaled_totals(posterior, channel.name)
+        mroi_fields: dict[str, Any] = {}
+        if scaled is not None and total_spend > 0:
+            mroi_samples = marginal_roi(totals, scaled[1.0 + SPEND_STEP], total_spend)
+            mroi_low, mroi_high = _hdi_1d(mroi_samples, az)
+            mroi_fields = {
+                "mroi_mean": float(np.mean(mroi_samples)),
+                "mroi_hdi_low": float(mroi_low),
+                "mroi_hdi_high": float(mroi_high),
+                "mroi_evaluation_spend": total_spend,
+                "response_curve": _response_curve(totals, scaled, total_spend, az),
+            }
         out.append(
             ChannelContributionSummary(
                 channel=channel.name,
@@ -1972,10 +2029,118 @@ def _channel_contribution_summaries(
                 roi_hdi_high=float(roi_hdi_high),
                 observed_spend_min=float(np.min(fitted_spend)) if fitted_spend.size else 0.0,
                 observed_spend_max=float(np.max(fitted_spend)) if fitted_spend.size else 0.0,
-                spend_invariant=_is_spend_invariant(channel.name, fitted_spend, explicit_invariant),
+                spend_invariant=invariant,
+                **mroi_fields,
             )
         )
     return out
+
+
+def _scaled_totals(posterior: Any, channel_name: str) -> dict[float, NDArray[np.float64]] | None:
+    """Draws of a channel's total contribution at each scaled-spend factor.
+
+    Returns ``None`` when the posterior doesn't hold them (a spend-invariant
+    channel, or a posterior saved before they were recorded).
+    """
+    out: dict[float, NDArray[np.float64]] = {}
+    for index, multiplier in enumerate(_SCALED_SPEND_MULTIPLIERS):
+        var_name = f"{_SCALED_TOTAL_PREFIX}{channel_name}__{index}"
+        if var_name not in posterior:
+            return None
+        out[multiplier] = np.asarray(posterior[var_name].values, dtype=np.float64).reshape(-1)
+    return out
+
+
+def _response_curve(
+    totals: NDArray[np.float64],
+    scaled: dict[float, NDArray[np.float64]],
+    total_spend: float,
+    az: Any,
+) -> list[ResponseCurvePoint]:
+    """Contribution and step return at each of ``RESPONSE_CURVE_MULTIPLIERS``."""
+    by_level = np.stack([totals if m == 1.0 else scaled[m] for m in RESPONSE_CURVE_MULTIPLIERS])
+    returns = step_returns(by_level, RESPONSE_CURVE_MULTIPLIERS, total_spend)
+    points = []
+    for multiplier, level_totals, level_returns in zip(
+        RESPONSE_CURVE_MULTIPLIERS, by_level, returns, strict=True
+    ):
+        low, high = _hdi_1d(level_totals, az)
+        return_low, return_high = _hdi_1d(level_returns, az)
+        points.append(
+            ResponseCurvePoint(
+                spend_multiplier=multiplier,
+                total_spend=multiplier * total_spend,
+                contribution_mean=float(np.mean(level_totals)),
+                contribution_hdi_low=float(low),
+                contribution_hdi_high=float(high),
+                step_roi_mean=float(np.mean(level_returns)),
+                step_roi_hdi_low=float(return_low),
+                step_roi_hdi_high=float(return_high),
+                interval_mass=INTERVAL_MASS,
+            )
+        )
+    return points
+
+
+def _overall_roi_summary(
+    posterior: Any,
+    model_spec: Any,
+    data: pd.DataFrame,
+    channel_contributions: list[ChannelContributionSummary],
+    az: Any,
+) -> OverallRoiSummary | None:
+    """Average and marginal ROI of all paid media together, per draw.
+
+    The marginal ROI is the return on 1 % more spend on every channel it covers.
+    Channels add up in the model, so that is the channels' added contribution
+    summed, over their added spend summed. It covers the channels that report
+    a marginal ROI.
+    """
+    reported = {c.channel: c for c in channel_contributions}
+    total: NDArray[np.float64] | None = None
+    total_spend = 0.0
+    added: NDArray[np.float64] | None = None
+    mroi_spend = 0.0
+    mroi_channels: list[str] = []
+    for channel in getattr(model_spec, "channels", []):
+        summary = reported.get(channel.name)
+        spend = float(np.sum(data[channel.name].to_numpy(dtype=np.float64)))
+        if summary is None or spend <= 0:
+            continue
+        values = np.asarray(posterior[f"contribution__{channel.name}"].values)
+        totals = values.reshape(-1, values.shape[-1]).sum(axis=1)
+        total = totals if total is None else total + totals
+        total_spend += spend
+        scaled = _scaled_totals(posterior, channel.name)
+        if summary.mroi_mean is None or scaled is None:
+            continue
+        step_added = scaled[1.0 + SPEND_STEP] - totals
+        added = step_added if added is None else added + step_added
+        mroi_spend += spend
+        mroi_channels.append(channel.name)
+    if total is None:
+        return None
+    roi = total / total_spend
+    roi_low, roi_high = _hdi_1d(roi, az)
+    mroi_fields: dict[str, Any] = {}
+    if added is not None:
+        mroi = added / (SPEND_STEP * mroi_spend)
+        mroi_low, mroi_high = _hdi_1d(mroi, az)
+        mroi_fields = {
+            "mroi_mean": float(np.mean(mroi)),
+            "mroi_hdi_low": float(mroi_low),
+            "mroi_hdi_high": float(mroi_high),
+            "mroi_evaluation_spend": mroi_spend,
+        }
+    return OverallRoiSummary(
+        total_spend=total_spend,
+        roi_mean=float(np.mean(roi)),
+        roi_hdi_low=float(roi_low),
+        roi_hdi_high=float(roi_high),
+        mroi_channels=mroi_channels,
+        interval_mass=INTERVAL_MASS,
+        **mroi_fields,
+    )
 
 
 def _convergence_summary(az_summary: Any, idata: Any) -> ConvergenceSummary:
