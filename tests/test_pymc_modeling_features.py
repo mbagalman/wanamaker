@@ -896,3 +896,40 @@ def test_lift_test_roi_leaves_out_carryover_from_earlier_spend(family: str) -> N
     }
     [implied] = _evaluate_at_fixed_values(model, [model["lift_window_roi__tv__0"]], values)
     assert float(implied) == pytest.approx(1.0, rel=1e-6)
+
+
+def test_channel_response_scales_plan_spend_and_keeps_carryover(tmp_path: object) -> None:
+    """Suggested plans (#112): contribution over a plan at scaled spend.
+
+    Fitted history ends with adstock 110.625 (decay 0.5), Hill has slope 1 and
+    EC50 50, the coefficient is 300. The plan spends [100, 0]. At multiple m:
+      week 1 adstock = 55.3125 + 100 m;  week 2 adstock = half of that.
+    Only the plan's spend is scaled; carryover from the history is not.
+    """
+    _require_engine_tests()
+    engine, posterior, weeks = _carryover_posterior(tmp_path)
+    plan = pd.DataFrame(
+        {
+            "week": pd.date_range(weeks[-1] + pd.Timedelta(days=7), periods=2, freq="W-MON"),
+            "tv": [100.0, 0.0],
+        }
+    )
+    multipliers = [0.0, 0.5, 1.0, 2.0]
+
+    response = engine.channel_response(posterior, plan, multipliers, seed=1)
+
+    def hill(x: float) -> float:
+        return x / (x + 50.0)
+
+    expected = [
+        300.0 * (hill(55.3125 + 100.0 * m) + hill((55.3125 + 100.0 * m) / 2)) for m in multipliers
+    ]
+    assert response["tv"].shape == (4, 4)  # multipliers x draws
+    np.testing.assert_allclose(response["tv"].mean(axis=1), expected, rtol=1e-6)
+
+    # At multiple 1 it is the forecast's media part: forecast minus the intercept.
+    forecast = engine.posterior_predictive(posterior, plan, seed=1)
+    np.testing.assert_allclose(sum(forecast.mean) - 2000.0, expected[2], rtol=1e-6)
+
+    with pytest.raises(ValueError, match="must not be negative"):
+        engine.channel_response(posterior, plan, [-0.1], seed=1)

@@ -55,7 +55,8 @@ The core workflow is:
 3. Fix blockers or understand warnings.
 4. Run `wanamaker fit`.
 5. Run `wanamaker report`.
-6. Use `forecast` or `compare-scenarios` for future plans.
+6. Use `forecast` or `compare-scenarios` for future plans, and `suggest-plan` to
+   ask the model for a plan for a budget or a target.
 7. When new data arrives, run `refresh` and read the diff.
 
 The readiness diagnostic is not paperwork. It is part of the modeling workflow.

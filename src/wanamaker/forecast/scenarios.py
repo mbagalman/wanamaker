@@ -104,6 +104,10 @@ class ScenarioComparisonResult:
     probability_beats_baseline: float = 1.0
     probability_material_loss: float = 0.0
     interpretation: str = ""
+    probability_reaches_target: float | None = None
+    """Share of posterior predictive draws in which the plan's total outcome
+    is at or above the target passed to ``compare_scenarios``; ``None`` when
+    no target was given. It is conditional on the model being right."""
 
 
 def compare_scenarios(
@@ -111,8 +115,13 @@ def compare_scenarios(
     plans: list[str | Path | pd.DataFrame],
     seed: int,
     engine: PosteriorPredictiveEngine,
+    *,
+    target: float | None = None,
 ) -> list[ScenarioComparisonResult]:
     """Rank multiple budget plans with uncertainty (FR-5.2).
+
+    With ``target``, each result also carries the probability that the plan's
+    total outcome over its periods reaches it (``probability_of_reaching``).
 
     Each plan is normalised, forecast via the supplied engine, and summarised
     into a ``ScenarioComparisonResult``. The first plan in ``plans`` is
@@ -309,6 +318,9 @@ def compare_scenarios(
                 probability_beats_baseline=p_beats,
                 probability_material_loss=p_material_loss,
                 interpretation=interpretation,
+                probability_reaches_target=(
+                    probability_of_reaching(scenario_totals, target) if target is not None else None
+                ),
             )
         )
 
@@ -316,6 +328,33 @@ def compare_scenarios(
         results,
         key=lambda r: (-r.expected_outcome_mean, r.plan_name),
     )
+
+
+def probability_of_reaching(draw_totals: np.ndarray, target: float) -> float:
+    """Share of draws whose total is at or above ``target``.
+
+    Args:
+        draw_totals: A plan's total outcome, one value per posterior
+            predictive draw.
+        target: The outcome to reach, in the target's units.
+
+    Returns:
+        A probability in ``[0, 1]``. It is conditional on the model: 80 % means
+        80 % of the model's simulations reach the full target, not that the
+        plan reaches 80 % of it.
+
+    Raises:
+        ValueError: If there are no draws.
+
+    Examples:
+        >>> import numpy as np
+        >>> probability_of_reaching(np.array([90.0, 100.0, 110.0, 120.0]), 105.0)
+        0.5
+    """
+    totals = np.asarray(draw_totals, dtype=np.float64).reshape(-1)
+    if totals.size == 0:
+        raise ValueError("no posterior draws to compute a probability from")
+    return float(np.mean(totals >= target))
 
 
 def _validate_same_periods(named_plans: Sequence[tuple[str, Any, ForecastPlan]]) -> None:

@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import warnings
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -423,6 +424,44 @@ class PyMCEngine:
         self, raw: PyMCRawPosterior, new_data: pd.DataFrame, seed: int
     ) -> PredictiveSummary:
         pm, az, _, _ = _require_pymc_stack()
+        data_updates, coord_updates, _ = self._forecast_data_updates(raw, new_data)
+
+        with raw.model:
+            pm.set_data(data_updates, coords=coord_updates)
+            ppc = pm.sample_posterior_predictive(
+                raw.idata,
+                var_names=["target"],
+                random_seed=seed,
+                return_inferencedata=True,
+                progressbar=False,
+            )
+
+        target_values = ppc.posterior_predictive["target"]
+        target = target_values.values.reshape(-1, target_values.shape[-1])
+        mean = target.mean(axis=0)
+        hdi = _hdi_2d(target, az)
+        periods = _new_data_period_labels(raw, new_data)
+        return PredictiveSummary(
+            periods=periods,
+            mean=mean.tolist(),
+            hdi_low=hdi[:, 0].tolist(),
+            hdi_high=hdi[:, 1].tolist(),
+            interval_mass=INTERVAL_MASS,
+            draws=target.tolist(),
+        )
+
+    def _forecast_data_updates(
+        self,
+        raw: PyMCRawPosterior,
+        new_data: pd.DataFrame,
+        spend_multiplier: float = 1.0,
+    ) -> tuple[dict[str, NDArray[Any]], dict[str, NDArray[np.int64]], int]:
+        """Model data for predicting a plan: ``(data, coords, n_lead)``.
+
+        ``n_lead`` is the number of rows before the plan's first row.
+        ``spend_multiplier`` scales every channel's spend in the plan rows
+        only; the fitted history is left as it was.
+        """
         n_new = len(new_data)
         channels = list(getattr(raw.model_spec, "channels", []))
         control_columns = list(getattr(raw.model_spec, "control_columns", []))
@@ -444,7 +483,7 @@ class PyMCEngine:
         for channel in channels:
             name = f"{_CHANNEL_DATA_PREFIX}{channel.name}"
             data_updates[name] = _with_history(
-                name, new_data[channel.name].to_numpy(dtype=np.float64)
+                name, new_data[channel.name].to_numpy(dtype=np.float64) * spend_multiplier
             )
         for control_column in control_columns:
             raw_values = new_data[control_column].to_numpy(dtype=np.float64)
@@ -471,30 +510,68 @@ class PyMCEngine:
                 data_updates[_FOURIER_DATA_NAME] = _with_history(_FOURIER_DATA_NAME, fourier_mat)
 
         coord_updates = {_TIME_COORD_NAME: np.arange(n_total, dtype=np.int64)}
+        return data_updates, coord_updates, n_lead
 
-        with raw.model:
-            pm.set_data(data_updates, coords=coord_updates)
-            ppc = pm.sample_posterior_predictive(
-                raw.idata,
-                var_names=["target"],
-                random_seed=seed,
-                return_inferencedata=True,
-                progressbar=False,
+    def channel_response(
+        self,
+        posterior: Posterior,
+        new_data: pd.DataFrame,
+        multipliers: Sequence[float],
+        seed: int,
+    ) -> dict[str, NDArray[np.float64]]:
+        """Each channel's contribution over a plan at scaled spend, per draw.
+
+        For each multiplier, every channel's spend in the plan rows is scaled
+        by it and the channel contributions are recomputed from the posterior
+        through the fitted adstock and saturation, with carryover from the
+        fitted history as in ``posterior_predictive``. Channels add up in the
+        model, so a channel's contribution depends on its own spend only, and
+        one pass per multiplier covers every channel.
+
+        Contributions are deterministic given a posterior draw: no noise is
+        added, and draws line up with those of ``posterior_predictive``.
+
+        Args:
+            posterior: A ``Posterior`` produced by ``self.fit`` or
+                ``self.load_posterior``.
+            new_data: The plan, as for ``posterior_predictive``.
+            multipliers: Non-negative factors applied to the plan's spend.
+            seed: Seed passed to PyMC; the result doesn't depend on it.
+
+        Returns:
+            Channel name to an array of shape ``(n_multipliers, n_draws)``:
+            the channel's contribution summed over the plan's periods.
+
+        Raises:
+            ValueError: If ``new_data`` is not a valid plan or a multiplier is
+                negative.
+        """
+        raw = _as_pymc_raw(posterior)
+        _validate_new_data(raw, new_data)
+        if any(m < 0 for m in multipliers):
+            raise ValueError(f"spend multipliers must not be negative; got {list(multipliers)}")
+        pm, _, _, _ = _require_pymc_stack()
+        channels = [c.name for c in getattr(raw.model_spec, "channels", [])]
+        var_names = [f"contribution__{name}" for name in channels]
+        out: dict[str, list[NDArray[np.float64]]] = {name: [] for name in channels}
+        for multiplier in multipliers:
+            data_updates, coord_updates, n_lead = self._forecast_data_updates(
+                raw, new_data, spend_multiplier=float(multiplier)
             )
-
-        target_values = ppc.posterior_predictive["target"]
-        target = target_values.values.reshape(-1, target_values.shape[-1])
-        mean = target.mean(axis=0)
-        hdi = _hdi_2d(target, az)
-        periods = _new_data_period_labels(raw, new_data)
-        return PredictiveSummary(
-            periods=periods,
-            mean=mean.tolist(),
-            hdi_low=hdi[:, 0].tolist(),
-            hdi_high=hdi[:, 1].tolist(),
-            interval_mass=INTERVAL_MASS,
-            draws=target.tolist(),
-        )
+            with raw.model:
+                pm.set_data(data_updates, coords=coord_updates)
+                ppc = pm.sample_posterior_predictive(
+                    raw.idata,
+                    var_names=var_names,
+                    random_seed=seed,
+                    return_inferencedata=True,
+                    progressbar=False,
+                )
+            for name, var_name in zip(channels, var_names, strict=True):
+                values = np.asarray(ppc.posterior_predictive[var_name].values, dtype=np.float64)
+                flat = values.reshape(-1, values.shape[-1])
+                out[name].append(flat[:, n_lead:].sum(axis=1))
+        return {name: np.stack(rows) for name, rows in out.items()}
 
     def load_posterior(
         self,
