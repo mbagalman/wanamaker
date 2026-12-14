@@ -617,8 +617,15 @@ def lift_test_consistency_dimension(
     else:
         status = TrustStatus.PASS
 
+    incomplete_check = None
+    if without_lift_tests is None:
+        incomplete_check = "not_run"
+    elif unchecked:
+        incomplete_check = "inconclusive"
+
     return TrustDimension(
         name="lift_test_consistency",
         status=status,
         explanation=explanation,
+        incomplete_check=incomplete_check,
     )

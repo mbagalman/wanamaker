@@ -156,6 +156,56 @@
     channels are listed without a defensible ROI.
   </p>
   {{ roi_chart_svg | safe }}
+  {% if has_marginal_roi %}
+  <h3>Average and marginal ROI</h3>
+  <p class="wmk-chart-caption">
+    Average ROI is what the spend so far returned per unit. Marginal ROI is
+    the model's estimate of what a further 1% of spend would return per unit.
+    A channel with a high average ROI can have a low marginal ROI: most of
+    its return may already have been bought. Ranges are 95% credible
+    intervals.
+  </p>
+  <table class="wmk-table">
+    <thead>
+      <tr><th>Channel</th><th>Average ROI</th><th>Marginal ROI</th></tr>
+    </thead>
+    <tbody>
+      {% for channel in channels %}
+      <tr>
+        <td>{{ channel.name }}</td>
+        {% if channel.spend_invariant %}
+        <td>n/a</td><td>n/a</td>
+        {% else %}
+        <td>{{ "{:.2f}".format(channel.roi_mean) }} ({{ "{:.2f}".format(channel.roi_hdi_low) }}–{{ "{:.2f}".format(channel.roi_hdi_high) }})</td>
+        <td>{% if channel.mroi_mean is not none %}{{ "{:.2f}".format(channel.mroi_mean) }} ({{ "{:.2f}".format(channel.mroi_hdi_low) }}–{{ "{:.2f}".format(channel.mroi_hdi_high) }}){% else %}n/a{% endif %}</td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+      {% if overall_roi %}
+      <tr>
+        <td><strong>All paid media</strong></td>
+        <td>{{ "{:.2f}".format(overall_roi.roi_mean) }} ({{ "{:.2f}".format(overall_roi.roi_hdi_low) }}–{{ "{:.2f}".format(overall_roi.roi_hdi_high) }})</td>
+        <td>{% if overall_roi.mroi_mean is not none %}{{ "{:.2f}".format(overall_roi.mroi_mean) }} ({{ "{:.2f}".format(overall_roi.mroi_hdi_low) }}–{{ "{:.2f}".format(overall_roi.mroi_hdi_high) }}){% if marginal_coverage %}, {{ "{:.0%}".format(marginal_coverage.share) }} of spend{% endif %}{% else %}n/a{% endif %}</td>
+      </tr>
+      {% endif %}
+    </tbody>
+  </table>
+  <p class="wmk-chart-caption">
+    {% if marginal_coverage %}
+    The marginal ROI in the last row does not cover all paid media. It is the
+    return on 1% more spend on every channel that has a marginal ROI, which
+    together account for {{ "{:.0%}".format(marginal_coverage.share) }} of spend. It leaves out
+    {{ marginal_coverage.left_out | join(", ") }}: the data can't say what more
+    spend there would return. The average ROI in the same row covers every
+    channel, so the two figures describe different spend. It is not the return
+    on putting the next unit of spend into the strongest channel.
+    {% else %}
+    The marginal ROI for all paid media is the return on 1% more spend on
+    every channel at once, in the current mix. It is not the return on
+    putting the next unit of spend into the strongest channel.
+    {% endif %}
+  </p>
+  {% endif %}
 </section>
 
 <section id="response-curves">
@@ -169,6 +219,34 @@
     place of a curve.
   </p>
   {{ response_curves_chart_svg | safe }}
+  {% if has_marginal_roi %}
+  <h3>Return on each further step of spend</h3>
+  <p class="wmk-chart-caption">
+    Each column scales the channel's spend in every period to that share of
+    what was spent. The figure is the return per unit on the spend added
+    since the column to its left (since zero for the first), with its 95%
+    credible interval. Columns above 100% are beyond the spend the model
+    saw and should be treated as a hypothesis, not a forecast.
+  </p>
+  <table class="wmk-table">
+    <thead>
+      <tr>
+        <th>Channel</th>
+        {% for point in marginal_curve_header %}<th>{{ "{:.0f}%".format(point * 100) }}</th>{% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for channel in channels if channel.response_curve %}
+      <tr>
+        <td>{{ channel.name }}</td>
+        {% for point in channel.response_curve %}
+        <td>{{ "{:.2f}".format(point.step_roi_mean) }} ({{ "{:.2f}".format(point.step_roi_hdi_low) }}–{{ "{:.2f}".format(point.step_roi_hdi_high) }})</td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
 </section>
 
 {% if scenario %}

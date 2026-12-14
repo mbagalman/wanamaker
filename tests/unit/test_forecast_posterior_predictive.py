@@ -230,8 +230,8 @@ def test_forecast_and_load_plan_accept_and_preserve_control_columns() -> None:
     """Plans may include control columns fitted in the model (including negatives)."""
     from types import SimpleNamespace
 
-    from wanamaker.cli import _PosteriorBoundEngine
     from wanamaker.engine.summary import ParameterSummary
+    from wanamaker.saved_run import PosteriorBoundEngine
 
     summary = PosteriorSummary(
         parameters=[
@@ -281,7 +281,7 @@ def test_forecast_and_load_plan_accept_and_preserve_control_columns() -> None:
         model_spec=SimpleNamespace(control_columns=["promo_flag", "macro_index"]),
         control_means={"promo_flag": 0.2, "macro_index": 0.05},
     )
-    bound = _PosteriorBoundEngine(CapturingEngine(), Posterior(raw=raw))
+    bound = PosteriorBoundEngine(CapturingEngine(), Posterior(raw=raw))
 
     # Case 1: explicit controls preserved verbatim.
     forecast(summary, plan_with_controls, seed=7, engine=bound)

@@ -1,0 +1,388 @@
+"""Load a saved run from Python and forecast from it (FR-6.4).
+
+``load_run`` is the Python counterpart of ``wanamaker forecast`` and
+``wanamaker compare-scenarios``: it opens a run directory written by
+``wanamaker fit``, rebuilds the model around the saved posterior draws, and
+returns a ``SavedRun`` whose ``forecast`` and ``compare`` methods accept
+budget plans. Another tool can use it to get predictions from a fitted model
+without going through the command line::
+
+    import wanamaker
+
+    run = wanamaker.load_run("1a2b3c4d_20260101T000000Z")
+    result = run.forecast("plans/q3.csv")
+    result.mean          # one value per plan period
+    result.draws         # per-draw outcomes, shape (n_draws, n_periods)
+
+A run is not self-contained. Rebuilding the model needs the CSV the run was
+fit on, because control scaling and the spend medians behind each response
+curve are computed from it, and a calibrated run also needs its lift-test CSV.
+``load_run`` checks those files against the hashes recorded at fit time and
+refuses to load a run whose data has changed.
+
+Everything here runs locally; nothing is sent anywhere.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+    from wanamaker.artifacts import RunPaths
+    from wanamaker.config import WanamakerConfig
+    from wanamaker.engine.summary import PosteriorSummary
+    from wanamaker.forecast.posterior_predictive import ForecastResult
+    from wanamaker.forecast.scenarios import ScenarioComparisonResult
+
+DEFAULT_ARTIFACT_DIR = Path(".wanamaker")
+
+
+class SavedRunError(Exception):
+    """A saved run could not be loaded.
+
+    The message says what is missing or changed and what to do about it.
+    """
+
+
+class PosteriorBoundEngine:
+    """Bind a loaded ``Posterior`` to an engine for the forecast layer.
+
+    ``wanamaker.forecast`` calls ``engine.posterior_predictive(summary, ...)``
+    with a ``PosteriorSummary``; the engine itself needs the ``Posterior``.
+    This adapter holds the posterior and passes it through. It also fills
+    any control column a plan leaves out with that control's training mean,
+    so a spend-only plan forecasts at average control conditions.
+    """
+
+    def __init__(self, engine: Any, posterior: Any) -> None:
+        self._engine = engine
+        self._posterior = posterior
+
+    def posterior_predictive(
+        self,
+        posterior_summary: Any,  # noqa: ARG002 — Protocol contract
+        new_data: Any,
+        seed: int,
+    ) -> Any:
+        """Draw posterior predictive samples for ``new_data``."""
+        return self._engine.posterior_predictive(
+            self._posterior, self._with_controls(new_data), seed
+        )
+
+    def channel_response(
+        self,
+        posterior_summary: Any,  # noqa: ARG002 — Protocol contract
+        new_data: Any,
+        multipliers: Any,
+        seed: int,
+    ) -> Any:
+        """Each channel's contribution over the plan at scaled spend."""
+        return self._engine.channel_response(
+            self._posterior, self._with_controls(new_data), multipliers, seed
+        )
+
+    def _with_controls(self, new_data: Any) -> Any:
+        """Fill control columns the plan leaves out with their fitted means."""
+        data_for_engine = new_data
+        raw = getattr(self._posterior, "raw", None)
+        model_spec = getattr(raw, "model_spec", None)
+        control_columns = list(getattr(model_spec, "control_columns", []) or [])
+        if control_columns and hasattr(new_data, "columns"):
+            missing_controls = [c for c in control_columns if c not in new_data.columns]
+            if missing_controls:
+                control_means = dict(getattr(raw, "control_means", {}) or {})
+                data_for_engine = new_data.copy()
+                for col in missing_controls:
+                    data_for_engine[col] = float(control_means.get(col, 0.0))
+        return data_for_engine
+
+
+@dataclass(frozen=True)
+class SavedRun:
+    """A fitted run loaded from disk, ready to forecast.
+
+    Build one with ``load_run``; the constructor is not meant to be called
+    directly.
+    """
+
+    run_id: str
+    paths: RunPaths
+    """Locations of the run's files (``paths.root`` is the run directory)."""
+    config: WanamakerConfig
+    """The configuration snapshot the run was fit with."""
+    summary: PosteriorSummary
+    """Posterior summary from ``summary.json``: ROI, contributions, convergence."""
+    seed: int
+    """The run's configured seed, used when a call does not pass its own."""
+    posterior: Any
+    """The engine's ``Posterior`` handle (saved draws plus the rebuilt model)."""
+    engine: PosteriorBoundEngine
+    """Engine adapter accepted by every function in ``wanamaker.forecast``."""
+
+    def forecast(
+        self,
+        plan: str | Path | pd.DataFrame,
+        seed: int | None = None,
+    ) -> ForecastResult:
+        """Forecast the target metric under one budget plan.
+
+        Same computation as ``wanamaker forecast --run-id ... --plan ...``.
+
+        Args:
+            plan: A plan CSV path or ``DataFrame`` in any layout
+                ``wanamaker.forecast.forecast`` accepts (wide
+                ``period,<channel>,...``, transposed, or long
+                ``period,channel,spend``).
+            seed: Posterior-predictive seed. Defaults to the run's seed, so
+                repeated calls return the same numbers.
+
+        Returns:
+            A ``ForecastResult`` with per-period ``mean``, ``hdi_low``,
+            ``hdi_high`` (95%), per-draw ``draws``, and warnings for spend
+            outside the range the model saw.
+
+        Raises:
+            ValueError: If the plan is malformed or names unknown channels.
+        """
+        from wanamaker.forecast.posterior_predictive import forecast as run_forecast
+
+        return run_forecast(self.summary, plan, self._seed(seed), self.engine)
+
+    def compare(
+        self,
+        plans: list[str | Path | pd.DataFrame],
+        seed: int | None = None,
+    ) -> list[ScenarioComparisonResult]:
+        """Rank several budget plans with uncertainty.
+
+        Same computation as ``wanamaker compare-scenarios``.
+
+        Args:
+            plans: Plan CSV paths or ``DataFrame`` objects.
+            seed: Posterior-predictive seed. Defaults to the run's seed.
+
+        Returns:
+            One ``ScenarioComparisonResult`` per plan, ranked.
+
+        Raises:
+            ValueError: If a plan is malformed or names unknown channels.
+        """
+        from wanamaker.forecast.scenarios import compare_scenarios
+
+        return compare_scenarios(self.summary, list(plans), self._seed(seed), self.engine)
+
+    def _seed(self, seed: int | None) -> int:
+        return self.seed if seed is None else int(seed)
+
+
+def check_input_data_unchanged(paths: RunPaths, csv_path: Path, run_id: str) -> None:
+    """Raise unless ``csv_path`` still matches the data hash recorded for the run.
+
+    Rebuilding a saved run's model from edited data would pair the saved
+    posterior draws with new control scaling, spend medians, and fixed
+    response curves. The graph check in ``load_posterior`` can't see that
+    when the column names and row count are unchanged, so the file itself
+    is checked before anything is rebuilt.
+
+    Args:
+        paths: The run's ``RunPaths``.
+        csv_path: The CSV about to be used as the run's training data.
+        run_id: Run identifier, for the error message.
+
+    Raises:
+        SavedRunError: If the run has no recorded hash, the CSV is missing,
+            or its contents differ from what the run was fit on.
+    """
+    from wanamaker.artifacts import hash_file
+
+    if not paths.data_hash.exists():
+        raise SavedRunError(
+            f"run {run_id!r} has no recorded data hash ({paths.data_hash}), so Wanamaker "
+            "can't confirm the input CSV is the one the run was fit on. Re-run 'wanamaker fit'."
+        )
+    if not Path(csv_path).exists():
+        raise SavedRunError(
+            f"the input CSV for run {run_id!r} is missing: {csv_path}. Restore the file the "
+            "run was fit on, or fit a new run."
+        )
+    recorded = paths.data_hash.read_text().strip()
+    if hash_file(Path(csv_path)) != recorded:
+        raise SavedRunError(
+            f"the input CSV {csv_path} has changed since run {run_id!r} was fit. "
+            "Forecasts and diagnostics from this run would mix its saved estimates with "
+            "the edited data. "
+            "Restore the original file, or run 'wanamaker refresh' (or 'wanamaker fit') "
+            "on the new data and use that run instead."
+        )
+
+
+def lift_test_csv_path(cfg: WanamakerConfig) -> Path | None:
+    """Return the configured lift-test CSV path, or ``None`` if there is none."""
+    if cfg.calibration is not None and cfg.calibration.lift_tests is not None:
+        return Path(cfg.calibration.lift_tests.path)
+    return Path(cfg.data.lift_test_csv) if cfg.data.lift_test_csv is not None else None
+
+
+def check_lift_tests_unchanged(paths: RunPaths, cfg: WanamakerConfig, run_id: str) -> None:
+    """Raise unless the run's lift-test CSV still matches its recorded hash.
+
+    The lift-test priors are rebuilt from this CSV. If it has been edited
+    since the fit, the rebuilt model, the Trust Card's lift-test check and the
+    calibration comparison would pair the saved estimates with experiments
+    the run never saw. Runs without lift tests always pass.
+
+    Args:
+        paths: The run's ``RunPaths``.
+        cfg: The run's configuration, with the lift-test CSV's current path.
+        run_id: Run identifier, for the error message.
+
+    Raises:
+        SavedRunError: If the run has no recorded lift-test hash, the CSV is
+            missing, or its contents differ from what the run was fit with.
+    """
+    from wanamaker.artifacts import hash_file
+
+    lift_csv = lift_test_csv_path(cfg)
+    if lift_csv is None:
+        return
+    if not paths.lift_test_hash.exists():
+        raise SavedRunError(
+            f"run {run_id!r} has no recorded lift-test hash ({paths.lift_test_hash}), so "
+            "Wanamaker can't confirm the lift-test CSV is the one the run was fit with. "
+            "Re-run 'wanamaker fit'."
+        )
+    if not lift_csv.exists():
+        raise SavedRunError(
+            f"the lift-test CSV for run {run_id!r} is missing: {lift_csv}. Restore the "
+            "file the run was fit with, or fit a new run."
+        )
+    if hash_file(lift_csv) != paths.lift_test_hash.read_text().strip():
+        raise SavedRunError(
+            f"the lift-test CSV {lift_csv} has changed since run {run_id!r} was fit. "
+            "This run would be rebuilt with, and checked against, experiments it never "
+            "saw. Restore the original file, or fit a new run with the updated lift tests."
+        )
+
+
+def _with_moved_files(
+    cfg: WanamakerConfig,
+    run_id: str,
+    data_csv: str | Path | None,
+    lift_test_csv: str | Path | None,
+) -> WanamakerConfig:
+    """The run's config with its CSV paths replaced by the ones given."""
+    data: dict[str, Any] = {}
+    calibration = cfg.calibration
+    if data_csv is not None:
+        data["csv_path"] = Path(data_csv)
+    if lift_test_csv is not None:
+        if lift_test_csv_path(cfg) is None:
+            raise SavedRunError(
+                f"run {run_id!r} was fit without lift tests, so lift_test_csv does not "
+                "apply to it. To calibrate, add the lift tests to the config and fit a new run."
+            )
+        if calibration is not None and calibration.lift_tests is not None:
+            lift_tests = calibration.lift_tests.model_copy(update={"path": Path(lift_test_csv)})
+            calibration = calibration.model_copy(update={"lift_tests": lift_tests})
+        else:
+            data["lift_test_csv"] = Path(lift_test_csv)
+    return cfg.model_copy(
+        update={"data": cfg.data.model_copy(update=data), "calibration": calibration}
+    )
+
+
+def load_run(
+    run_id: str,
+    artifact_dir: str | Path = DEFAULT_ARTIFACT_DIR,
+    *,
+    data_csv: str | Path | None = None,
+    lift_test_csv: str | Path | None = None,
+) -> SavedRun:
+    """Load a fitted run so it can forecast from Python.
+
+    Args:
+        run_id: The run identifier printed by ``wanamaker fit`` (the name of
+            the directory under ``<artifact_dir>/runs/``).
+        artifact_dir: Root of the runs directory. Defaults to ``.wanamaker``
+            in the current working directory.
+        data_csv: Where the CSV the run was fit on lives now. Only needed
+            when the path in the run's config no longer resolves, for
+            example a relative path used from a different working
+            directory. The file must be the same one: its hash is checked.
+        lift_test_csv: The same, for the lift-test CSV of a calibrated run.
+
+    Returns:
+        A ``SavedRun`` ready for ``forecast`` and ``compare``.
+
+    Raises:
+        SavedRunError: If the run or one of its files is missing, the
+            training or lift-test CSV is missing or has changed since the
+            fit, ``lift_test_csv`` is given for an uncalibrated run, or the
+            saved posterior does not match the model rebuilt from the
+            run's config.
+
+    Examples:
+        Load a run and forecast a plan held in a ``DataFrame``:
+
+        ```python
+        import pandas as pd
+        import wanamaker
+
+        run = wanamaker.load_run("1a2b3c4d_20260101T000000Z")
+        plan = pd.DataFrame(
+            {
+                "period": ["2026-07-06", "2026-07-13"],
+                "paid_search": [12_000.0, 12_000.0],
+                "linear_tv": [40_000.0, 35_000.0],
+            }
+        )
+        result = run.forecast(plan)
+        print(sum(result.mean))
+        ```
+    """
+    from wanamaker.artifacts import deserialize_summary, run_paths
+    from wanamaker.config import load_config
+    from wanamaker.data.io import load_input_csv
+    from wanamaker.engine.pymc import IncompatiblePosteriorError, PyMCEngine
+    from wanamaker.model.builder import build_model_spec
+
+    artifact_dir = Path(artifact_dir)
+    paths = run_paths(artifact_dir, run_id)
+    if not paths.config.exists():
+        raise SavedRunError(
+            f"run {run_id!r} not found in {artifact_dir / 'runs'}. "
+            "Run 'wanamaker fit' first or check the artifact directory."
+        )
+    if not paths.posterior.exists():
+        raise SavedRunError(
+            f"posterior.nc missing for run {run_id!r} at {paths.posterior}. "
+            "The fit may have been interrupted; re-run 'wanamaker fit'."
+        )
+    if not paths.summary.exists():
+        raise SavedRunError(f"summary.json missing for run {run_id!r} at {paths.summary}.")
+
+    cfg = _with_moved_files(load_config(paths.config), run_id, data_csv, lift_test_csv)
+    check_input_data_unchanged(paths, cfg.data.csv_path, run_id)
+    check_lift_tests_unchanged(paths, cfg, run_id)
+    data = load_input_csv(cfg.data)
+    model_spec = build_model_spec(cfg)
+    summary = deserialize_summary(paths.summary.read_text())
+
+    engine = PyMCEngine()
+    try:
+        posterior = engine.load_posterior(paths.root, model_spec, data)
+    except IncompatiblePosteriorError as exc:
+        raise SavedRunError(str(exc)) from exc
+    return SavedRun(
+        run_id=run_id,
+        paths=paths,
+        config=cfg,
+        summary=summary,
+        seed=int(cfg.run.seed),
+        posterior=posterior,
+        engine=PosteriorBoundEngine(engine, posterior),
+    )

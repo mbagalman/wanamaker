@@ -304,7 +304,9 @@ def fit(
     # 5. Compute hashes and run fingerprint
     # ------------------------------------------------------------------
     data_hash = hash_file(cfg.data.csv_path)
-    lift_csv = _lift_test_csv_path(cfg)
+    from wanamaker.saved_run import lift_test_csv_path
+
+    lift_csv = lift_test_csv_path(cfg)
     lift_test_hash = hash_file(lift_csv) if lift_csv is not None else None
     config_hash = _analytical_config_hash(cfg, hash_config)
     engine = PyMCEngine()
@@ -1012,6 +1014,14 @@ def forecast(
         "--output",
         help="Path to save the Markdown report. Default: <run_dir>/forecast_<plan>.md",
     ),
+    target: float | None = typer.Option(
+        None,
+        "--target",
+        help=(
+            "A total outcome over the plan's periods. Reports the probability "
+            "that the plan reaches it."
+        ),
+    ),
 ) -> None:
     """Forecast the target metric under a single budget plan (FR-5.1 mode 2)."""
     from wanamaker.forecast.posterior_predictive import forecast as run_forecast
@@ -1024,8 +1034,21 @@ def forecast(
 
     _print_forecast_table(result)
 
+    report = _format_forecast_markdown(result, run_id, plan)
+    if target is not None:
+        import numpy as np
+
+        from wanamaker.forecast import probability_of_reaching
+
+        totals = np.asarray(result.draws, dtype=float).sum(axis=1)
+        lines = _target_probability_lines(
+            target, [(Path(plan).stem, probability_of_reaching(totals, target))]
+        )
+        typer.echo("\n" + "\n".join(lines))
+        report += "\n## Probability of reaching the target\n\n" + "\n".join(lines) + "\n"
+
     output_path = output if output is not None else (paths.root / f"forecast_{Path(plan).stem}.md")
-    output_path.write_text(_format_forecast_markdown(result, run_id, plan))
+    output_path.write_text(report)
     typer.echo(typer.style(f"\nReport saved: {output_path}", fg=typer.colors.GREEN))
 
 
@@ -1048,6 +1071,14 @@ def compare_scenarios(
         "--output",
         help=("Path to save the Markdown report. Default: <run_dir>/scenario_comparison.md"),
     ),
+    target: float | None = typer.Option(
+        None,
+        "--target",
+        help=(
+            "A total outcome over the plans' periods. Reports the probability "
+            "that each plan reaches it."
+        ),
+    ),
 ) -> None:
     """Rank multiple budget plans with uncertainty (FR-5.2)."""
     from wanamaker.forecast.scenarios import compare_scenarios as run_compare
@@ -1057,12 +1088,20 @@ def compare_scenarios(
 
     typer.echo(f"Comparing {len(plans)} plan(s) for run {run_id} (seed={seed_used})…")
     plan_paths: list[Any] = list(plans)
-    results = run_compare(summary, plan_paths, seed_used, plan_engine)
+    results = run_compare(summary, plan_paths, seed_used, plan_engine, target=target)
 
     _print_scenario_comparison_table(results)
 
+    report = _format_scenario_comparison_markdown(results, run_id)
+    if target is not None:
+        lines = _target_probability_lines(
+            target, [(r.plan_name, r.probability_reaches_target) for r in results]
+        )
+        typer.echo("\n" + "\n".join(lines))
+        report += "\n## Probability of reaching the target\n\n" + "\n".join(lines) + "\n"
+
     output_path = output if output is not None else paths.root / "scenario_comparison.md"
-    output_path.write_text(_format_scenario_comparison_markdown(results, run_id))
+    output_path.write_text(report)
     typer.echo(typer.style(f"\nReport saved: {output_path}", fg=typer.colors.GREEN))
 
 
@@ -1159,6 +1198,126 @@ def suggest_scenarios_cmd(
     typer.echo(typer.style(f"\nReport saved: {report_path}", fg=typer.colors.GREEN))
 
     if not result.candidates:
+        raise typer.Exit(code=1)
+
+
+def _target_probability_lines(target: float, rows: list[tuple[str, float | None]]) -> list[str]:
+    """Plain-English lines for the probability that each plan reaches a target."""
+    lines = [
+        f"- `{name}`: {probability:.0%} of the model's simulations reach {target:,.0f}."
+        for name, probability in rows
+        if probability is not None
+    ]
+    lines.append("")
+    lines.append(
+        "This is the chance of reaching the full target, not the share of the target "
+        "reached, and it assumes the model is right. Check the run's Trust Card."
+    )
+    return lines
+
+
+@app.command(name="suggest-plan")
+def suggest_plan_cmd(
+    run_id: str = typer.Option(..., "--run-id"),
+    baseline: Path = typer.Option(
+        ...,
+        "--baseline",
+        exists=True,
+        help="Plan CSV that sets the periods and each channel's timing.",
+    ),
+    budget: float | None = typer.Option(
+        None,
+        "--budget",
+        help="Total spend over the plan's periods. Default: the baseline plan's total.",
+    ),
+    target: float | None = typer.Option(
+        None,
+        "--target",
+        help=(
+            "A total outcome over the plan's periods. Alone, finds the lowest "
+            "spend that reaches it at 50%, 80% and 90% probability. With "
+            "--budget, reports the probability that the suggested plan reaches it."
+        ),
+    ),
+    artifact_dir: Path = typer.Option(
+        Path(".wanamaker"),
+        "--artifact-dir",
+        help="Root of the runs directory (default: .wanamaker).",
+    ),
+    max_channel_change: float | None = typer.Option(
+        None,
+        "--max-channel-change",
+        help=(
+            "Override the run config's max_channel_change "
+            "(maximum relative change for any channel)."
+        ),
+    ),
+    output_dir: Path | None = typer.Option(
+        None,
+        "--output-dir",
+        help="Directory to write suggested plan CSVs into. Default: <run_dir>/suggested_plans/",
+    ),
+    seed: int | None = typer.Option(
+        None,
+        "--seed",
+        help="Override the run's stored seed for posterior-predictive sampling.",
+    ),
+) -> None:
+    """Suggest a plan for a budget, or the lowest-spend plans for a target.
+
+    The suggestion is the plan the fitted model scores highest within the
+    ``scenario_generation`` limits in the run config. It is reported with
+    its uncertainty; it is the model's answer, not a promise.
+    """
+    from wanamaker.config import load_config
+    from wanamaker.forecast import suggest_plan as run_suggest_plan
+    from wanamaker.reports import build_plan_suggestion_context, render_plan_suggestion
+
+    plan_engine, _, summary, paths, run_seed = _load_run_for_forecast(artifact_dir, run_id)
+    seed_used = seed if seed is not None else run_seed
+    cfg = load_config(paths.config)
+    constraints = _resolved_scenario_constraints(
+        cfg, top_n=None, max_channel_change=max_channel_change, budget_mode=None
+    )
+
+    typer.echo(f"Searching plans for run {run_id} (seed={seed_used})…")
+    try:
+        suggestion = run_suggest_plan(
+            summary,
+            baseline,
+            constraints,
+            seed=seed_used,
+            engine=plan_engine,
+            budget=budget,
+            target=target,
+            baseline_label=baseline.stem,
+        )
+    except ValueError as exc:
+        typer.echo(typer.style(f"Error: {exc}", fg=typer.colors.RED), err=True)
+        raise typer.Exit(code=1) from exc
+
+    out_dir = output_dir if output_dir is not None else paths.root / "suggested_plans"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for plan in suggestion.plans:
+        csv_path = out_dir / f"{plan.label}.csv"
+        plan.plan.to_csv(csv_path, index=False)
+        typer.echo(f"Plan saved: {csv_path}")
+
+    report = render_plan_suggestion(
+        build_plan_suggestion_context(
+            suggestion,
+            run_id=run_id,
+            max_channel_change=constraints.max_channel_change,
+            require_historical_support=constraints.require_historical_support,
+        )
+    )
+    typer.echo("")
+    typer.echo(report)
+    report_path = paths.root / "plan_suggestion.md"
+    report_path.write_text(report, encoding="utf-8")
+    typer.echo(typer.style(f"Report saved: {report_path}", fg=typer.colors.GREEN))
+
+    if not suggestion.plans:
         raise typer.Exit(code=1)
 
 
@@ -1572,7 +1731,9 @@ def refresh(
     # 6. Hashes, fingerprint, run_id
     # ------------------------------------------------------------------
     data_hash = hash_file(cfg.data.csv_path)
-    lift_csv = _lift_test_csv_path(cfg)
+    from wanamaker.saved_run import lift_test_csv_path
+
+    lift_csv = lift_test_csv_path(cfg)
     lift_test_hash = hash_file(lift_csv) if lift_csv is not None else None
     config_hash = _analytical_config_hash(cfg, hash_config)
     engine = PyMCEngine()
@@ -2149,102 +2310,24 @@ def _load_run_for_forecast(artifact_dir: Path, run_id: str) -> tuple[Any, Any, A
     - ``run_seed`` comes from the snapshotted config; the CLI applies it
       when ``--seed`` is not specified.
     """
-    from wanamaker.artifacts import deserialize_summary, run_paths
-    from wanamaker.config import load_config
-    from wanamaker.data.io import load_input_csv
-    from wanamaker.engine.pymc import IncompatiblePosteriorError, PyMCEngine
-    from wanamaker.model.builder import build_model_spec
+    from wanamaker.saved_run import SavedRunError, load_run
 
-    paths = run_paths(artifact_dir, run_id)
-    if not paths.config.exists():
-        typer.echo(
-            typer.style(
-                f"Error: run {run_id!r} not found in {artifact_dir / 'runs'}. "
-                "Run 'wanamaker fit' first or check --artifact-dir.",
-                fg=typer.colors.RED,
-            ),
-            err=True,
-        )
-        raise typer.Exit(code=1)
-    if not paths.posterior.exists():
-        typer.echo(
-            typer.style(
-                f"Error: posterior.nc missing for run {run_id!r} at {paths.posterior}. "
-                "The fit may have been interrupted; re-run 'wanamaker fit'.",
-                fg=typer.colors.RED,
-            ),
-            err=True,
-        )
-        raise typer.Exit(code=1)
-    if not paths.summary.exists():
-        typer.echo(
-            typer.style(
-                f"Error: summary.json missing for run {run_id!r} at {paths.summary}.",
-                fg=typer.colors.RED,
-            ),
-            err=True,
-        )
-        raise typer.Exit(code=1)
-
-    cfg = load_config(paths.config)
-    _require_unchanged_input_data(paths, cfg.data.csv_path, run_id)
-    typer.echo(f"Loading data: {cfg.data.csv_path}")
-    data = load_input_csv(cfg.data)
-    model_spec = build_model_spec(cfg)
-    summary = deserialize_summary(paths.summary.read_text())
-
-    typer.echo("Reconstructing PyMC model from run artifact…")
-    engine = PyMCEngine()
+    typer.echo(f"Loading run {run_id} and rebuilding its model…")
     try:
-        posterior = engine.load_posterior(paths.root, model_spec, data)
-    except IncompatiblePosteriorError as exc:
-        typer.echo(typer.style(f"Error: {exc}", fg=typer.colors.RED), err=True)
-        raise typer.Exit(code=1) from exc
-    plan_engine = _PosteriorBoundEngine(engine, posterior)
-    return plan_engine, posterior, summary, paths, int(cfg.run.seed)
-
-
-def _lift_test_csv_path(cfg: Any) -> Path | None:
-    """Return the configured lift-test CSV path, or ``None`` if there is none."""
-    calibration = getattr(cfg, "calibration", None)
-    lift_tests = getattr(calibration, "lift_tests", None)
-    path = getattr(lift_tests, "path", None)
-    if path is None:
-        path = getattr(cfg.data, "lift_test_csv", None)
-    return Path(path) if path is not None else None
+        saved = load_run(run_id, artifact_dir)
+    except SavedRunError as exc:
+        _exit_with_error(str(exc))
+    return saved.engine, saved.posterior, saved.summary, saved.paths, saved.seed
 
 
 def _require_unchanged_lift_tests(paths: Any, cfg: Any, run_id: str) -> None:
-    """Exit unless the run's lift-test CSV still matches its recorded hash.
+    """Exit unless the run's lift-test CSV still matches its recorded hash."""
+    from wanamaker.saved_run import SavedRunError, check_lift_tests_unchanged
 
-    Reports rebuild the lift-test priors from the configured CSV. If that
-    file has been edited since the fit, the Trust Card's lift-test check and
-    the calibration comparison would judge the saved estimates against
-    experiments the run never saw.
-    """
-    from wanamaker.artifacts import hash_file
-
-    lift_csv = _lift_test_csv_path(cfg)
-    if lift_csv is None:
-        return
-    if not paths.lift_test_hash.exists():
-        _exit_with_error(
-            f"run {run_id!r} has no recorded lift-test hash ({paths.lift_test_hash}), so "
-            "Wanamaker can't confirm the lift-test CSV is the one the run was fit with. "
-            "Re-run 'wanamaker fit'."
-        )
-    if not lift_csv.exists():
-        _exit_with_error(
-            f"the lift-test CSV for run {run_id!r} is missing: {lift_csv}. Restore the "
-            "file the run was fit with, or fit a new run."
-        )
-    if hash_file(lift_csv) != paths.lift_test_hash.read_text().strip():
-        _exit_with_error(
-            f"the lift-test CSV {lift_csv} has changed since run {run_id!r} was fit. "
-            "This run's lift-test checks would compare its saved estimates with "
-            "experiments it never saw. Restore the original file, or fit a new run "
-            "with the updated lift tests."
-        )
+    try:
+        check_lift_tests_unchanged(paths, cfg, run_id)
+    except SavedRunError as exc:
+        _exit_with_error(str(exc))
 
 
 def _exit_with_error(message: str) -> NoReturn:
@@ -2262,66 +2345,12 @@ def _require_unchanged_input_data(paths: Any, csv_path: Path, run_id: str) -> No
     when the column names and row count are unchanged, so the file itself
     is checked here before anything is rebuilt.
     """
-    from wanamaker.artifacts import hash_file
+    from wanamaker.saved_run import SavedRunError, check_input_data_unchanged
 
-    def _fail(message: str) -> NoReturn:
-        typer.echo(typer.style(f"Error: {message}", fg=typer.colors.RED), err=True)
-        raise typer.Exit(code=1)
-
-    if not paths.data_hash.exists():
-        _fail(
-            f"run {run_id!r} has no recorded data hash ({paths.data_hash}), so Wanamaker "
-            "can't confirm the input CSV is the one the run was fit on. Re-run 'wanamaker fit'."
-        )
-    if not Path(csv_path).exists():
-        _fail(
-            f"the input CSV for run {run_id!r} is missing: {csv_path}. Restore the file the "
-            "run was fit on, or fit a new run."
-        )
-    recorded = paths.data_hash.read_text().strip()
-    if hash_file(Path(csv_path)) != recorded:
-        _fail(
-            f"the input CSV {csv_path} has changed since run {run_id!r} was fit. "
-            "Forecasts and diagnostics from this run would mix its saved estimates with "
-            "the edited data. "
-            "Restore the original file, or run 'wanamaker refresh' (or 'wanamaker fit') "
-            "on the new data and use that run instead."
-        )
-
-
-class _PosteriorBoundEngine:
-    """Adapt ``PyMCEngine`` to the forecast layer's
-    ``PosteriorPredictiveEngine`` protocol by binding a specific
-    ``Posterior``.
-
-    The protocol's signature takes a ``PosteriorSummary``; the engine call
-    actually needs a ``Posterior``. Binding lets the CLI hand the engine
-    object the forecast layer's ``forecast()`` and ``compare_scenarios()``
-    expect without changing those public surfaces.
-    """
-
-    def __init__(self, engine: Any, posterior: Any) -> None:
-        self._engine = engine
-        self._posterior = posterior
-
-    def posterior_predictive(
-        self,
-        posterior_summary: Any,  # noqa: ARG002 — Protocol contract
-        new_data: Any,
-        seed: int,
-    ) -> Any:
-        data_for_engine = new_data
-        raw = getattr(self._posterior, "raw", None)
-        model_spec = getattr(raw, "model_spec", None)
-        control_columns = list(getattr(model_spec, "control_columns", []) or [])
-        if control_columns and hasattr(new_data, "columns"):
-            missing_controls = [c for c in control_columns if c not in new_data.columns]
-            if missing_controls:
-                control_means = dict(getattr(raw, "control_means", {}) or {})
-                data_for_engine = new_data.copy()
-                for col in missing_controls:
-                    data_for_engine[col] = float(control_means.get(col, 0.0))
-        return self._engine.posterior_predictive(self._posterior, data_for_engine, seed)
+    try:
+        check_input_data_unchanged(paths, Path(csv_path), run_id)
+    except SavedRunError as exc:
+        _exit_with_error(str(exc))
 
 
 def _print_forecast_table(result: Any) -> None:

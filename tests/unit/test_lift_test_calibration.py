@@ -854,3 +854,63 @@ def test_summary_round_trips_the_fit_without_lift_tests() -> None:
     for comparison in (_comparison_fit((0.8, 0.1, 1.5)), FitWithoutLiftTests(), None):
         summary = PosteriorSummary(without_lift_tests=comparison)
         assert deserialize_summary(serialize_summary(summary)) == summary
+
+
+@pytest.mark.parametrize(
+    ("comparison", "state", "shown", "hidden"),
+    [
+        (_comparison_fit((2.0, 1.5, 2.5)), None, "No clear conflict detected", "Refit"),
+        (None, "not_run", "did not check whether they conflict", "No clear conflict"),
+        (
+            _comparison_fit((2.0, 1.5, 2.5), r_hat=1.2),
+            "inconclusive",
+            "could not tell whether the field experiments conflict",
+            "No clear conflict",
+        ),
+        (_comparison_fit((0.8, 0.1, 1.5)), None, "disagrees with one or more", "No clear conflict"),
+    ],
+)
+def test_one_pager_says_whether_the_conflict_check_ran(comparison, state, shown, hidden) -> None:
+    from datetime import UTC, datetime
+
+    from wanamaker.artifacts import deserialize_trust_card, serialize_trust_card
+    from wanamaker.engine.summary import PosteriorSummary
+    from wanamaker.reports.trust_card_one_pager import build_trust_card_one_pager_context
+    from wanamaker.trust_card.compute import build_trust_card
+
+    summary = PosteriorSummary(
+        channel_contributions=[_search_contribution(2.0, 1.8, 2.2)],
+        lift_test_windows=[_window_row(2.0, 1.8, 2.2)],
+        without_lift_tests=comparison,
+    )
+    card = build_trust_card(summary, lift_test_priors={"search": _DATED_PRIOR})
+    card = deserialize_trust_card(serialize_trust_card(card))
+    dimension = card.dimension("lift_test_consistency")
+    assert dimension is not None
+    assert dimension.incomplete_check == state
+
+    context = build_trust_card_one_pager_context(
+        summary,
+        card,
+        title="T",
+        run_id="r",
+        generated_at=datetime(2026, 1, 1, tzinfo=UTC),
+        package_version="0",
+        run_fingerprint="f",
+    )
+    sentences = {d["name_label"]: d["sentence"] for d in context["dimensions"]}
+    sentence = sentences["Agreement with experiments"]
+    assert shown in sentence
+    assert hidden not in sentence
+
+
+def test_trust_card_saved_without_incomplete_check_still_loads() -> None:
+    import json
+
+    from wanamaker.artifacts import deserialize_trust_card, serialize_trust_card
+    from wanamaker.trust_card.card import TrustCard, TrustDimension, TrustStatus
+
+    card = TrustCard([TrustDimension("convergence", TrustStatus.PASS, "ok")])
+    saved = json.loads(serialize_trust_card(card))
+    del saved["payload"]["dimensions"][0]["incomplete_check"]
+    assert deserialize_trust_card(json.dumps(saved)) == card

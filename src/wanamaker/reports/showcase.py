@@ -25,6 +25,7 @@ from typing import Any
 
 from wanamaker.engine.summary import PosteriorSummary
 from wanamaker.forecast.posterior_predictive import ForecastResult
+from wanamaker.model.marginal import RESPONSE_CURVE_MULTIPLIERS
 from wanamaker.refresh.classify import MovementClass, unexplained_fraction
 from wanamaker.refresh.diff import RefreshDiff
 from wanamaker.reports._charts import (
@@ -308,6 +309,10 @@ def build_showcase_context(
         # Channels (already ranked + tagged).
         "channels": exec_ctx["channels"],
         "total_media_contribution": exec_ctx["total_media_contribution"],
+        "overall_roi": exec_ctx["overall_roi"],
+        "marginal_coverage": exec_ctx["marginal_coverage"],
+        "has_marginal_roi": exec_ctx["has_marginal_roi"],
+        "marginal_curve_header": RESPONSE_CURVE_MULTIPLIERS,
         # Trust card.
         "trust_card_pill": _trust_pill(trust_card),
         "trust_dimensions": trust_dimensions,

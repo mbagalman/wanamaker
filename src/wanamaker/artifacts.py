@@ -367,10 +367,10 @@ def deserialize_summary(json_str: str) -> Any:
         json.JSONDecodeError: If ``json_str`` is not valid JSON.
     """
     from wanamaker.engine.summary import (
-        ChannelContributionSummary,
         ConvergenceSummary,
         FitWithoutLiftTests,
         LiftTestWindowSummary,
+        OverallRoiSummary,
         ParameterSummary,
         PosteriorSummary,
         PredictiveSummary,
@@ -380,7 +380,7 @@ def deserialize_summary(json_str: str) -> Any:
 
     parameters = [ParameterSummary(**p) for p in d.get("parameters", [])]
     channel_contributions = [
-        ChannelContributionSummary(**c) for c in d.get("channel_contributions", [])
+        _channel_contribution_from_dict(c) for c in d.get("channel_contributions", [])
     ]
     convergence = (
         ConvergenceSummary(**d["convergence"]) if d.get("convergence") is not None else None
@@ -399,7 +399,7 @@ def deserialize_summary(json_str: str) -> Any:
     without_lift_tests = (
         FitWithoutLiftTests(
             channel_contributions=[
-                ChannelContributionSummary(**c) for c in comparison["channel_contributions"]
+                _channel_contribution_from_dict(c) for c in comparison["channel_contributions"]
             ],
             lift_test_windows=(
                 [LiftTestWindowSummary(**w) for w in comparison["lift_test_windows"]]
@@ -428,7 +428,21 @@ def deserialize_summary(json_str: str) -> Any:
             else None
         ),
         without_lift_tests=without_lift_tests,
+        overall_roi=(
+            OverallRoiSummary(**d["overall_roi"]) if d.get("overall_roi") is not None else None
+        ),
     )
+
+
+def _channel_contribution_from_dict(payload: dict[str, Any]) -> Any:
+    """Rebuild a ``ChannelContributionSummary``, including its response curve."""
+    from wanamaker.engine.summary import ChannelContributionSummary, ResponseCurvePoint
+
+    fields = dict(payload)
+    curve = fields.get("response_curve")
+    if curve is not None:
+        fields["response_curve"] = [ResponseCurvePoint(**point) for point in curve]
+    return ChannelContributionSummary(**fields)
 
 
 def serialize_trust_card(card: Any) -> str:
@@ -470,6 +484,7 @@ def deserialize_trust_card(json_str: str) -> Any:
             name=dim["name"],
             status=TrustStatus(dim["status"]),
             explanation=dim["explanation"],
+            incomplete_check=dim.get("incomplete_check"),
         )
         for dim in d.get("dimensions", [])
     ]

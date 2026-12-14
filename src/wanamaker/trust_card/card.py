@@ -31,6 +31,11 @@ class TrustDimension:
     name: str
     status: TrustStatus
     explanation: str
+    incomplete_check: str | None = None
+    """Why part of this dimension's check gave no answer, or ``None`` if it ran
+    in full: ``"not_run"`` (the run predates it) or ``"inconclusive"``. Reports
+    that show a fixed sentence per status use it so they don't describe a
+    check that never finished as a clean result."""
 
 
 @dataclass(frozen=True)

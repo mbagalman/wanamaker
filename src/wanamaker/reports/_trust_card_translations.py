@@ -102,8 +102,7 @@ _CONSEQUENCES: Final[dict[tuple[str, TrustStatus], str]] = {
         "separate proof."
     ),
     ("lift_test_consistency", TrustStatus.MODERATE): (
-        "The model and field experiments are broadly aligned, but with minor "
-        "disagreements, or the check for a conflict was inconclusive."
+        "The model and field experiments are broadly aligned, with minor disagreements to note."
     ),
     ("lift_test_consistency", TrustStatus.WEAK): (
         "Your sales history, as the model reads it, disagrees with one or more "
@@ -112,6 +111,27 @@ _CONSEQUENCES: Final[dict[tuple[str, TrustStatus], str]] = {
     ("data_validation", TrustStatus.WEAK): (
         "Standard pre-fit data checks were skipped for this run. Data quality "
         "issues may be affecting the estimates."
+    ),
+}
+
+
+# (dimension, status, incomplete_check) -> sentence, used instead of the one
+# above when part of the dimension's check gave no answer. A weak status keeps
+# its own sentence: the conflict it reports was found either way.
+_INCOMPLETE_CHECK_CONSEQUENCES: Final[dict[tuple[str, TrustStatus, str], str]] = {
+    ("lift_test_consistency", TrustStatus.PASS, "not_run"): (
+        "The model agrees with the field experiments you provided, but it was "
+        "fitted to them, and this run did not check whether they conflict with "
+        "your sales history. Refit to run that check."
+    ),
+    ("lift_test_consistency", TrustStatus.MODERATE, "not_run"): (
+        "The model and field experiments are not fully aligned, and this run "
+        "did not check whether the experiments conflict with your sales "
+        "history. Refit to run that check."
+    ),
+    ("lift_test_consistency", TrustStatus.MODERATE, "inconclusive"): (
+        "We could not tell whether the field experiments conflict with your "
+        "sales history. A longer model run may settle it."
     ),
 }
 
@@ -164,13 +184,22 @@ JARGON_BLACKLIST: Final[tuple[str, ...]] = (
 )
 
 
-def consequence_for(dimension: str, status: TrustStatus) -> str:
+def consequence_for(
+    dimension: str, status: TrustStatus, incomplete_check: str | None = None
+) -> str:
     """Return the plain-English consequence sentence for a dimension/status.
+
+    ``incomplete_check`` is ``TrustDimension.incomplete_check``. When it is set
+    and has its own sentence, that sentence is used.
 
     Falls back to a status-only sentence when an unknown dimension is
     encountered, so future dimensions added to the Trust Card don't break
     the one-pager render.
     """
+    if incomplete_check is not None:
+        incomplete = _INCOMPLETE_CHECK_CONSEQUENCES.get((dimension, status, incomplete_check))
+        if incomplete is not None:
+            return incomplete
     explicit = _CONSEQUENCES.get((dimension, status))
     if explicit is not None:
         return explicit
