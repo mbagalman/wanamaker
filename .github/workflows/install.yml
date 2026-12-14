@@ -58,3 +58,27 @@ jobs:
 
       - name: Verify diagnose subcommand is wired
         run: wanamaker diagnose --help
+
+      - name: Verify bundled templates and example data are in the installed package
+        # Runs from outside the checkout so Python can only find the
+        # installed copy. Renders nothing and fits nothing: it checks the
+        # non-Python files made it into the wheel, then runs the readiness
+        # diagnostic on the bundled example.
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          python - <<'PY'
+          import importlib.resources as r
+          import wanamaker
+          print("installed at", wanamaker.__file__)
+          templates = r.files("wanamaker.reports").joinpath("templates")
+          for name in ("executive_summary.md.j2", "trust_card.md.j2", "showcase.html.j2",
+                       "showcase.css", "plan_suggestion.md.j2"):
+              assert templates.joinpath(name).is_file(), f"missing template {name}"
+          example = r.files("wanamaker._examples.public_benchmark")
+          for name in ("public_example.csv", "public_example.yaml"):
+              assert example.joinpath(name).is_file(), f"missing example file {name}"
+          print(example.joinpath("public_example.csv"))
+          PY
+          CSV="$(python -c "import importlib.resources as r; print(r.files('wanamaker._examples.public_benchmark').joinpath('public_example.csv'))")"
+          wanamaker diagnose "$CSV"

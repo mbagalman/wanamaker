@@ -371,7 +371,7 @@ v1.1 will add experiment design (geo holdout vs. budget split, sample size, dura
 
 **Hard Rule:** No LLM calls for output generation. If a template feels limiting, expand the template logic. Every word in every report is deterministic given the same `PosteriorSummary`.
 
-**Visualization ownership:** `reports/` owns the chart contracts. Response curve extrapolation warnings (the solid/dashed boundary per FR-5.1) require a `SpendRange` struct carrying `(observed_min, observed_max)` per channel -- this should be added to `ChannelContributionSummary` or as a separate output of the fit. Static charts use matplotlib/seaborn; interactive HTML is a Phase 2 decision pending user testing feedback.
+**Visualization ownership:** `reports/` owns the chart contracts. Response curve extrapolation warnings (the solid/dashed boundary per FR-5.1) require a `SpendRange` struct carrying `(observed_min, observed_max)` per channel -- this should be added to `ChannelContributionSummary` or as a separate output of the fit. Static charts are hand-written inline SVG (`reports/_charts.py`), with no plotting library, so output is byte-reproducible; interactive HTML is a Phase 2 decision pending user testing feedback.
 
 ### 3.15 `benchmarks/` -- Benchmark Dataset Loaders
 
@@ -596,7 +596,6 @@ These are not guidelines -- violating them means rebuilding the project's credib
 | `pyyaml >= 6.0` | YAML config loading |
 | `typer >= 0.12` | CLI |
 | `jinja2 >= 3.1` | Report template rendering |
-| `matplotlib >= 3.8`, `seaborn >= 0.13` | Static report charts |
 | `pymc >= 5.0` | Selected Bayesian modeling engine |
 
 **Intentionally omitted:** `numpyro`, `jax`, `cmdstanpy` -- rejected for the primary modeling role unless the engine decision is revisited.
@@ -633,7 +632,7 @@ These are not guidelines -- violating them means rebuilding the project's credib
 |---|---|---|
 | **Default anchoring weight** | Currently 0.3 (placeholder) | Phase 1: calibration against refresh stability benchmark (#18) |
 | **Primary recommended install path** | pip vs. Docker | Validate PyMC install in cross-platform CI; pip remains the target path unless CI proves otherwise |
-| **Interactive charts** | matplotlib/seaborn (static) vs. plotly (interactive HTML) | Phase 2: user testing feedback |
+| **Interactive charts** | inline SVG (static, current) vs. plotly (interactive HTML) | Phase 2: user testing feedback |
 | **Cross-platform reproducibility** | Resolved: numerically close (RTOL=1e-6), not bit-for-bit identical | Documented in `tests/test_reproducibility.py` |
 
 ---

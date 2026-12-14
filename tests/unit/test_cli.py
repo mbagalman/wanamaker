@@ -28,6 +28,7 @@ def test_help_lists_public_commands() -> None:
         "compare-scenarios",
         "compare-calibration",
         "suggest-scenarios",
+        "suggest-plan",
         "recommend-ramp",
         "refresh",
     ):

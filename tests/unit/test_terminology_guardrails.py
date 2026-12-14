@@ -135,9 +135,11 @@ def test_guardrail_at_least_one_template_was_scanned() -> None:
     templates = _template_files()
     assert templates, "no .j2 templates were discovered under TEMPLATES_DIR"
     names = {p.name for p in templates}
-    # The five templates we ship today must all be in scope. If one is
-    # renamed or removed, update this set deliberately.
+    # Every template we ship today must be in scope. If one is renamed or
+    # removed, update this set deliberately.
     expected = {
+        "calibration_comparison.md.j2",
+        "plan_suggestion.md.j2",
         "executive_summary.md.j2",
         "trust_card.md.j2",
         "ramp_recommendation.md.j2",
