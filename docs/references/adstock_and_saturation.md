@@ -147,11 +147,20 @@ For all channels, default Hill priors are weakly informative:
 
 The Hill function alone (without channel-specific data) is hard to specify priors for. Wanamaker's approach: scale gamma to the channel's observed spend range, then apply weak priors centered on that scale. Document this clearly in the executive summary so users understand that saturation curves are partially data-driven.
 
-### 4.3 Notes on Priors
+### 4.3 Channel Coefficient Prior
+
+The coefficient is the most a channel can add per period. Its default prior is a HalfNormal, scaled by target type:
+
+- **Revenue:** `sigma = sum(spend) / (sqrt(2/pi) * sum(H(A(spend))))`, with adstock and Hill parameters at their prior medians. The implied ROI then averages 1 (break-even) for every channel, large or small. Spend and revenue must be in the same currency units.
+- **Other targets** (conversions, leads): `sigma = sd(target)`, because ROI has no natural scale. This makes the expected ROI fall as a channel's spend rises, so large channels are more likely to be understated.
+
+Setting media priors on ROI follows Zhang et al. (2024), *Media Mix Model Calibration With Bayesian Priors* (Google).
+
+### 4.4 Notes on Priors
 
 - These are **weakly informative**, not rigid. They influence the posterior in low-data regimes but allow the data to dominate when there's signal.
-- Users can override any prior per channel via the YAML config.
-- The lift-test calibration (FR-1.3) replaces the channel's ROI prior with an informative prior derived from the test result. This does *not* override the adstock or saturation priors — those remain as configured.
+- Per-channel priors can be overridden through the Python API (`ModelSpec.channel_priors`). The YAML config doesn't support it yet.
+- The lift-test calibration (FR-1.3) adds the test result as an observation of the channel's ROI. It changes no prior.
 - Spend-invariant channels (FR-3.2) use the default priors only; the data cannot update them, and outputs label the result as prior-driven.
 
 ---
@@ -252,7 +261,7 @@ The adstock recursion is sequential, but its closed form is a causal convolution
 
 ### 7.3 Interaction with Lift Calibration
 
-When a channel has a lift test, the calibration modifies the *coefficient* prior, not the adstock or saturation priors. The transformations remain estimated from data with their default priors. Document this clearly in the calibration module.
+When a channel has a lift test, the calibration adds one observation of the channel's ROI and changes no prior. ROI depends on the coefficient, adstock and saturation together, so the test informs all of them.
 
 ### 7.4 Refresh Anchoring (FR-4.4)
 

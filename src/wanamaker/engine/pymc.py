@@ -48,8 +48,18 @@ from wanamaker.model.marginal import (
     marginal_roi,
     step_returns,
 )
-from wanamaker.model.priors import ChannelPriors, default_priors_for_category
+from wanamaker.model.priors import (
+    ChannelPriors,
+    default_priors_for_category,
+    roi_scaled_coefficient_sigma,
+)
 from wanamaker.seeding import derive_seed
+from wanamaker.transforms.adstock import (
+    geometric_adstock,
+    half_life_to_decay,
+    weibull_adstock,
+)
+from wanamaker.transforms.saturation import hill_saturation
 
 # Naming conventions for the ``pm.Data`` containers wired into the model graph
 # at fit time. These are stable and callers (forecast, scenario comparison) use
@@ -71,6 +81,8 @@ _CONTROL_DATA_PREFIX = "data__control__"
 _TARGET_DATA_NAME = "data__target"
 _OBS_INDEX_DATA_NAME = "data__obs_index"
 _TREND_DATA_NAME = "data__trend"
+# The sampler's coordinate for the intercept: see ``_build_model``.
+_LEVEL_NAME = "baseline__level"
 _FOURIER_DATA_NAME = "data__fourier"
 _TIME_COORD_NAME = "time"
 _FOURIER_COORD_NAME = "fourier"
@@ -146,6 +158,12 @@ RUNTIME_SETTINGS: dict[str, RuntimeSettings] = {
     "standard": RuntimeSettings(draws=1000, tune=1000, chains=4, target_accept=0.9),
     "full": RuntimeSettings(draws=2000, tune=2000, chains=4, target_accept=0.95),
 }
+
+
+# Draws for the lift-test comparison fit, as a multiple of the main fit's. In
+# quick mode (500 draws) the channel a test covers fell short of the Trust
+# Card's ESS limit of 100 without the test, so the check came back inconclusive.
+_COMPARISON_DRAWS_MULTIPLIER = 2
 
 
 class PyMCEngine:
@@ -226,6 +244,18 @@ class PyMCEngine:
                 return_inferencedata=True,
             )
 
+        # Predict from the graph whose intercept is a free parameter, as
+        # ``load_posterior`` does: each draw's saved intercept is then used
+        # as-is, whatever spend a forecast feeds in (see ``_build_model``).
+        model = self._build_model(
+            pm,
+            model_spec,
+            data,
+            target_column,
+            date_column,
+            observed_mask=observed_mask,
+            sample_level=False,
+        )[0]
         raw = PyMCRawPosterior(
             idata=idata,
             model=model,
@@ -311,6 +341,10 @@ class PyMCEngine:
         already used it. The check is a simple interval version of a
         prior-data conflict check, with the test as the new data (Box 1980;
         Evans & Moshonov 2006, "Checking for prior-data conflict").
+
+        It samples ``_COMPARISON_DRAWS_MULTIPLIER`` times the main fit's draws:
+        with no lift test to pin a channel down, its coefficient mixes more
+        slowly, and the check is only read from a reliable fit.
         """
         if not getattr(model_spec, "lift_test_priors", None):
             return None
@@ -326,7 +360,7 @@ class PyMCEngine:
         )
         with model:
             idata = pm.sample(
-                draws=settings.draws,
+                draws=settings.draws * _COMPARISON_DRAWS_MULTIPLIER,
                 tune=settings.tune,
                 chains=settings.chains,
                 target_accept=settings.target_accept,
@@ -661,6 +695,7 @@ class PyMCEngine:
             target_column,
             date_column,
             observed_mask=observed_mask,
+            sample_level=False,
         )
         _check_posterior_matches_model(idata, model, n_periods=len(data), run_dir=run_dir)
         return Posterior(
@@ -724,6 +759,7 @@ class PyMCEngine:
         *,
         observed_mask: NDArray[np.bool_] | None = None,
         without_lift_tests: bool = False,
+        sample_level: bool = True,
     ) -> tuple[
         Any,
         dict[str, float],
@@ -763,6 +799,27 @@ class PyMCEngine:
         are ignored: they come from an earlier posterior that may have been
         calibrated to the same tests.
 
+        Intercept parameterization. The model is
+        ``intercept ~ Normal(mean(y), 2 sd(y))`` with mean function
+        ``mu_t = intercept + ... + sum_c contribution_c[t]``. Media
+        contributions are positive and nearly constant from week to week, so
+        the intercept and total media are almost perfectly negatively
+        correlated in the posterior, which NUTS explores slowly. With
+        ``sample_level`` (the default, used for fitting) the sampler instead
+        works on the average level over the training rows,
+        ``baseline__level = intercept + M`` where ``M`` is the training-row
+        mean of total media contribution, with
+        ``baseline__level | M ~ Normal(mean(y) + M, 2 sd(y))``. That is a
+        shift of one coordinate by a function of the others (unit Jacobian),
+        so the joint prior, likelihood and posterior are unchanged: only the
+        sampler's coordinates differ (Gelman et al. 2013, BDA3 §12.4-12.5 on
+        reparameterization; Betancourt & Girolami 2015). ``intercept`` is
+        saved per draw as a deterministic. With ``sample_level=False``, or
+        when there are no channels, ``intercept`` is the free parameter:
+        prediction uses that graph and reads each draw's saved intercept, so
+        a forecast never recomputes the training-row media mean from the
+        plan's spend.
+
         Returns:
             ``(model, control_means, control_stds, train_start_timestamp,
             train_time_scale, resolved_spend_invariant_channels)``.
@@ -800,8 +857,10 @@ class PyMCEngine:
         # Data-adaptive scale for priors whose natural magnitude is proportional
         # to the target.  Using 2 × std for the intercept gives a weakly
         # informative prior that covers plausible baseline values without
-        # constraining the model.  The same scale (1 × std) is used for channel
-        # coefficients, controls, and baseline time terms (Gelman et al. 2008).
+        # constraining the model.  The same scale (1 × std) is used for controls
+        # and baseline time terms (Gelman et al. 2008), and for channel
+        # coefficients when the target isn't revenue; for revenue, those are
+        # scaled to ROI instead (see ``_coefficient_prior_sigma``).
         target_std = _safe_target_std(observed[target_column].to_numpy(dtype=np.float64))
 
         anchor_priors = dict(getattr(model_spec, "anchor_priors", {}) or {})
@@ -826,12 +885,12 @@ class PyMCEngine:
         resolved_invariant: set[str] = set()
 
         with pm.Model(coords=coords) as model:
-            intercept = pm.Normal(
-                "intercept",
-                mu=float(observed[target_column].mean()),
-                sigma=target_std * 2.0,
-            )
-            mu = intercept
+            sample_level = sample_level and bool(channels)
+            target_mean = float(observed[target_column].mean())
+            # Everything in the mean except the intercept, which is added
+            # after the channel loop (see "Intercept parameterization").
+            mu: Any = 0.0
+            train_media_mean: Any = 0.0
 
             if trend_vec is not None:
                 trend_data = pm.Data(_TREND_DATA_NAME, trend_vec, dims=_TIME_COORD_NAME)
@@ -956,7 +1015,15 @@ class PyMCEngine:
                     pm=pm,
                     name=f"channel__{channel.name}__coefficient",
                     anchor_prior=anchor_priors.get(f"channel.{channel.name}.coefficient"),
-                    default_sigma=target_std,
+                    default_sigma=_coefficient_prior_sigma(
+                        target_type=getattr(model_spec, "target_type", "revenue"),
+                        spend=spend_array,
+                        observed_positions=observed_positions,
+                        priors=priors,
+                        adstock_family=adstock_family,
+                        ec50=math.exp(mu_ec50_default),
+                        target_std=target_std,
+                    ),
                 )
                 contribution = pm.Deterministic(
                     f"contribution__{channel.name}",
@@ -964,6 +1031,8 @@ class PyMCEngine:
                     dims=_TIME_COORD_NAME,
                 )
                 mu = mu + contribution
+                if sample_level:
+                    train_media_mean = train_media_mean + pt.mean(contribution[observed_positions])
 
                 # --- contribution at scaled spend (marginal ROI, response curve) ---
                 # Recorded per draw, through the same adstock and saturation,
@@ -1046,6 +1115,17 @@ class PyMCEngine:
                     target_std=target_std,
                 )
                 mu = mu + beta * control_data
+
+            if sample_level:
+                level = pm.Normal(
+                    _LEVEL_NAME,
+                    mu=target_mean + train_media_mean,
+                    sigma=target_std * 2.0,
+                )
+                intercept = pm.Deterministic("intercept", level - train_media_mean)
+            else:
+                intercept = pm.Normal("intercept", mu=target_mean, sigma=target_std * 2.0)
+            mu = intercept + mu
 
             sigma = pm.HalfNormal("sigma", sigma=target_std)
             # The likelihood covers only the observed periods. ``obs_index``
@@ -1461,7 +1541,9 @@ def _check_posterior_matches_model(
             not define, or the fitted timeline length differs.
     """
     free = {rv.name for rv in model.free_RVs}
-    known = free | {d.name for d in model.deterministics}
+    # ``baseline__level`` is the sampler's coordinate for the intercept in
+    # runs fit since the level parameterization; prediction doesn't use it.
+    known = free | {d.name for d in model.deterministics} | {_LEVEL_NAME}
     saved = set(idata.posterior.data_vars)
     missing = sorted(free - saved)
     unexpected = sorted(saved - known)
@@ -1936,6 +2018,38 @@ def _lognormal_prior(
                 ],
             )
     return pm.LogNormal(name, mu=mu_default, sigma=sigma_default)
+
+
+def _coefficient_prior_sigma(
+    *,
+    target_type: str,
+    spend: NDArray[np.float64],
+    observed_positions: NDArray[np.int64],
+    priors: ChannelPriors,
+    adstock_family: str,
+    ec50: float,
+    target_std: float,
+) -> float:
+    """Scale of a channel's default coefficient prior (FR-3.1).
+
+    For a revenue target, the scale that makes the prior mean ROI break-even at
+    the prior-median carryover and saturation (``model/priors.py``). Carryover
+    runs over every row, as in the model; the ROI uses training rows only.
+    Otherwise, and for a channel with no spend, the target's standard deviation.
+    """
+    if target_type != "revenue":
+        return target_std
+    if adstock_family == "weibull":
+        adstocked = weibull_adstock(
+            spend,
+            shape=math.exp(_WEIBULL_SHAPE_PRIOR_MU),
+            scale=math.exp(_weibull_scale_prior_mu(priors.half_life_mu)),
+        )
+    else:
+        adstocked = geometric_adstock(spend, half_life_to_decay(math.exp(priors.half_life_mu)))
+    saturated = hill_saturation(adstocked, ec50=ec50, slope=math.exp(priors.hill_alpha_mu))
+    sigma = roi_scaled_coefficient_sigma(spend[observed_positions], saturated[observed_positions])
+    return target_std if sigma is None else sigma
 
 
 def _coefficient_prior(

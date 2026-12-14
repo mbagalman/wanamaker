@@ -1,6 +1,7 @@
 # Plan: reparameterizing the model so NUTS takes fewer steps
 
-Status: closed. Both stages were tested and neither was adopted (2026-12-12); see Results. Written
+Status: Stages 1 and 2 were tested and neither was adopted (2026-12-12); see Results. A later,
+exact change was adopted with the ROI-scaled coefficient prior (PR #139): see "Stage 3" at the end. Written
 after the adstock speedup (PR #131); the work was based on that branch.
 
 ## Problem
@@ -210,3 +211,61 @@ linear TV from 0.20 to 0.10-0.11 (true 0.4), and paid social from 0.68-0.79 to 0
 
 A wider `ec50_norm` prior might keep Stage 2's speed without the overconfidence. That is untested,
 and it is a new prior decision with its own recovery check.
+
+## Stage 3: sample the average level, not the intercept (2026-12-13, adopted in PR #139)
+
+### What was wrong
+
+Controls and trend are centered; media contributions are not. Each channel's contribution is
+positive and nearly constant from week to week (a constant explains 99.6 % of a typical column on
+the public and synthetic benchmarks), so the data pin down `intercept + M`, where `M` is the mean
+weekly media contribution, far better than either term. In saved posteriors the intercept's sd was
+7,800-10,400 and the sd of `intercept + M` was 150-180, with a correlation of -1.00 between
+intercept and total media: a ridge 50-65 times longer than wide, curved because `M` is a nonlinear
+function of every channel parameter. NUTS followed it with step sizes near 0.006 and 500-1,000
+steps per draw. The ROI-scaled coefficient prior lengthened the ridge and raised divergences.
+
+### The change
+
+The sampler's coordinate is now `baseline__level = intercept + M`, with `M` taken over the training
+rows and
+
+    baseline__level | M ~ Normal(mean(y) + M, 2 sd(y))
+
+`intercept = baseline__level - M` is saved per draw. This is a shift of one coordinate by a
+function of the others, so the Jacobian is 1 and the intercept's prior, the likelihood and the
+posterior are the same as before. No prior or assumption changed. Forecasts and loaded runs use
+the graph in which `intercept` is the free parameter and read each draw's saved value, so a plan's
+spend never changes the training reference. Runs saved before the change load as before.
+
+### Checks
+
+- `test_level_parameterization_leaves_the_joint_density_unchanged`: the log density of the two
+  graphs agrees to 1e-10 at matched points (worked example with a holdout and a lift test).
+- `test_forecast_uses_the_saved_intercept_not_the_level`.
+- Two standard-mode fits against the same fits before the change (same data, seed, priors):
+
+| | Public, before | Public, after | Synthetic, before | Synthetic, after |
+|---|---:|---:|---:|---:|
+| Divergences | 31 | 0 | 25 | 2 |
+| Max r-hat | 1.00 | 1.00 | 1.00 | 1.00 |
+| Min bulk ESS | 1,767 | 1,442 | 1,811 | 1,796 |
+| Mean tree depth | 9.0 | 5.3 | 9.9 | 6.0 |
+| Steps per draw | 515 | 42 | 966 | 63 |
+| Fit time | 38 min | 16 min | 86 min | 19 min |
+| Total media / truth | 0.702 | 0.705 | 0.845 | 0.844 |
+| Mean absolute ROI error | 0.12 | 0.12 | 0.13 | 0.13 |
+| Mean ROI interval width | 1.20 | 1.20 | 1.42 | 1.42 |
+
+  Posterior means of all scalar parameters and total media differ by about what Monte Carlo error
+  predicts (mean |z| 0.86 and 0.67; 0.80 expected; largest 2.8 of 48 and 2.4 of 68), and sd ratios
+  on the log scale are 0.93-1.13. Fit times are not like for like: the "after" fits shared the
+  machine with a test run.
+
+### What it does not fix
+
+Recovery is unchanged, as it must be: total media is still 15-30 % low on these two datasets, and
+the 15 % target in FR-3.1 is still not met. The split between baseline and media is weakly
+identified by the data and is set largely by the priors. A variant that also changed the prior
+(level independent of media) sampled just as well but put total media 35-42 % too high with a
+5-11 % posterior probability of a negative baseline; it was not adopted.

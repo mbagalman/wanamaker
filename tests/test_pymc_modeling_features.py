@@ -644,6 +644,62 @@ def test_intercept_only_model_with_holdout_broadcasts_scalar_mean(tmp_path: obje
     np.testing.assert_allclose(forecast.mean, [1030.0] * 3, rtol=1e-6)
 
 
+def test_level_parameterization_leaves_the_joint_density_unchanged() -> None:
+    """Sampling the level instead of the intercept must not change the model.
+
+    ``baseline__level = intercept + M``, with ``M`` the training-row mean of
+    total media contribution, is a shift by a function of the other
+    parameters (unit Jacobian). So the log density of the fitted graph at
+    ``(theta, level)`` has to equal that of the intercept graph at
+    ``(theta, level - M(theta))``, at any point. Checked on the worked
+    example, which has a holdout (the mean is over training rows only) and a
+    lift test, at the initial point and at perturbed points.
+    """
+    _require_engine_tests()
+    import pymc as pm
+    import pytensor
+
+    from wanamaker.engine.pymc import PyMCEngine, _observed_mask
+
+    df = _worked_frame()
+    spec = _worked_spec()
+    mask = _observed_mask(df, "week", spec.holdout_config)
+    build = PyMCEngine()._build_model
+    level_model, *_ = build(pm, spec, df, "revenue", "week", observed_mask=mask)
+    direct_model, *_ = build(
+        pm, spec, df, "revenue", "week", observed_mask=mask, sample_level=False
+    )
+    assert "baseline__level" in {rv.name for rv in level_model.free_RVs}
+    assert "intercept" in {d.name for d in level_model.deterministics}
+    assert "intercept" in {rv.name for rv in direct_model.free_RVs}
+
+    level_logp = level_model.compile_logp()
+    direct_logp = direct_model.compile_logp()
+    derived = pytensor.function(
+        level_model.value_vars,
+        level_model.replace_rvs_by_values(
+            [level_model["intercept"], level_model["contribution__tv"]]
+        ),
+        on_unused_input="ignore",
+    )
+    rng = np.random.default_rng(0)
+    base = level_model.initial_point()
+    for scale in (0.0, 0.3, 1.0):
+        point = {
+            name: value + scale * rng.normal(size=np.shape(value)) for name, value in base.items()
+        }
+        point["baseline__level"] = np.asarray(1030.0 + 40.0 * scale * rng.normal())
+        intercept, media = derived(*(point[v.name] for v in level_model.value_vars))
+        intercept = float(intercept)
+        training_mean = float(np.asarray(media)[mask].mean())
+        assert intercept == pytest.approx(float(point["baseline__level"]) - training_mean)
+        direct_point = {k: v for k, v in point.items() if k != "baseline__level"}
+        direct_point["intercept"] = np.asarray(intercept)
+        assert float(level_logp(point)) == pytest.approx(
+            float(direct_logp(direct_point)), rel=1e-10
+        )
+
+
 def test_load_posterior_rejects_posterior_from_a_different_graph(tmp_path: object) -> None:
     """A saved geometric posterior must not be paired with a Weibull graph.
 
@@ -702,7 +758,11 @@ _CARRY_SPEND = [20.0, 0.0, 40.0, 0.0, 10.0, 100.0]
 
 
 def _carryover_posterior(
-    tmp_path: object, *, adstock_family: str = "geometric", freq: str = "W-MON"
+    tmp_path: object,
+    *,
+    adstock_family: str = "geometric",
+    freq: str = "W-MON",
+    level: float | None = None,
 ):
     from pathlib import Path
 
@@ -734,6 +794,8 @@ def _carryover_posterior(
         posterior["channel__tv__weibull_scale"] = draws * 2.0
     else:
         posterior["channel__tv__half_life"] = draws
+    if level is not None:
+        posterior["baseline__level"] = draws * level
     n = len(df)
     idata = az.from_dict(
         posterior=posterior,
@@ -747,6 +809,26 @@ def _carryover_posterior(
     idata.to_netcdf(run_dir / "posterior.nc")
     engine = PyMCEngine()
     return engine, engine.load_posterior(run_dir, spec, df), weeks
+
+
+def test_forecast_uses_the_saved_intercept_not_the_level(tmp_path: object) -> None:
+    """A run fit with the level parameterization forecasts from its intercept.
+
+    The saved ``baseline__level`` is the sampler's coordinate only. A forecast
+    must read each draw's saved ``intercept`` and never rebuild it from the
+    plan's spend, so a deliberately wrong level changes nothing: far beyond
+    the fitted data with no spend, the forecast is the intercept (1000).
+    """
+    _require_engine_tests()
+    engine, posterior, weeks = _carryover_posterior(tmp_path, level=5000.0)
+    plan = pd.DataFrame(
+        {
+            "week": pd.date_range(weeks[-1] + pd.Timedelta(weeks=60), periods=2, freq="W-MON"),
+            "tv": 0.0,
+        }
+    )
+    forecast = engine.posterior_predictive(posterior, plan, seed=2)
+    np.testing.assert_allclose(forecast.mean, [1000.0, 1000.0], rtol=1e-6)
 
 
 def test_forecast_carries_adstock_from_fitted_history(tmp_path: object) -> None:

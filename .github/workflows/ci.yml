@@ -95,7 +95,8 @@ jobs:
           -ra --tb=short -v
 
   # -----------------------------------------------------------------------
-  # Calibration behavior benchmarks — five real PyMC fits (FR-1.3, FR-3.3).
+  # Behavior benchmarks — real PyMC fits: calibration (FR-1.3, FR-3.3) and
+  # synthetic recovery (FR-3.1; the 15 % target is a strict known failure).
   # One platform: these check model behavior, not platform support.
   # -----------------------------------------------------------------------
   calibration-benchmarks:
@@ -116,4 +117,6 @@ jobs:
       - name: Run calibration behavior benchmarks
         env:
           WANAMAKER_RUN_ENGINE_TESTS: "1"
-        run: pytest tests/benchmarks/test_calibration_behavior.py -ra --tb=short -v
+        run: >-
+          pytest tests/benchmarks/test_calibration_behavior.py
+          tests/benchmarks/test_synthetic_recovery.py -ra --tb=short -v

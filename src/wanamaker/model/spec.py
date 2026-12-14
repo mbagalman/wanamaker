@@ -291,6 +291,9 @@ class ModelSpec:
             *names* (matching ``ChannelSpec.name``).  If a channel is
             absent from this dict the engine falls back to
             ``default_priors_for_category(channel.category)``.
+        target_type: ``"revenue"`` when the target is money in the same units
+            as spend, so a channel's prior can be set on its ROI; ``"other"``
+            for conversions or leads, where ROI has no natural scale.
         lift_test_priors: Informative ROI priors from lift tests, keyed by
             channel name.  Each test enters the fit as an observation of the
             channel's ROI (FR-3.3); the coefficient, adstock and saturation
@@ -320,6 +323,7 @@ class ModelSpec:
 
     # -- Optional with defaults -------------------------------------------
     control_columns: list[str] = field(default_factory=list)
+    target_type: Literal["revenue", "other"] = "revenue"
     frequency: Literal["weekly"] = "weekly"
     channel_priors: dict[str, ChannelPriors] = field(default_factory=dict)
     lift_test_priors: dict[str, LiftPrior] = field(default_factory=dict)

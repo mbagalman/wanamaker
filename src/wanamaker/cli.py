@@ -335,6 +335,7 @@ def fit(
     # 7. Fit the model
     # ------------------------------------------------------------------
     typer.echo("Fitting model…")
+    _echo_target_type(model_spec)
     _echo_second_fit(model_spec)
     result = engine.fit(
         model_spec=model_spec,
@@ -1761,6 +1762,7 @@ def refresh(
     # 7. Re-fit the model with anchored priors
     # ------------------------------------------------------------------
     typer.echo("Re-fitting model with anchored priors…")
+    _echo_target_type(model_spec)
     _echo_second_fit(model_spec)
     result = engine.fit(
         model_spec=model_spec,
@@ -2871,6 +2873,15 @@ def _ramp_advisor_handoff(
             return "A controlled test would most reduce the binding gate for this recommendation."
         channel = max(contributions, key=lambda c: c.mean_contribution).channel
     return f"A test on `{channel}` would most reduce the binding gate."
+
+
+def _echo_target_type(model_spec: Any) -> None:
+    """State how the target is treated, since it sets the prior on channel effects."""
+    if getattr(model_spec, "target_type", "revenue") == "revenue":
+        typer.echo(
+            f"  Target '{model_spec.target_column}' is treated as money in the same units as "
+            "spend. If it isn't, set data.target_type: other."
+        )
 
 
 def _echo_second_fit(model_spec: Any) -> None:
