@@ -61,6 +61,8 @@ _CONTROL_DATA_PREFIX = "data__control__"
 _TARGET_DATA_NAME = "data__target"
 _OBS_INDEX_DATA_NAME = "data__obs_index"
 _TREND_DATA_NAME = "data__trend"
+# The sampler's coordinate for the intercept: see ``_build_model``.
+_LEVEL_NAME = "baseline__level"
 _FOURIER_DATA_NAME = "data__fourier"
 _TIME_COORD_NAME = "time"
 _FOURIER_COORD_NAME = "fourier"
@@ -222,6 +224,18 @@ class PyMCEngine:
                 return_inferencedata=True,
             )
 
+        # Predict from the graph whose intercept is a free parameter, as
+        # ``load_posterior`` does: each draw's saved intercept is then used
+        # as-is, whatever spend a forecast feeds in (see ``_build_model``).
+        model = self._build_model(
+            pm,
+            model_spec,
+            data,
+            target_column,
+            date_column,
+            observed_mask=observed_mask,
+            sample_level=False,
+        )[0]
         raw = PyMCRawPosterior(
             idata=idata,
             model=model,
@@ -585,6 +599,7 @@ class PyMCEngine:
             target_column,
             date_column,
             observed_mask=observed_mask,
+            sample_level=False,
         )
         _check_posterior_matches_model(idata, model, n_periods=len(data), run_dir=run_dir)
         return Posterior(
@@ -648,6 +663,7 @@ class PyMCEngine:
         *,
         observed_mask: NDArray[np.bool_] | None = None,
         without_lift_tests: bool = False,
+        sample_level: bool = True,
     ) -> tuple[
         Any,
         dict[str, float],
@@ -686,6 +702,27 @@ class PyMCEngine:
         with is still recorded, but no test is observed and ``anchor_priors``
         are ignored: they come from an earlier posterior that may have been
         calibrated to the same tests.
+
+        Intercept parameterization. The model is
+        ``intercept ~ Normal(mean(y), 2 sd(y))`` with mean function
+        ``mu_t = intercept + ... + sum_c contribution_c[t]``. Media
+        contributions are positive and nearly constant from week to week, so
+        the intercept and total media are almost perfectly negatively
+        correlated in the posterior, which NUTS explores slowly. With
+        ``sample_level`` (the default, used for fitting) the sampler instead
+        works on the average level over the training rows,
+        ``baseline__level = intercept + M`` where ``M`` is the training-row
+        mean of total media contribution, with
+        ``baseline__level | M ~ Normal(mean(y) + M, 2 sd(y))``. That is a
+        shift of one coordinate by a function of the others (unit Jacobian),
+        so the joint prior, likelihood and posterior are unchanged: only the
+        sampler's coordinates differ (Gelman et al. 2013, BDA3 §12.4-12.5 on
+        reparameterization; Betancourt & Girolami 2015). ``intercept`` is
+        saved per draw as a deterministic. With ``sample_level=False``, or
+        when there are no channels, ``intercept`` is the free parameter:
+        prediction uses that graph and reads each draw's saved intercept, so
+        a forecast never recomputes the training-row media mean from the
+        plan's spend.
 
         Returns:
             ``(model, control_means, control_stds, train_start_timestamp,
@@ -752,12 +789,12 @@ class PyMCEngine:
         resolved_invariant: set[str] = set()
 
         with pm.Model(coords=coords) as model:
-            intercept = pm.Normal(
-                "intercept",
-                mu=float(observed[target_column].mean()),
-                sigma=target_std * 2.0,
-            )
-            mu = intercept
+            sample_level = sample_level and bool(channels)
+            target_mean = float(observed[target_column].mean())
+            # Everything in the mean except the intercept, which is added
+            # after the channel loop (see "Intercept parameterization").
+            mu: Any = 0.0
+            train_media_mean: Any = 0.0
 
             if trend_vec is not None:
                 trend_data = pm.Data(_TREND_DATA_NAME, trend_vec, dims=_TIME_COORD_NAME)
@@ -898,6 +935,8 @@ class PyMCEngine:
                     dims=_TIME_COORD_NAME,
                 )
                 mu = mu + contribution
+                if sample_level:
+                    train_media_mean = train_media_mean + pt.mean(contribution[observed_positions])
 
                 # --- lift-test calibration on implied ROI (FR-1.3, FR-3.3) ---
                 # Calibrate total_contribution / total_spend directly in ROI
@@ -964,6 +1003,17 @@ class PyMCEngine:
                     target_std=target_std,
                 )
                 mu = mu + beta * control_data
+
+            if sample_level:
+                level = pm.Normal(
+                    _LEVEL_NAME,
+                    mu=target_mean + train_media_mean,
+                    sigma=target_std * 2.0,
+                )
+                intercept = pm.Deterministic("intercept", level - train_media_mean)
+            else:
+                intercept = pm.Normal("intercept", mu=target_mean, sigma=target_std * 2.0)
+            mu = intercept + mu
 
             sigma = pm.HalfNormal("sigma", sigma=target_std)
             # The likelihood covers only the observed periods. ``obs_index``
@@ -1370,7 +1420,9 @@ def _check_posterior_matches_model(
             not define, or the fitted timeline length differs.
     """
     free = {rv.name for rv in model.free_RVs}
-    known = free | {d.name for d in model.deterministics}
+    # ``baseline__level`` is the sampler's coordinate for the intercept in
+    # runs fit since the level parameterization; prediction doesn't use it.
+    known = free | {d.name for d in model.deterministics} | {_LEVEL_NAME}
     saved = set(idata.posterior.data_vars)
     missing = sorted(free - saved)
     unexpected = sorted(saved - known)
