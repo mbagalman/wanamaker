@@ -304,7 +304,9 @@ def fit(
     # 5. Compute hashes and run fingerprint
     # ------------------------------------------------------------------
     data_hash = hash_file(cfg.data.csv_path)
-    lift_csv = _lift_test_csv_path(cfg)
+    from wanamaker.saved_run import lift_test_csv_path
+
+    lift_csv = lift_test_csv_path(cfg)
     lift_test_hash = hash_file(lift_csv) if lift_csv is not None else None
     config_hash = _analytical_config_hash(cfg, hash_config)
     engine = PyMCEngine()
@@ -1571,7 +1573,9 @@ def refresh(
     # 6. Hashes, fingerprint, run_id
     # ------------------------------------------------------------------
     data_hash = hash_file(cfg.data.csv_path)
-    lift_csv = _lift_test_csv_path(cfg)
+    from wanamaker.saved_run import lift_test_csv_path
+
+    lift_csv = lift_test_csv_path(cfg)
     lift_test_hash = hash_file(lift_csv) if lift_csv is not None else None
     config_hash = _analytical_config_hash(cfg, hash_config)
     engine = PyMCEngine()
@@ -2147,102 +2151,24 @@ def _load_run_for_forecast(artifact_dir: Path, run_id: str) -> tuple[Any, Any, A
     - ``run_seed`` comes from the snapshotted config; the CLI applies it
       when ``--seed`` is not specified.
     """
-    from wanamaker.artifacts import deserialize_summary, run_paths
-    from wanamaker.config import load_config
-    from wanamaker.data.io import load_input_csv
-    from wanamaker.engine.pymc import IncompatiblePosteriorError, PyMCEngine
-    from wanamaker.model.builder import build_model_spec
+    from wanamaker.saved_run import SavedRunError, load_run
 
-    paths = run_paths(artifact_dir, run_id)
-    if not paths.config.exists():
-        typer.echo(
-            typer.style(
-                f"Error: run {run_id!r} not found in {artifact_dir / 'runs'}. "
-                "Run 'wanamaker fit' first or check --artifact-dir.",
-                fg=typer.colors.RED,
-            ),
-            err=True,
-        )
-        raise typer.Exit(code=1)
-    if not paths.posterior.exists():
-        typer.echo(
-            typer.style(
-                f"Error: posterior.nc missing for run {run_id!r} at {paths.posterior}. "
-                "The fit may have been interrupted; re-run 'wanamaker fit'.",
-                fg=typer.colors.RED,
-            ),
-            err=True,
-        )
-        raise typer.Exit(code=1)
-    if not paths.summary.exists():
-        typer.echo(
-            typer.style(
-                f"Error: summary.json missing for run {run_id!r} at {paths.summary}.",
-                fg=typer.colors.RED,
-            ),
-            err=True,
-        )
-        raise typer.Exit(code=1)
-
-    cfg = load_config(paths.config)
-    _require_unchanged_input_data(paths, cfg.data.csv_path, run_id)
-    typer.echo(f"Loading data: {cfg.data.csv_path}")
-    data = load_input_csv(cfg.data)
-    model_spec = build_model_spec(cfg)
-    summary = deserialize_summary(paths.summary.read_text())
-
-    typer.echo("Reconstructing PyMC model from run artifact…")
-    engine = PyMCEngine()
+    typer.echo(f"Loading run {run_id} and rebuilding its model…")
     try:
-        posterior = engine.load_posterior(paths.root, model_spec, data)
-    except IncompatiblePosteriorError as exc:
-        typer.echo(typer.style(f"Error: {exc}", fg=typer.colors.RED), err=True)
-        raise typer.Exit(code=1) from exc
-    plan_engine = _PosteriorBoundEngine(engine, posterior)
-    return plan_engine, posterior, summary, paths, int(cfg.run.seed)
-
-
-def _lift_test_csv_path(cfg: Any) -> Path | None:
-    """Return the configured lift-test CSV path, or ``None`` if there is none."""
-    calibration = getattr(cfg, "calibration", None)
-    lift_tests = getattr(calibration, "lift_tests", None)
-    path = getattr(lift_tests, "path", None)
-    if path is None:
-        path = getattr(cfg.data, "lift_test_csv", None)
-    return Path(path) if path is not None else None
+        saved = load_run(run_id, artifact_dir)
+    except SavedRunError as exc:
+        _exit_with_error(str(exc))
+    return saved.engine, saved.posterior, saved.summary, saved.paths, saved.seed
 
 
 def _require_unchanged_lift_tests(paths: Any, cfg: Any, run_id: str) -> None:
-    """Exit unless the run's lift-test CSV still matches its recorded hash.
+    """Exit unless the run's lift-test CSV still matches its recorded hash."""
+    from wanamaker.saved_run import SavedRunError, check_lift_tests_unchanged
 
-    Reports rebuild the lift-test priors from the configured CSV. If that
-    file has been edited since the fit, the Trust Card's lift-test check and
-    the calibration comparison would judge the saved estimates against
-    experiments the run never saw.
-    """
-    from wanamaker.artifacts import hash_file
-
-    lift_csv = _lift_test_csv_path(cfg)
-    if lift_csv is None:
-        return
-    if not paths.lift_test_hash.exists():
-        _exit_with_error(
-            f"run {run_id!r} has no recorded lift-test hash ({paths.lift_test_hash}), so "
-            "Wanamaker can't confirm the lift-test CSV is the one the run was fit with. "
-            "Re-run 'wanamaker fit'."
-        )
-    if not lift_csv.exists():
-        _exit_with_error(
-            f"the lift-test CSV for run {run_id!r} is missing: {lift_csv}. Restore the "
-            "file the run was fit with, or fit a new run."
-        )
-    if hash_file(lift_csv) != paths.lift_test_hash.read_text().strip():
-        _exit_with_error(
-            f"the lift-test CSV {lift_csv} has changed since run {run_id!r} was fit. "
-            "This run's lift-test checks would compare its saved estimates with "
-            "experiments it never saw. Restore the original file, or fit a new run "
-            "with the updated lift tests."
-        )
+    try:
+        check_lift_tests_unchanged(paths, cfg, run_id)
+    except SavedRunError as exc:
+        _exit_with_error(str(exc))
 
 
 def _exit_with_error(message: str) -> NoReturn:
@@ -2260,66 +2186,12 @@ def _require_unchanged_input_data(paths: Any, csv_path: Path, run_id: str) -> No
     when the column names and row count are unchanged, so the file itself
     is checked here before anything is rebuilt.
     """
-    from wanamaker.artifacts import hash_file
+    from wanamaker.saved_run import SavedRunError, check_input_data_unchanged
 
-    def _fail(message: str) -> NoReturn:
-        typer.echo(typer.style(f"Error: {message}", fg=typer.colors.RED), err=True)
-        raise typer.Exit(code=1)
-
-    if not paths.data_hash.exists():
-        _fail(
-            f"run {run_id!r} has no recorded data hash ({paths.data_hash}), so Wanamaker "
-            "can't confirm the input CSV is the one the run was fit on. Re-run 'wanamaker fit'."
-        )
-    if not Path(csv_path).exists():
-        _fail(
-            f"the input CSV for run {run_id!r} is missing: {csv_path}. Restore the file the "
-            "run was fit on, or fit a new run."
-        )
-    recorded = paths.data_hash.read_text().strip()
-    if hash_file(Path(csv_path)) != recorded:
-        _fail(
-            f"the input CSV {csv_path} has changed since run {run_id!r} was fit. "
-            "Forecasts and diagnostics from this run would mix its saved estimates with "
-            "the edited data. "
-            "Restore the original file, or run 'wanamaker refresh' (or 'wanamaker fit') "
-            "on the new data and use that run instead."
-        )
-
-
-class _PosteriorBoundEngine:
-    """Adapt ``PyMCEngine`` to the forecast layer's
-    ``PosteriorPredictiveEngine`` protocol by binding a specific
-    ``Posterior``.
-
-    The protocol's signature takes a ``PosteriorSummary``; the engine call
-    actually needs a ``Posterior``. Binding lets the CLI hand the engine
-    object the forecast layer's ``forecast()`` and ``compare_scenarios()``
-    expect without changing those public surfaces.
-    """
-
-    def __init__(self, engine: Any, posterior: Any) -> None:
-        self._engine = engine
-        self._posterior = posterior
-
-    def posterior_predictive(
-        self,
-        posterior_summary: Any,  # noqa: ARG002 — Protocol contract
-        new_data: Any,
-        seed: int,
-    ) -> Any:
-        data_for_engine = new_data
-        raw = getattr(self._posterior, "raw", None)
-        model_spec = getattr(raw, "model_spec", None)
-        control_columns = list(getattr(model_spec, "control_columns", []) or [])
-        if control_columns and hasattr(new_data, "columns"):
-            missing_controls = [c for c in control_columns if c not in new_data.columns]
-            if missing_controls:
-                control_means = dict(getattr(raw, "control_means", {}) or {})
-                data_for_engine = new_data.copy()
-                for col in missing_controls:
-                    data_for_engine[col] = float(control_means.get(col, 0.0))
-        return self._engine.posterior_predictive(self._posterior, data_for_engine, seed)
+    try:
+        check_input_data_unchanged(paths, Path(csv_path), run_id)
+    except SavedRunError as exc:
+        _exit_with_error(str(exc))
 
 
 def _print_forecast_table(result: Any) -> None:

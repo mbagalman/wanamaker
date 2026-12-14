@@ -1,0 +1,214 @@
+"""Tests for ``wanamaker.load_run`` and ``SavedRun`` (FR-6.4).
+
+The engine is stubbed exactly as in ``test_cli_forecast.py``: the loader's
+job is orchestration (find the run, check its data, rebuild, bind), so these
+tests run without PyMC.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+import pytest
+from typer.testing import CliRunner
+
+import wanamaker
+from tests.unit.test_cli_forecast import (
+    _write_data_csv,
+    _write_plan_csv,
+    _write_run,
+    stub_engine,  # noqa: F401 — pytest fixture
+)
+from wanamaker.artifacts import hash_file
+from wanamaker.saved_run import SavedRun, SavedRunError, lift_test_csv_path, load_run
+
+RUN_ID = "00000000_20260101T000000Z"
+
+
+def _run(tmp_path: Path) -> tuple[Path, Path]:
+    artifact_dir = tmp_path / ".wanamaker"
+    csv = _write_data_csv(tmp_path)
+    _write_run(tmp_path, csv_path=csv, artifact_dir=artifact_dir)
+    return artifact_dir, csv
+
+
+def test_load_run_is_exported_at_package_level() -> None:
+    assert wanamaker.load_run is load_run
+    assert wanamaker.SavedRun is SavedRun
+    assert wanamaker.SavedRunError is SavedRunError
+
+
+def test_load_run_returns_summary_config_and_seed(tmp_path: Path, stub_engine) -> None:  # noqa: F811
+    artifact_dir, csv = _run(tmp_path)
+
+    run = load_run(RUN_ID, artifact_dir)
+
+    assert run.run_id == RUN_ID
+    assert run.seed == 7
+    assert run.paths.root == artifact_dir / "runs" / RUN_ID
+    assert run.config.data.csv_path == csv
+    assert [c.channel for c in run.summary.channel_contributions] == ["search", "tv"]
+    assert stub_engine["data_rows"] == 4
+
+
+def test_forecast_accepts_a_dataframe_and_uses_the_run_seed(tmp_path: Path, stub_engine) -> None:  # noqa: F811
+    artifact_dir, _ = _run(tmp_path)
+    run = load_run(RUN_ID, str(artifact_dir))
+    plan = pd.DataFrame(
+        {"period": ["2024-02-05", "2024-02-12"], "search": [20.0, 25.0], "tv": [60.0, 65.0]}
+    )
+
+    result = run.forecast(plan)
+
+    # Stub engine: mean = 2 * search + 0.5 * tv.
+    assert result.mean == pytest.approx([70.0, 82.5])
+    assert result.periods == ["2024-02-05", "2024-02-12"]
+    assert stub_engine["predictive_calls"] == [7]
+
+    run.forecast(plan, seed=99)
+    assert stub_engine["predictive_calls"] == [7, 99]
+
+
+def test_forecast_matches_the_cli_for_the_same_plan(tmp_path: Path, stub_engine) -> None:  # noqa: F811
+    from wanamaker.cli import app
+
+    artifact_dir, _ = _run(tmp_path)
+    plan = _write_plan_csv(tmp_path)
+
+    result = load_run(RUN_ID, artifact_dir).forecast(plan)
+    cli = CliRunner().invoke(
+        app,
+        ["forecast", "--run-id", RUN_ID, "--plan", str(plan), "--artifact-dir", str(artifact_dir)],
+    )
+
+    assert cli.exit_code == 0, cli.output
+    for value in result.mean:
+        assert f"{value:,.2f}" in cli.output
+
+
+def test_compare_ranks_plans(tmp_path: Path, stub_engine) -> None:  # noqa: F811
+    artifact_dir, _ = _run(tmp_path)
+    low = _write_plan_csv(tmp_path, name="low.csv", search=[10.0, 10.0], tv=[50.0, 50.0])
+    high = _write_plan_csv(tmp_path, name="high.csv", search=[15.0, 15.0], tv=[60.0, 60.0])
+
+    results = load_run(RUN_ID, artifact_dir).compare([low, high])
+
+    assert len(results) == 2
+    assert stub_engine["predictive_calls"] == [7, 7]
+
+
+def test_data_csv_points_at_a_moved_copy_of_the_training_data(
+    tmp_path: Path,
+    stub_engine,  # noqa: F811
+) -> None:
+    artifact_dir, csv = _run(tmp_path)
+    moved = tmp_path / "elsewhere" / "training.csv"
+    moved.parent.mkdir()
+    csv.rename(moved)
+
+    with pytest.raises(SavedRunError, match="is missing"):
+        load_run(RUN_ID, artifact_dir)
+
+    run = load_run(RUN_ID, artifact_dir, data_csv=moved)
+    assert run.config.data.csv_path == moved
+
+
+def test_data_csv_with_different_contents_is_refused(tmp_path: Path, stub_engine) -> None:  # noqa: F811
+    artifact_dir, csv = _run(tmp_path)
+    other = tmp_path / "other.csv"
+    other.write_text(csv.read_text().replace("100,10,50", "999,10,50"))
+
+    with pytest.raises(SavedRunError, match="has changed since run"):
+        load_run(RUN_ID, artifact_dir, data_csv=other)
+    assert "data_rows" not in stub_engine  # refused before the model is rebuilt
+
+
+def test_unknown_run_id_says_where_it_looked(tmp_path: Path) -> None:
+    with pytest.raises(SavedRunError, match="not found in"):
+        load_run("nope", tmp_path / ".wanamaker")
+
+
+def test_missing_posterior_is_reported(tmp_path: Path) -> None:
+    artifact_dir = tmp_path / ".wanamaker"
+    csv = _write_data_csv(tmp_path)
+    _write_run(tmp_path, csv_path=csv, artifact_dir=artifact_dir, posterior_present=False)
+
+    with pytest.raises(SavedRunError, match="posterior.nc missing"):
+        load_run(RUN_ID, artifact_dir)
+
+
+def test_incompatible_posterior_becomes_saved_run_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wanamaker.engine.pymc import IncompatiblePosteriorError
+
+    artifact_dir, _ = _run(tmp_path)
+
+    def _raise(self: object, run_dir: object, model_spec: object, data: object) -> None:
+        raise IncompatiblePosteriorError("saved draws do not match the rebuilt model")
+
+    monkeypatch.setattr("wanamaker.engine.pymc.PyMCEngine.load_posterior", _raise)
+
+    with pytest.raises(SavedRunError, match="do not match the rebuilt model"):
+        load_run(RUN_ID, artifact_dir)
+
+
+# ---------------------------------------------------------------------------
+# Calibrated runs
+# ---------------------------------------------------------------------------
+
+_LIFT_CSV = (
+    "channel,test_start,test_end,roi_estimate,roi_ci_lower,roi_ci_upper\n"
+    "search,2024-01-01,2024-01-14,2.0,1.6,2.4\n"
+)
+
+
+def _calibrated_run(tmp_path: Path, *, legacy_field: bool = False) -> tuple[Path, Path]:
+    """A saved run calibrated with one lift test; returns (artifact_dir, lift CSV)."""
+    artifact_dir, _ = _run(tmp_path)
+    run_dir = artifact_dir / "runs" / RUN_ID
+    lift_csv = tmp_path / "lift.csv"
+    lift_csv.write_text(_LIFT_CSV, encoding="utf-8")
+    (run_dir / "lift_test_hash.txt").write_text(hash_file(lift_csv))
+    config = run_dir / "config.yaml"
+    text = config.read_text()
+    if legacy_field:
+        text = text.replace("data:\n", f"data:\n  lift_test_csv: {lift_csv.as_posix()}\n")
+    else:
+        text += f"calibration:\n  lift_tests:\n    path: {lift_csv.as_posix()}\n"
+    config.write_text(text)
+    return artifact_dir, lift_csv
+
+
+@pytest.mark.parametrize("legacy_field", [False, True])
+def test_lift_test_csv_points_at_a_moved_copy(
+    tmp_path: Path,
+    stub_engine,  # noqa: F811
+    legacy_field: bool,
+) -> None:
+    artifact_dir, lift_csv = _calibrated_run(tmp_path, legacy_field=legacy_field)
+    moved = tmp_path / "moved_lift.csv"
+    lift_csv.rename(moved)
+
+    with pytest.raises(SavedRunError, match="lift-test CSV for run .* is missing"):
+        load_run(RUN_ID, artifact_dir)
+
+    run = load_run(RUN_ID, artifact_dir, lift_test_csv=moved)
+    assert lift_test_csv_path(run.config) == moved
+    assert list(stub_engine["model_spec"].lift_test_priors) == ["search"]
+
+
+def test_edited_lift_test_csv_is_refused(tmp_path: Path, stub_engine) -> None:  # noqa: F811
+    artifact_dir, lift_csv = _calibrated_run(tmp_path)
+    lift_csv.write_text(_LIFT_CSV.replace("2.0", "3.0"), encoding="utf-8")
+
+    with pytest.raises(SavedRunError, match="lift-test CSV .* has changed since run"):
+        load_run(RUN_ID, artifact_dir)
+    assert "data_rows" not in stub_engine
+
+
+def test_lift_test_csv_for_an_uncalibrated_run_is_refused(tmp_path: Path) -> None:
+    artifact_dir, _ = _run(tmp_path)
+    with pytest.raises(SavedRunError, match="was fit without lift tests"):
+        load_run(RUN_ID, artifact_dir, lift_test_csv=tmp_path / "lift.csv")
