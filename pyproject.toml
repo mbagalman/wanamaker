@@ -53,9 +53,9 @@ dev = [
     "pandas-stubs",
     "types-openpyxl",
 ]
-# Quick-mode preview / Bayesian cross-check only. Never used for ROI/saturation/adstock.
-# Hard Rule 3 in AGENTS.md.
-xgboost = ["xgboost>=2.0"]
+# No ``xgboost`` extra yet: the supporting-role paths in ``_xgboost_aux``
+# (forecast preview, validation cross-check; Hard Rule 3 in AGENTS.md) are not
+# implemented, so nothing would use it. Add the extra back with the feature.
 docs = [
     # MkDocs 2.0 is not compatible with mkdocs-material / mkdocstrings.
     "mkdocs>=1.6,<2",
@@ -120,7 +120,5 @@ module = [
     "pytensor.*",
     "yaml",
     "yaml.*",
-    "xgboost",
-    "xgboost.*",
 ]
 ignore_missing_imports = true

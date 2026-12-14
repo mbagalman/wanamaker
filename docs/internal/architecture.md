@@ -601,7 +601,7 @@ These are not guidelines -- violating them means rebuilding the project's credib
 **Intentionally omitted:** `numpyro`, `jax`, `cmdstanpy` -- rejected for the primary modeling role unless the engine decision is revisited.
 
 **Optional extras:**
-- `.[xgboost]` -- adds `xgboost >= 2.0` for `xgb_preview` and `xgb_crosscheck` only
+- No `xgboost` extra yet: `_xgboost_aux` is a stub, so nothing would use the library. The extra returns with `xgb_preview` / `xgb_crosscheck`.
 - `.[dev]` -- adds `pytest`, `pytest-cov`, `ruff`, `mypy`
 - `.[docs]` -- adds `mkdocs`, `mkdocs-material`
 

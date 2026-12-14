@@ -597,7 +597,7 @@ A non-Bayesian engine such as xgboost was considered for the modeling role and r
 These uses are candidates pending Phase -1 evaluation, not commitments.
 
 **Data handling:** pandas for I/O, polars internally if performance becomes a concern.
-**Plotting:** matplotlib + seaborn for static reports, optionally plotly for interactive HTML.
+**Plotting:** hand-written inline SVG for static reports (no plotting library, so report output is byte-reproducible), optionally plotly for interactive HTML.
 **Reporting:** Jinja2 templates rendering to HTML and Markdown.
 **Configuration:** YAML, validated with pydantic.
 **CLI:** typer or click.
