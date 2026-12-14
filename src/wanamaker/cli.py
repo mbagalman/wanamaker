@@ -1013,6 +1013,14 @@ def forecast(
         "--output",
         help="Path to save the Markdown report. Default: <run_dir>/forecast_<plan>.md",
     ),
+    target: float | None = typer.Option(
+        None,
+        "--target",
+        help=(
+            "A total outcome over the plan's periods. Reports the probability "
+            "that the plan reaches it."
+        ),
+    ),
 ) -> None:
     """Forecast the target metric under a single budget plan (FR-5.1 mode 2)."""
     from wanamaker.forecast.posterior_predictive import forecast as run_forecast
@@ -1025,8 +1033,21 @@ def forecast(
 
     _print_forecast_table(result)
 
+    report = _format_forecast_markdown(result, run_id, plan)
+    if target is not None:
+        import numpy as np
+
+        from wanamaker.forecast import probability_of_reaching
+
+        totals = np.asarray(result.draws, dtype=float).sum(axis=1)
+        lines = _target_probability_lines(
+            target, [(Path(plan).stem, probability_of_reaching(totals, target))]
+        )
+        typer.echo("\n" + "\n".join(lines))
+        report += "\n## Probability of reaching the target\n\n" + "\n".join(lines) + "\n"
+
     output_path = output if output is not None else (paths.root / f"forecast_{Path(plan).stem}.md")
-    output_path.write_text(_format_forecast_markdown(result, run_id, plan))
+    output_path.write_text(report)
     typer.echo(typer.style(f"\nReport saved: {output_path}", fg=typer.colors.GREEN))
 
 
@@ -1049,6 +1070,14 @@ def compare_scenarios(
         "--output",
         help=("Path to save the Markdown report. Default: <run_dir>/scenario_comparison.md"),
     ),
+    target: float | None = typer.Option(
+        None,
+        "--target",
+        help=(
+            "A total outcome over the plans' periods. Reports the probability "
+            "that each plan reaches it."
+        ),
+    ),
 ) -> None:
     """Rank multiple budget plans with uncertainty (FR-5.2)."""
     from wanamaker.forecast.scenarios import compare_scenarios as run_compare
@@ -1058,12 +1087,20 @@ def compare_scenarios(
 
     typer.echo(f"Comparing {len(plans)} plan(s) for run {run_id} (seed={seed_used})…")
     plan_paths: list[Any] = list(plans)
-    results = run_compare(summary, plan_paths, seed_used, plan_engine)
+    results = run_compare(summary, plan_paths, seed_used, plan_engine, target=target)
 
     _print_scenario_comparison_table(results)
 
+    report = _format_scenario_comparison_markdown(results, run_id)
+    if target is not None:
+        lines = _target_probability_lines(
+            target, [(r.plan_name, r.probability_reaches_target) for r in results]
+        )
+        typer.echo("\n" + "\n".join(lines))
+        report += "\n## Probability of reaching the target\n\n" + "\n".join(lines) + "\n"
+
     output_path = output if output is not None else paths.root / "scenario_comparison.md"
-    output_path.write_text(_format_scenario_comparison_markdown(results, run_id))
+    output_path.write_text(report)
     typer.echo(typer.style(f"\nReport saved: {output_path}", fg=typer.colors.GREEN))
 
 
@@ -1160,6 +1197,126 @@ def suggest_scenarios_cmd(
     typer.echo(typer.style(f"\nReport saved: {report_path}", fg=typer.colors.GREEN))
 
     if not result.candidates:
+        raise typer.Exit(code=1)
+
+
+def _target_probability_lines(target: float, rows: list[tuple[str, float | None]]) -> list[str]:
+    """Plain-English lines for the probability that each plan reaches a target."""
+    lines = [
+        f"- `{name}`: {probability:.0%} of the model's simulations reach {target:,.0f}."
+        for name, probability in rows
+        if probability is not None
+    ]
+    lines.append("")
+    lines.append(
+        "This is the chance of reaching the full target, not the share of the target "
+        "reached, and it assumes the model is right. Check the run's Trust Card."
+    )
+    return lines
+
+
+@app.command(name="suggest-plan")
+def suggest_plan_cmd(
+    run_id: str = typer.Option(..., "--run-id"),
+    baseline: Path = typer.Option(
+        ...,
+        "--baseline",
+        exists=True,
+        help="Plan CSV that sets the periods and each channel's timing.",
+    ),
+    budget: float | None = typer.Option(
+        None,
+        "--budget",
+        help="Total spend over the plan's periods. Default: the baseline plan's total.",
+    ),
+    target: float | None = typer.Option(
+        None,
+        "--target",
+        help=(
+            "A total outcome over the plan's periods. Alone, finds the lowest "
+            "spend that reaches it at 50%, 80% and 90% probability. With "
+            "--budget, reports the probability that the suggested plan reaches it."
+        ),
+    ),
+    artifact_dir: Path = typer.Option(
+        Path(".wanamaker"),
+        "--artifact-dir",
+        help="Root of the runs directory (default: .wanamaker).",
+    ),
+    max_channel_change: float | None = typer.Option(
+        None,
+        "--max-channel-change",
+        help=(
+            "Override the run config's max_channel_change "
+            "(maximum relative change for any channel)."
+        ),
+    ),
+    output_dir: Path | None = typer.Option(
+        None,
+        "--output-dir",
+        help="Directory to write suggested plan CSVs into. Default: <run_dir>/suggested_plans/",
+    ),
+    seed: int | None = typer.Option(
+        None,
+        "--seed",
+        help="Override the run's stored seed for posterior-predictive sampling.",
+    ),
+) -> None:
+    """Suggest a plan for a budget, or the lowest-spend plans for a target.
+
+    The suggestion is the plan the fitted model scores highest within the
+    ``scenario_generation`` limits in the run config. It is reported with
+    its uncertainty; it is the model's answer, not a promise.
+    """
+    from wanamaker.config import load_config
+    from wanamaker.forecast import suggest_plan as run_suggest_plan
+    from wanamaker.reports import build_plan_suggestion_context, render_plan_suggestion
+
+    plan_engine, _, summary, paths, run_seed = _load_run_for_forecast(artifact_dir, run_id)
+    seed_used = seed if seed is not None else run_seed
+    cfg = load_config(paths.config)
+    constraints = _resolved_scenario_constraints(
+        cfg, top_n=None, max_channel_change=max_channel_change, budget_mode=None
+    )
+
+    typer.echo(f"Searching plans for run {run_id} (seed={seed_used})…")
+    try:
+        suggestion = run_suggest_plan(
+            summary,
+            baseline,
+            constraints,
+            seed=seed_used,
+            engine=plan_engine,
+            budget=budget,
+            target=target,
+            baseline_label=baseline.stem,
+        )
+    except ValueError as exc:
+        typer.echo(typer.style(f"Error: {exc}", fg=typer.colors.RED), err=True)
+        raise typer.Exit(code=1) from exc
+
+    out_dir = output_dir if output_dir is not None else paths.root / "suggested_plans"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for plan in suggestion.plans:
+        csv_path = out_dir / f"{plan.label}.csv"
+        plan.plan.to_csv(csv_path, index=False)
+        typer.echo(f"Plan saved: {csv_path}")
+
+    report = render_plan_suggestion(
+        build_plan_suggestion_context(
+            suggestion,
+            run_id=run_id,
+            max_channel_change=constraints.max_channel_change,
+            require_historical_support=constraints.require_historical_support,
+        )
+    )
+    typer.echo("")
+    typer.echo(report)
+    report_path = paths.root / "plan_suggestion.md"
+    report_path.write_text(report, encoding="utf-8")
+    typer.echo(typer.style(f"Report saved: {report_path}", fg=typer.colors.GREEN))
+
+    if not suggestion.plans:
         raise typer.Exit(code=1)
 
 

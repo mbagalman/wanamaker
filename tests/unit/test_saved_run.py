@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 from typer.testing import CliRunner
@@ -212,3 +213,56 @@ def test_lift_test_csv_for_an_uncalibrated_run_is_refused(tmp_path: Path) -> Non
     artifact_dir, _ = _run(tmp_path)
     with pytest.raises(SavedRunError, match="was fit without lift tests"):
         load_run(RUN_ID, artifact_dir, lift_test_csv=tmp_path / "lift.csv")
+
+
+def test_suggest_plan_works_through_a_loaded_run(
+    tmp_path: Path,
+    stub_engine,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The loaded run's engine adapter carries everything suggest-plan needs.
+
+    Stub response: search pays 2 per unit and tv 0.5, so the suggested split
+    moves spend from tv to search. The CLI and the Python API agree.
+    """
+    from wanamaker.cli import app
+    from wanamaker.forecast import resolve_scenario_generation_constraints, suggest_plan
+
+    def _channel_response(self, posterior, new_data, multipliers, seed):
+        rates = {"search": 2.0, "tv": 0.5}
+        return {
+            channel: np.stack(
+                [
+                    np.array([0.8, 1.0, 1.2]) * rate * m * new_data[channel].sum()
+                    for m in multipliers
+                ]
+            )
+            for channel, rate in rates.items()
+        }
+
+    monkeypatch.setattr(
+        "wanamaker.engine.pymc.PyMCEngine.channel_response", _channel_response, raising=True
+    )
+    artifact_dir, _ = _run(tmp_path)
+    plan = _write_plan_csv(tmp_path, search=[12.0, 12.0], tv=[55.0, 55.0])
+
+    run = load_run(RUN_ID, artifact_dir)
+    result = suggest_plan(
+        run.summary,
+        plan,
+        resolve_scenario_generation_constraints(run.config),
+        seed=run.seed,
+        engine=run.engine,
+    )
+    [suggested] = result.plans
+    assert suggested.total_spend == pytest.approx(134.0)
+    assert suggested.spend_by_channel["search"] > 24.0
+
+    cli = CliRunner().invoke(
+        app,
+        ["suggest-plan", "--run-id", RUN_ID, "--baseline", str(plan)]
+        + ["--artifact-dir", str(artifact_dir)],
+    )
+    assert cli.exit_code == 0, cli.output
+    saved = pd.read_csv(artifact_dir / "runs" / RUN_ID / "suggested_plans" / "suggested_plan.csv")
+    assert saved["search"].sum() == pytest.approx(suggested.spend_by_channel["search"])

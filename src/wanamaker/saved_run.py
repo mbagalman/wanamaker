@@ -69,6 +69,24 @@ class PosteriorBoundEngine:
         seed: int,
     ) -> Any:
         """Draw posterior predictive samples for ``new_data``."""
+        return self._engine.posterior_predictive(
+            self._posterior, self._with_controls(new_data), seed
+        )
+
+    def channel_response(
+        self,
+        posterior_summary: Any,  # noqa: ARG002 — Protocol contract
+        new_data: Any,
+        multipliers: Any,
+        seed: int,
+    ) -> Any:
+        """Each channel's contribution over the plan at scaled spend."""
+        return self._engine.channel_response(
+            self._posterior, self._with_controls(new_data), multipliers, seed
+        )
+
+    def _with_controls(self, new_data: Any) -> Any:
+        """Fill control columns the plan leaves out with their fitted means."""
         data_for_engine = new_data
         raw = getattr(self._posterior, "raw", None)
         model_spec = getattr(raw, "model_spec", None)
@@ -80,7 +98,7 @@ class PosteriorBoundEngine:
                 data_for_engine = new_data.copy()
                 for col in missing_controls:
                     data_for_engine[col] = float(control_means.get(col, 0.0))
-        return self._engine.posterior_predictive(self._posterior, data_for_engine, seed)
+        return data_for_engine
 
 
 @dataclass(frozen=True)

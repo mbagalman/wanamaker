@@ -7,10 +7,14 @@ An open-source marketing mix model for teams that need credible measurement with
 ---
 
 **Document type:** Combined Business Requirements Document (BRD) and Product Requirements Document (PRD)
-**Version:** 0.6
+**Version:** 0.7
 **Date:** December 9, 2026
 **Status:** Locked. Next revision driven by Phase -1 outputs.
 **License (target):** MIT
+
+**Changes from v0.6:**
+- Moved a bounded form of inverse planning from v1.1 into v1 (Section 4.2, FR-5.2). Mid-market users asked for "what split of this budget?" and "what would it take to reach this target?" as conditions of adoption. `suggest-plan` answers both from the fitted model, inside the explicit per-channel limits already used for candidate scenarios, and reports every suggestion with its credible interval, its probability of beating the baseline and, for a target, the probability of reaching it. The decision-language rule is unchanged: outputs are suggestions from the current model, not promises, and user-facing copy does not use optimizer wording. What stays deferred is unbounded search and any multi-objective or multi-period budget engine.
+- Added the probability that a supplied plan reaches a user-set target to `forecast` and `compare-scenarios`.
 
 **Changes from v0.5:**
 - Dropped Intel (x86_64) macOS from the supported platforms in FR-6.1, NFR-6, and the cross-platform CI success criterion; Apple Silicon remains supported. Numba and llvmlite (required through PyMC's PyTensor backend) stopped publishing x86_64 macOS wheels after numba 0.62.1 / llvmlite 0.45.1, so a current install on an Intel Mac needs a source build against a local LLVM. Pinning Intel Macs to old numba releases would hold those users back on an aging toolchain for a shrinking platform. Surfaced by the first run of the `macos-15-intel` install job (2026-12-09).
@@ -96,7 +100,7 @@ A v1 that ships only diagnostic and explanatory outputs ("here is what happened"
 
 A descriptive-only v1 would also create an adoption problem: marketing analysts and CMOs evaluate measurement tools by asking "can this help me decide what to do next quarter?" A tool that answers "no, but it can tell you what happened last quarter" loses to tools that answer "yes." Even if the descriptive answer is more honest, the strategic positioning fails.
 
-Therefore, v1 includes forecasting, scenario comparison, and a minimal Experiment Advisor — the decision-supporting outputs — alongside the diagnostic and trust infrastructure. What is deferred to v1.1 is *constrained inverse optimization* ("how do I hit X?"), which carries the highest model-overconfidence risk and should ship only after the model has earned trust.
+Therefore, v1 includes forecasting, scenario comparison, and a minimal Experiment Advisor — the decision-supporting outputs — alongside the diagnostic and trust infrastructure. Inverse planning ("what split of this budget?", "how do I hit X?") carries the highest model-overconfidence risk. From v0.7 a bounded form of it is in v1: suggestions stay inside explicit per-channel limits and are always reported with their uncertainty. Unbounded search stays deferred.
 
 ---
 
@@ -200,7 +204,7 @@ The interview should also test whether the proposed persona genuinely cannot aff
 
 These are real product features that v1 users will eventually want; they're deferred only because they carry implementation or trust risk that should not block v1 launch:
 
-- **Constrained inverse optimization** ("How do I hit X?" mode) — high overconfidence risk; ship after model has earned trust
+- **Unbounded inverse optimization** — search outside the per-channel limits, multi-objective or multi-period budget engines. High overconfidence risk; ship after the model has earned trust. (The bounded form, `suggest-plan`, moved into v1 in v0.7; see FR-5.2.)
 - **Halo / channel-interaction diagnostic** — high misuse risk; needs careful framing and naming
 - **Full Experiment Advisor** with experiment design (sample size, geo selection, duration) — minimal channel-flagging version is in v1
 - **Refined lift-test calibration** with prior sensitivity analysis — basic CSV calibration is in v1
@@ -381,7 +385,14 @@ v1 supports user-driven scenario comparison: the user supplies budget plans and 
 
 Each compared plan reports: expected outcome, credible interval, channels driving the difference, and explicit warnings when the plan extrapolates beyond historical observed spend ranges.
 
-Constrained inverse optimization ("How do I hit X?") is deferred to v1.1.
+**Suggested plans (added in v0.7).** `suggest-plan` takes a baseline plan and either a budget or a target outcome. For a budget it returns the split across channels that the fitted model scores highest. For a target it returns the lowest total spend at which the model expects the target to be reached with 50%, 80% and 90% probability, or says that the limits don't allow it. Requirements:
+
+- Plans stay inside the `scenario_generation` per-channel limits (maximum change per channel, locked and excluded channels, minimum and maximum spend, historical spend range). Spend-invariant channels are held at the baseline.
+- Every suggested plan reports expected outcome, 95% credible interval, change against the baseline with its interval, probability of beating the baseline and, for a target, probability of reaching it.
+- The numbers reported for a suggested plan are the same ones `forecast` gives for that plan.
+- Copy presents the result as the current model's suggestion. It does not use "optimal", "optimized" or "guaranteed".
+
+`forecast` and `compare-scenarios` accept a target and report the probability that each supplied plan reaches it.
 
 **FR-5.3 — Plain-English Executive Summary**
 A deterministic, template-driven narrative report summarizing the key findings. The template adjusts language based on confidence level (high-confidence channels get definitive statements; low-confidence channels get hedged language with explicit uncertainty framing). No LLM involvement; the templates are code.

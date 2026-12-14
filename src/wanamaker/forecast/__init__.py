@@ -8,11 +8,20 @@ Two responsibilities:
   uncertainty, plus explicit warnings when plans extrapolate beyond the
   historical observed spend range.
 
-v1 deliberately ships scenario comparison rather than constrained inverse
-optimization (deferred to v1.1, BRD/PRD §4.2). User-driven scenarios keep
-the human in control of strategic decisions.
+- ``allocation`` — suggest a plan for a budget, or the lowest-budget plans
+  for a target, within explicit per-channel limits. Every suggestion is
+  reported with its uncertainty and is the fitted model's answer, not a
+  promise about the market.
 """
 
+from wanamaker.forecast.allocation import (
+    ChannelLimit,
+    ChannelResponseEngine,
+    EvaluatedPlan,
+    PlanSuggestion,
+    UnreachedTarget,
+    suggest_plan,
+)
 from wanamaker.forecast.constraints import (
     ScenarioGenerationConstraints,
     format_constraints_markdown,
@@ -34,21 +43,29 @@ from wanamaker.forecast.posterior_predictive import (
 from wanamaker.forecast.scenarios import (
     ScenarioComparisonResult,
     compare_scenarios,
+    probability_of_reaching,
 )
 
 __all__ = [
     "CandidatePlan",
     "CandidateRejection",
     "CandidateScenarioSet",
+    "ChannelLimit",
+    "ChannelResponseEngine",
+    "EvaluatedPlan",
     "ExtrapolationFlag",
     "ForecastResult",
+    "PlanSuggestion",
     "PosteriorPredictiveEngine",
     "ScenarioComparisonResult",
     "ScenarioGenerationConstraints",
+    "UnreachedTarget",
     "compare_scenarios",
     "format_constraints_markdown",
     "forecast",
+    "probability_of_reaching",
     "resolve_scenario_generation_constraints",
+    "suggest_plan",
     "suggest_scenarios",
     "validate_candidate_spend",
 ]

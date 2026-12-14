@@ -1,0 +1,97 @@
+{#- Suggested plan for a budget or a target (#112, #124).
+
+    Deterministic template: every number comes from the fitted model's
+    forecasts. Wording follows AGENTS.md: these are suggestions from the
+    current model, with their uncertainty, not promises.
+-#}
+# Suggested plan
+
+- Run ID: `{{ run_id }}`
+- Baseline plan: `{{ baseline.label }}` (total spend {{ "{:,.0f}".format(baseline.total_spend) }})
+{% if budget is not none %}
+- Budget asked for: {{ "{:,.0f}".format(budget) }}
+{% endif %}
+{% if target is not none %}
+- Target asked for: {{ "{:,.0f}".format(target) }}
+{% endif %}
+- Total spend the limits allow: {{ "{:,.0f}".format(spend_low) }} to {{ "{:,.0f}".format(spend_high) }}
+
+## What this is
+
+{% if mode == "target" %}
+For each probability below, this is the lowest total spend found at which the
+fitted model expects the target to be reached at least that often, with that spend
+split across channels the way the model scores highest.
+{% else %}
+This is the split of the budget across channels that the fitted model scores
+highest, among the plans the limits allow.
+{% endif %}
+It is the current model's answer, and the model is an estimate. Read the
+ranges, not only the expected values, and check the Trust Card for this run
+before acting on it. Every plan keeps each channel's timing from the baseline
+and changes only its level.
+
+{% if plans %}
+## Suggested plan{{ "s" if plans | length > 1 else "" }}
+
+| Plan | Total spend | Expected outcome | 95% credible interval | Change vs baseline | P(beats baseline) |{% if target is not none %} P(reaches target) |{% endif %}
+
+|---|---:|---:|---|---:|---:|{% if target is not none %}---:|{% endif %}
+
+| `{{ baseline.label }}` (baseline) | {{ "{:,.0f}".format(baseline.total_spend) }} | {{ "{:,.0f}".format(baseline.expected_outcome_mean) }} | {{ "{:,.0f}".format(baseline.expected_outcome_hdi_low) }} to {{ "{:,.0f}".format(baseline.expected_outcome_hdi_high) }} | — | — |{% if target is not none %} {{ "{:.0%}".format(baseline.probability_reaches_target) }} |{% endif %}
+
+{% for plan in plans %}
+| `{{ plan.label }}` | {{ "{:,.0f}".format(plan.total_spend) }} | {{ "{:,.0f}".format(plan.expected_outcome_mean) }} | {{ "{:,.0f}".format(plan.expected_outcome_hdi_low) }} to {{ "{:,.0f}".format(plan.expected_outcome_hdi_high) }} | {{ "{:+,.0f}".format(plan.delta_vs_baseline_mean) }} ({{ "{:+,.0f}".format(plan.delta_vs_baseline_hdi_low) }} to {{ "{:+,.0f}".format(plan.delta_vs_baseline_hdi_high) }}) | {{ "{:.0%}".format(plan.probability_beats_baseline) }} |{% if target is not none %} {{ "{:.0%}".format(plan.probability_reaches_target) }} |{% endif %}
+
+{% endfor %}
+
+{% if target is not none %}
+"P(reaches target)" is the share of the model's simulations in which the plan's
+total outcome reaches the full target. 80% means four simulations in five reach
+it; it does not mean the plan reaches 80% of the target. It assumes the model
+is right.
+{% endif %}
+
+## Spend by channel
+
+| Channel | Baseline |{% for plan in plans %} `{{ plan.label }}` | Change |{% endfor %} Allowed range |
+|---|---:|{% for plan in plans %}---:|---:|{% endfor %}---|
+{% for limit in limits %}
+| `{{ limit.channel }}` | {{ "{:,.0f}".format(limit.baseline_spend) }} |{% for plan in plans %} {{ "{:,.0f}".format(plan.spend_by_channel[limit.channel]) }} | {{ limit.changes[loop.index0] }} |{% endfor %} {% if limit.held_label %}held: {{ limit.held_label }}{% else %}{{ "{:,.0f}".format(limit.low) }} to {{ "{:,.0f}".format(limit.high) }}{% endif %} |
+{% endfor %}
+{% else %}
+## No plan to suggest
+
+No plan within the limits reaches the target at any of the probabilities
+checked.
+{% endif %}
+
+{% if unreached %}
+## Probabilities the limits don't reach
+
+{% for row in unreached %}
+- {{ "{:.0%}".format(row.requested_probability) }}: not reached. The highest probability found within the limits is about {{ "{:.0%}".format(row.best_probability) }}, at a total spend of {{ "{:,.0f}".format(row.at_total_spend) }}.
+{% endfor %}
+
+To look further, raise `scenario_generation.max_channel_change` or relax the
+per-channel bounds. Plans further from the baseline lean more on the model's
+response curves and less on spend it has seen.
+{% endif %}
+
+{% if extrapolating %}
+## Extrapolation warnings
+
+{% for plan in extrapolating %}
+- `{{ plan.label }}`: {{ plan.n_flags }} plan cell(s) fall outside the spend the model saw. Forecasts there extrapolate beyond what the data supports.
+{% endfor %}
+{% endif %}
+
+## Limits applied
+
+- Largest change allowed per channel: {{ "{:.0%}".format(max_channel_change) }} of its baseline spend
+- Kept inside the spend seen in the fitted data: {{ "yes" if require_historical_support else "no" }}
+- No channel is taken above twice its baseline spend.
+{% if held %}
+- Channels held at the baseline: {% for limit in held %}`{{ limit.channel }}` ({{ limit.held_label }}){{ ", " if not loop.last else "" }}{% endfor %}
+
+{% endif %}

@@ -206,7 +206,7 @@ Wanamaker is a Blue Ocean play — its differentiation comes from honesty about 
 
 ## Product terminology: decision language, not optimizer language
 
-Wanamaker is a decision-support tool, not a constrained-optimization budget engine. The BRD/PRD intentionally defers true inverse optimization because it carries high model-overconfidence risk. **User-facing copy must respect that line.** Use the phrasing that says "the model evaluated the plan you supplied" rather than "the model found the optimal plan."
+Wanamaker is a decision-support tool, not a constrained-optimization budget engine. The BRD/PRD (v0.7) allows only a bounded form of inverse planning, `suggest-plan`, which stays inside explicit per-channel limits and reports every suggestion with its uncertainty; unbounded inverse optimization stays deferred because it carries high model-overconfidence risk. **User-facing copy must respect that line.** Use the phrasing that says "the model evaluated the plan you supplied" rather than "the model found the optimal plan."
 
 **Use** — these are the right phrases for v1 outputs and docs:
 

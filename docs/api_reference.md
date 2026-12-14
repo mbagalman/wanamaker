@@ -129,6 +129,7 @@ wanamaker forecast --run-id <run_id> --plan path/to/plan.csv
 | `--artifact-dir` | path | `.wanamaker` | Root artifact directory. |
 | `--seed` | integer | run seed | Override posterior-predictive sampling seed. |
 | `--output` | path | `<run_dir>/forecast_<plan>.md` | Markdown forecast report path. |
+| `--target` | float | none | A total outcome over the plan's periods. Reports the share of the model's simulations in which the plan reaches it. |
 
 ### `wanamaker compare-scenarios`
 
@@ -145,6 +146,7 @@ wanamaker compare-scenarios --run-id <run_id> --plans path/to/base.csv --plans p
 | `--artifact-dir` | path | `.wanamaker` | Root artifact directory. |
 | `--seed` | integer | run seed | Override posterior-predictive sampling seed. |
 | `--output` | path | `<run_dir>/scenario_comparison.md` | Markdown scenario report path. |
+| `--target` | float | none | A total outcome over the plans' periods. Reports the probability that each plan reaches it. |
 
 ### `wanamaker suggest-scenarios`
 
@@ -168,6 +170,42 @@ wanamaker suggest-scenarios --run-id <run_id> --baseline path/to/base.csv
 | `--seed` | integer | run seed | Override posterior-predictive sampling seed. |
 
 The command exits non-zero when no candidate plans could be produced — for example when every channel is locked, excluded, spend-invariant, or has a zero baseline. The saved Markdown still records why so the failure is auditable.
+
+### `wanamaker suggest-plan`
+
+Suggest a plan for a budget, or the lowest-spend plans for a target outcome.
+
+```bash
+# The split of the baseline's budget that the model scores highest
+wanamaker suggest-plan --run-id <run_id> --baseline path/to/base.csv
+
+# The same for a different budget
+wanamaker suggest-plan --run-id <run_id> --baseline path/to/base.csv --budget 1200000
+
+# The lowest spend that reaches a target at 50%, 80% and 90% probability
+wanamaker suggest-plan --run-id <run_id> --baseline path/to/base.csv --target 5000000
+```
+
+The baseline plan sets the periods and each channel's timing; suggested plans change only each channel's level. Plans stay inside the per-channel limits in `scenario_generation`: `max_channel_change` (15% by default), locked and excluded channels, `min_spend`, `max_spend` and `require_historical_support`. Spend-invariant channels and channels with no baseline spend are held at the baseline, and no channel is taken above twice its baseline spend. `budget_mode`, `top_n` and `max_total_moved_budget` apply to `suggest-scenarios` only.
+
+The result is the plan the fitted model scores highest within those limits. The model is an estimate, so each plan comes with its 95% credible interval, its change against the baseline, and the probability that it beats the baseline. With `--target`, it also shows the probability of reaching the target: 80% means four of the model's simulations in five reach the full target, not that the plan reaches 80% of it.
+
+With the default 15% limit, a budget or target far from the baseline can't be met; the command says what total spend the limits allow. Raise `--max-channel-change` to look further, knowing that plans further from the baseline lean more on the model's response curves.
+
+Suggested plan CSVs are written to `<run_dir>/suggested_plans/` and can be passed to `forecast` or `compare-scenarios`, which report the same numbers for them. The report is saved to `<run_dir>/plan_suggestion.md`.
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--run-id` | string | required | Existing fitted run ID. |
+| `--baseline` | path | required | Baseline future spend plan CSV. |
+| `--budget` | float | baseline total | Total spend over the plan's periods. |
+| `--target` | float | none | Total outcome over the plan's periods to reach. |
+| `--artifact-dir` | path | `.wanamaker` | Root artifact directory. |
+| `--max-channel-change` | float | config value | Override `scenario_generation.max_channel_change`. |
+| `--output-dir` | path | `<run_dir>/suggested_plans/` | Directory for suggested plan CSVs. |
+| `--seed` | integer | run seed | Override posterior-predictive sampling seed. |
+
+The command exits non-zero when the budget is outside what the limits allow, or when no plan within the limits reaches the target at any of the three probabilities.
 
 ### `wanamaker recommend-ramp`
 

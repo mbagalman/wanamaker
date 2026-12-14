@@ -91,6 +91,11 @@ def render_ramp_recommendation(context: dict[str, Any]) -> str:
     return _render("ramp_recommendation.md.j2", context)
 
 
+def render_plan_suggestion(context: dict[str, Any]) -> str:
+    """Render a suggested plan for a budget or a target (#112, #124)."""
+    return _render("plan_suggestion.md.j2", context)
+
+
 # ---------------------------------------------------------------------------
 # Context shaping
 # ---------------------------------------------------------------------------
@@ -296,6 +301,76 @@ def build_ramp_recommendation_context(
         "blocking_reason": recommendation.blocking_reason,
         "candidates": candidates,
         "advisor_handoff": advisor_handoff,
+    }
+
+
+_HELD_LABELS = {
+    "locked": "locked in the config",
+    "excluded": "excluded in the config",
+    "spend_invariant": "its spend didn't vary, so its response wasn't estimated",
+    "zero_baseline": "no spend in the baseline plan",
+}
+
+
+def build_plan_suggestion_context(
+    suggestion: Any,
+    *,
+    run_id: str,
+    max_channel_change: float,
+    require_historical_support: bool,
+) -> dict[str, Any]:
+    """Shape a ``PlanSuggestion`` for ``plan_suggestion.md.j2``.
+
+    Args:
+        suggestion: Result of ``wanamaker.forecast.suggest_plan``.
+        run_id: The run the suggestion was made from.
+        max_channel_change: The per-channel change limit that was applied.
+        require_historical_support: Whether plans were kept inside the spend
+            seen in the fitted data.
+
+    Returns:
+        Plain dict ready to feed into ``render_plan_suggestion``.
+    """
+    plans = list(suggestion.plans)
+    limits = []
+    for limit in suggestion.limits:
+        changes = []
+        for plan in plans:
+            spend = plan.spend_by_channel[limit.channel]
+            if limit.baseline_spend > 0:
+                changes.append(f"{spend / limit.baseline_spend - 1.0:+.0%}")
+            else:
+                changes.append("—")
+        limits.append(
+            {
+                "channel": limit.channel,
+                "baseline_spend": limit.baseline_spend,
+                "low": limit.low,
+                "high": limit.high,
+                "held_label": _HELD_LABELS.get(limit.held_reason) if limit.held_reason else None,
+                "changes": changes,
+            }
+        )
+    target_only = suggestion.target is not None and suggestion.budget is None
+    return {
+        "run_id": run_id,
+        "mode": "target" if target_only else "budget",
+        "budget": suggestion.budget,
+        "target": suggestion.target,
+        "baseline": suggestion.baseline,
+        "plans": plans,
+        "limits": limits,
+        "held": [limit for limit in limits if limit["held_label"]],
+        "unreached": list(suggestion.unreached),
+        "extrapolating": [
+            {"label": plan.label, "n_flags": len(plan.extrapolation_flags)}
+            for plan in plans
+            if plan.extrapolation_flags
+        ],
+        "spend_low": suggestion.spend_range[0],
+        "spend_high": suggestion.spend_range[1],
+        "max_channel_change": max_channel_change,
+        "require_historical_support": require_historical_support,
     }
 
 
