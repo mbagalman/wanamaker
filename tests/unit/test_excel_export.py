@@ -368,3 +368,65 @@ def test_scenarios_sheet_delta_is_zero_for_first_plan_then_signed_for_others() -
     assert rows[3][delta_col] == -200.0
     # All scenarios have one extrapolation flag.
     assert rows[1][extrap_col] == 1
+
+
+# ---------------------------------------------------------------------------
+# Scenarios sheet: the total's interval comes from per-draw totals
+# ---------------------------------------------------------------------------
+#
+# Worked example: two weeks, draws alternate (20, 80) and (80, 20). Every
+# draw totals 100, so the total's interval is 100-100; adding the weekly
+# endpoints (20-80 each) would give 40-160.
+
+
+def _scenario_cells(forecast: ForecastResult) -> tuple[object, object, object]:
+    from openpyxl import Workbook
+
+    from wanamaker.reports.excel import _write_scenarios_sheet
+
+    book = Workbook()
+    _write_scenarios_sheet(book, [forecast], ["A"])
+    sheet = book["Scenarios"]
+    assert sheet["G1"].value == "Interval level"
+    return sheet["C2"].value, sheet["D2"].value, sheet["G2"].value
+
+
+def _offsetting_forecast(**overrides: object) -> ForecastResult:
+    fields: dict[str, object] = {
+        "periods": ["2024-12-30", "2025-01-06"],
+        "mean": [50.0, 50.0],
+        "hdi_low": [20.0, 20.0],
+        "hdi_high": [80.0, 80.0],
+        "interval_mass": 0.95,
+        "draws": [[20.0, 80.0], [80.0, 20.0]] * 50,
+    }
+    fields.update(overrides)
+    return ForecastResult(**fields)  # type: ignore[arg-type]
+
+
+def test_scenarios_sheet_total_interval_matches_comparison_when_draws_cancel() -> None:
+    from wanamaker.forecast import total_interval
+
+    forecast = _offsetting_forecast()
+    low, high, level = _scenario_cells(forecast)
+    assert (low, high) == (100.0, 100.0)
+    assert (low, high) == total_interval(forecast)
+    assert level == 0.95
+
+
+def test_scenarios_sheet_total_interval_uses_the_forecast_level() -> None:
+    from wanamaker.forecast import total_interval
+
+    forecast = _offsetting_forecast(
+        draws=[[float(i), 0.0] for i in range(1, 101)], interval_mass=0.8
+    )
+    low, high, level = _scenario_cells(forecast)
+    assert (low, high) == total_interval(forecast)
+    assert high - low == 79.0  # type: ignore[operator]
+    assert level == 0.8
+
+
+def test_scenarios_sheet_leaves_total_interval_blank_without_draws() -> None:
+    low, high, level = _scenario_cells(_offsetting_forecast(draws=None))
+    assert low is None and high is None
+    assert level == 0.95

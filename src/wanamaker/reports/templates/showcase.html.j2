@@ -17,7 +17,8 @@
      - has_invariant_channels
      - contribution_chart_svg, roi_chart_svg, scenario_chart_svg
      - scenario: optional {plan_name, mean_total, hdi_low_total,
-                          hdi_high_total, baseline_total, delta,
+                          hdi_high_total (both none without draws),
+                          interval_percent, baseline_total, delta,
                           extrapolation_warnings}
      - refresh_narrative: optional {previous_run_id, n_movements,
                                     n_unexplained, unexplained_fraction,
@@ -256,8 +257,8 @@
   <p class="wmk-prose">
     Predicted total over the plan window:
     <strong>{{ "{:,.0f}".format(scenario.single.mean_total) }}</strong>
-    (95% credible interval
-    {{ "{:,.0f}".format(scenario.single.hdi_low_total) }}–{{ "{:,.0f}".format(scenario.single.hdi_high_total) }}).
+    {% if scenario.single.hdi_low_total is not none %}({{ scenario.single.interval_percent }}% credible interval
+    {{ "{:,.0f}".format(scenario.single.hdi_low_total) }}–{{ "{:,.0f}".format(scenario.single.hdi_high_total) }}).{% else %}(credible interval for the total not available: this forecast was saved without its simulation draws).{% endif %}
   </p>
   {% else %}
   <h2>Forecast comparison</h2>
@@ -276,7 +277,7 @@
       <tr>
         <th>Plan</th>
         <th class="wmk-num">Predicted total</th>
-        <th class="wmk-num">95% credible interval</th>
+        <th class="wmk-num">{{ scenario.rows[0].interval_percent }}% credible interval</th>
         <th class="wmk-num">Δ vs first plan</th>
         <th class="wmk-num">Extrapolation flags</th>
       </tr>
@@ -287,7 +288,7 @@
         <td><code>{{ row.plan_name }}</code></td>
         <td class="wmk-num">{{ "{:,.0f}".format(row.mean_total) }}</td>
         <td class="wmk-num">
-          {{ "{:,.0f}".format(row.hdi_low_total) }}–{{ "{:,.0f}".format(row.hdi_high_total) }}
+          {% if row.hdi_low_total is not none %}{{ "{:,.0f}".format(row.hdi_low_total) }}–{{ "{:,.0f}".format(row.hdi_high_total) }}{% else %}not available{% endif %}
         </td>
         <td class="wmk-num">
           {% if loop.index0 == 0 %}—{% else %}{{ "{:+,.0f}".format(row.delta_vs_baseline) }}{% endif %}

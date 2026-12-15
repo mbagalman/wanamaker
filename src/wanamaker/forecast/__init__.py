@@ -44,6 +44,7 @@ from wanamaker.forecast.scenarios import (
     ScenarioComparisonResult,
     compare_scenarios,
     probability_of_reaching,
+    total_interval,
 )
 
 __all__ = [
@@ -67,5 +68,6 @@ __all__ = [
     "resolve_scenario_generation_constraints",
     "suggest_plan",
     "suggest_scenarios",
+    "total_interval",
     "validate_candidate_spend",
 ]

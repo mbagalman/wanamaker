@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
 from wanamaker.engine.summary import PosteriorSummary
 from wanamaker.forecast.posterior_predictive import ForecastResult
+from wanamaker.forecast.scenarios import total_interval
 from wanamaker.refresh.diff import RefreshDiff
 from wanamaker.trust_card.card import TrustCard, TrustStatus
 
@@ -305,6 +306,7 @@ def _write_scenarios_sheet(
         "Total HDI high",
         "Δ vs first plan",
         "Extrapolation flags",
+        "Interval level",
     ]
     for col, header in enumerate(headers, start=1):
         cell = ws.cell(row=1, column=col, value=header)
@@ -318,14 +320,20 @@ def _write_scenarios_sheet(
     ):
         ws.cell(row=r, column=1, value=name)
         ws.cell(row=r, column=2, value=mean_total)
-        ws.cell(row=r, column=3, value=float(sum(forecast.hdi_low)))
-        ws.cell(row=r, column=4, value=float(sum(forecast.hdi_high)))
+        # Interval of the total across draws, as in ``compare_scenarios``.
+        # Left blank when the forecast has no draws: summing the per-period
+        # endpoints would not be an interval for the total.
+        interval = total_interval(forecast)
+        if interval is not None:
+            ws.cell(row=r, column=3, value=interval[0])
+            ws.cell(row=r, column=4, value=interval[1])
         ws.cell(
             row=r,
             column=5,
             value=mean_total - baseline_total if r > 2 else 0.0,
         )
         ws.cell(row=r, column=6, value=len(forecast.extrapolation_flags))
+        ws.cell(row=r, column=7, value=float(forecast.interval_mass))
 
     _autosize_columns(ws)
 

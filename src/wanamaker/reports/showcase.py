@@ -25,6 +25,7 @@ from typing import Any
 
 from wanamaker.engine.summary import PosteriorSummary
 from wanamaker.forecast.posterior_predictive import ForecastResult
+from wanamaker.forecast.scenarios import total_interval
 from wanamaker.model.marginal import RESPONSE_CURVE_MULTIPLIERS
 from wanamaker.refresh.classify import MovementClass, unexplained_fraction
 from wanamaker.refresh.diff import RefreshDiff
@@ -135,16 +136,23 @@ def _scenario_block(
     plan_name: str,
     baseline_total: float | None,
 ) -> dict[str, Any]:
-    """Per-period mean+HDI plus the totals the prose paragraph needs."""
+    """Per-period mean+HDI plus the totals the prose paragraph needs.
+
+    The total's interval comes from the per-draw totals, as in
+    ``compare_scenarios``. Both ends are ``None`` when the forecast has no
+    draws; the template then says the interval is not available.
+    """
     mean_total = float(sum(forecast_result.mean))
-    hdi_low_total = float(sum(forecast_result.hdi_low))
-    hdi_high_total = float(sum(forecast_result.hdi_high))
+    interval = total_interval(forecast_result)
+    hdi_low_total = interval[0] if interval is not None else None
+    hdi_high_total = interval[1] if interval is not None else None
     extrap = sorted({flag.channel for flag in forecast_result.extrapolation_flags})
     return {
         "plan_name": plan_name,
         "mean_total": mean_total,
         "hdi_low_total": hdi_low_total,
         "hdi_high_total": hdi_high_total,
+        "interval_percent": round(float(forecast_result.interval_mass) * 100),
         "baseline_total": baseline_total,
         "delta": (mean_total - baseline_total) if baseline_total is not None else 0.0,
         "extrapolation_warnings": extrap,
@@ -180,6 +188,7 @@ def _scenarios_block(
                 "mean_total": block["mean_total"],
                 "hdi_low_total": block["hdi_low_total"],
                 "hdi_high_total": block["hdi_high_total"],
+                "interval_percent": block["interval_percent"],
                 "extrapolation_count": len(block["extrapolation_warnings"]),
             }
         )
