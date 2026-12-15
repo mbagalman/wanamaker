@@ -512,8 +512,14 @@ def test_comparison_model_sees_neither_lift_tests_nor_anchoring() -> None:
     point = {name: value + 0.3 for name, value in plain.initial_point().items()}
     expected = plain.compile_logp()(point)
     np.testing.assert_allclose(comparison.compile_logp()(point), expected, rtol=1e-12)
-    # The anchoring was real: it changes how the coefficient is parameterized.
-    assert calibrated.initial_point().keys() != plain.initial_point().keys()
+    # The anchoring was real: with the lift tests removed but the anchors
+    # kept, the density differs from the plain model's at the same point.
+    # (Anchored and unanchored coefficients share the log transform, #150, so
+    # their value variables have the same names.)
+    anchored_only = build(dataclasses.replace(full_spec, lift_test_priors={}))
+    assert anchored_only.initial_point().keys() == plain.initial_point().keys()
+    assert not np.isclose(anchored_only.compile_logp()(point), expected, rtol=1e-6)
+    assert "lift_test__tv__0" in calibrated.named_vars
 
 
 def test_dated_lift_tests_calibrate_the_roi_over_their_own_weeks() -> None:
