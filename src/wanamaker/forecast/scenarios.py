@@ -402,6 +402,39 @@ def _per_draw_totals(forecast_result: object) -> np.ndarray | None:
     return np.asarray(arr.sum(axis=1), dtype=float)
 
 
+def total_interval(forecast_result: object) -> tuple[float, float] | None:
+    """Credible interval for a forecast's total over its whole horizon.
+
+    The interval comes from the distribution of per-draw totals, at the
+    forecast's own ``interval_mass``. It is the same computation
+    ``compare_scenarios`` uses, and reports must use it too: adding up the
+    per-period interval endpoints is not an interval for the total (it is
+    the right width only if every period moved together perfectly, and is
+    otherwise too wide).
+
+    Args:
+        forecast_result: A forecast with ``draws`` (draws x periods) and
+            ``interval_mass``.
+
+    Returns:
+        ``(low, high)``, or ``None`` when the forecast carries no draws, in
+        which case no interval for the total can be stated.
+
+    Examples:
+        >>> from wanamaker.engine.summary import PredictiveSummary
+        >>> forecast = PredictiveSummary(
+        ...     periods=["w1", "w2"], mean=[50.0, 50.0], hdi_low=[20.0, 20.0],
+        ...     hdi_high=[80.0, 80.0], draws=[[20.0, 80.0], [80.0, 20.0]],
+        ... )
+        >>> total_interval(forecast)
+        (100.0, 100.0)
+    """
+    totals = _per_draw_totals(forecast_result)
+    if totals is None:
+        return None
+    return _hdi(totals, mass=float(getattr(forecast_result, "interval_mass", 0.95)))
+
+
 def _validate_draws(
     plan_name: str,
     forecast_result: object,

@@ -604,3 +604,71 @@ def test_title_is_html_escaped(malicious: str) -> None:
 
     # Raw script tags should not survive into the output.
     assert "<script>x()</script>" not in html
+
+
+# ---------------------------------------------------------------------------
+# Total interval: from per-draw totals, never from summed weekly endpoints
+# ---------------------------------------------------------------------------
+#
+# Worked example: two weeks, draws alternate (20, 80) and (80, 20). Every
+# draw totals 100, so the total's interval is 100-100. Each week's own
+# interval is 20-80; adding the endpoints would give 40-160.
+
+
+def _offsetting_forecast(**overrides: object) -> ForecastResult:
+    fields: dict[str, object] = {
+        "periods": ["2024-12-30", "2025-01-06"],
+        "mean": [50.0, 50.0],
+        "hdi_low": [20.0, 20.0],
+        "hdi_high": [80.0, 80.0],
+        "interval_mass": 0.95,
+        "draws": [[20.0, 80.0], [80.0, 20.0]] * 50,
+    }
+    fields.update(overrides)
+    return ForecastResult(**fields)  # type: ignore[arg-type]
+
+
+def test_scenario_total_interval_matches_comparison_when_draws_cancel() -> None:
+    from wanamaker.forecast import total_interval
+    from wanamaker.reports.showcase import _scenario_block
+
+    forecast = _offsetting_forecast()
+    block = _scenario_block(forecast, "A", None)
+    assert (block["hdi_low_total"], block["hdi_high_total"]) == (100.0, 100.0)
+    assert (block["hdi_low_total"], block["hdi_high_total"]) == total_interval(forecast)
+    assert block["interval_percent"] == 95
+    # Weekly intervals are passed through untouched.
+    assert block["hdi_low"] == [20.0, 20.0]
+    assert block["hdi_high"] == [80.0, 80.0]
+
+
+def test_scenario_total_interval_uses_the_forecast_level_for_varying_totals() -> None:
+    """Totals 1..100 at an 80 % level: the shortest interval spans 80 draws."""
+    from wanamaker.forecast import total_interval
+    from wanamaker.reports.showcase import _scenario_block
+
+    draws = [[float(i), 0.0] for i in range(1, 101)]
+    forecast = _offsetting_forecast(draws=draws, interval_mass=0.8)
+    block = _scenario_block(forecast, "A", None)
+    low, high = block["hdi_low_total"], block["hdi_high_total"]
+    assert (low, high) == total_interval(forecast)
+    assert high - low == 79.0
+    assert block["interval_percent"] == 80
+
+
+def test_scenario_total_interval_is_unavailable_without_draws() -> None:
+    summary = _summary(_channel("paid_search", spend_min=100.0, spend_max=500.0))
+    card = _card(("convergence", TrustStatus.PASS, "OK."))
+    forecast = _offsetting_forecast(draws=None)
+    html = _render(summary, card, scenario_forecast=forecast, scenario_plan_name="A")
+    assert "credible interval for the total not available" in html
+    assert "40–160" not in html
+
+
+def test_rendered_scenario_states_the_interval_and_its_level() -> None:
+    summary = _summary(_channel("paid_search", spend_min=100.0, spend_max=500.0))
+    card = _card(("convergence", TrustStatus.PASS, "OK."))
+    html = _render(summary, card, scenario_forecast=_offsetting_forecast(), scenario_plan_name="A")
+    assert "95% credible interval" in html
+    assert "100–100" in html
+    assert "40–160" not in html
