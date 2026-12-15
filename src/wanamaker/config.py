@@ -12,6 +12,7 @@ contract.
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
@@ -70,6 +71,33 @@ class RefreshConfig(BaseModel):
 
     anchor_strength: AnchorStrength | float = "medium"
     """Named preset or numeric weight in [0, 1]. See FR-4.4."""
+
+
+class HoldoutConfig(BaseModel):
+    """Weeks held out of the fit and used to score its accuracy (FR-5.4).
+
+    Spend and controls in the window still feed adstock, so carryover is
+    unbroken; only the revenue in these weeks is kept from the model. Its
+    predictions there are then compared with the actual values for the Trust
+    Card's holdout-accuracy check. Without a holdout that check reports "not
+    evaluated".
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    start_date: date
+    """First held-out period (inclusive), as a date in the data's date column."""
+    end_date: date
+    """Last held-out period (inclusive)."""
+
+    @model_validator(mode="after")
+    def _check_order(self) -> HoldoutConfig:
+        if self.end_date < self.start_date:
+            raise ValueError(
+                f"holdout.end_date ({self.end_date}) is before "
+                f"holdout.start_date ({self.start_date})."
+            )
+        return self
 
 
 class RunConfig(BaseModel):
@@ -166,6 +194,7 @@ class WanamakerConfig(BaseModel):
     run: RunConfig = Field(default_factory=RunConfig)
     calibration: CalibrationConfig | None = None
     scenario_generation: ScenarioGenerationConfig | None = None
+    holdout: HoldoutConfig | None = None
 
     @model_validator(mode="after")
     def _check_lift_test_conflict(self) -> WanamakerConfig:

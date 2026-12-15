@@ -288,6 +288,7 @@ Unknown fields are rejected.
 | `run` | `RunConfig` | `{seed: 0, runtime_mode: standard, artifact_dir: .wanamaker}` | Reproducibility and artifact settings. |
 | `calibration` | `CalibrationConfig` | `null` | External evidence and priors. |
 | `scenario_generation` | `ScenarioGenerationConfig` | `null` | Auditable constraints for generated candidate scenarios (`suggest-scenarios`, `suggest-plan`). |
+| `holdout` | `HoldoutConfig` | `null` | Weeks kept out of the fit and used to score its accuracy. |
 
 ### `data`
 
@@ -394,6 +395,26 @@ gets credit for the season.
 | `trend` | boolean | `true` | Linear trend in the baseline. |
 
 Models built in Python with `ModelSpec` have neither unless you pass a `SeasonalitySpec`.
+
+### `holdout`
+
+Keeps the revenue in a window of weeks out of the fit, then compares the model's predictions for
+those weeks with what actually happened. This is the Trust Card's holdout-accuracy check; without a
+holdout it reports "not evaluated". Spend in the window still counts toward later weeks' carryover.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `start_date` | date | required | First held-out period, inclusive. Must be a date in the data. |
+| `end_date` | date | required | Last held-out period, inclusive. |
+
+```yaml
+holdout:
+  start_date: 2024-10-07
+  end_date: 2024-12-23
+```
+
+A recent window tests the model on the conditions it will be asked to forecast from. Every held-out
+week is one fewer week to fit, so keep the training window long enough to pass the readiness check.
 
 ### `run`
 

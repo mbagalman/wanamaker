@@ -262,6 +262,7 @@ def fit(
     typer.echo(f"Loading data: {cfg.data.csv_path}")
     data = load_input_csv(cfg.data)
     typer.echo(f"  {len(data)} rows × {len(data.columns)} columns")
+    _check_holdout_window(data, cfg)
 
     # ------------------------------------------------------------------
     # 3. Data readiness diagnostic (or record skip)
@@ -1652,6 +1653,7 @@ def refresh(
     typer.echo(f"Loading data: {cfg.data.csv_path}")
     data = load_input_csv(cfg.data)
     typer.echo(f"  {len(data)} rows × {len(data.columns)} columns")
+    _check_holdout_window(data, cfg)
 
     # ------------------------------------------------------------------
     # 3. Resolve prior run (explicit --previous-run-id or latest matching CSV)
@@ -1884,6 +1886,36 @@ def _infer_columns(df: object) -> tuple[str | None, str | None]:
             break
 
     return date_col, target_col
+
+
+def _check_holdout_window(data: Any, cfg: Any) -> None:
+    """Stop before fitting if ``holdout`` doesn't leave both held-out and fitted weeks.
+
+    The engine checks the same thing, but only once fitting has started.
+    """
+    import pandas as pd
+
+    if cfg.holdout is None:
+        return
+    start, end = cfg.holdout.start_date, cfg.holdout.end_date
+    dates = pd.to_datetime(data[cfg.data.date_column]).dt.date
+    held_out = int(((dates >= start) & (dates <= end)).sum())
+    problem = None
+    if held_out == 0:
+        problem = (
+            f"the holdout window {start} to {end} contains none of the dates in "
+            f"'{cfg.data.date_column}' ({dates.min()} to {dates.max()})."
+        )
+    elif held_out == len(data):
+        problem = f"the holdout window {start} to {end} covers every row, leaving nothing to fit."
+    if problem is None:
+        typer.echo(f"  Holdout: {held_out} period(s) from {start} to {end} kept out of the fit")
+        return
+    typer.echo(
+        typer.style(f"Error: {problem} Adjust holdout in the config.", fg=typer.colors.RED),
+        err=True,
+    )
+    raise typer.Exit(code=1)
 
 
 def _run_diagnostics(data: object, cfg: object) -> str:

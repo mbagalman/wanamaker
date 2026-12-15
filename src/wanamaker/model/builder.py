@@ -24,6 +24,7 @@ from wanamaker.data.taxonomy import DEFAULT_CHANNEL_CATEGORIES
 from wanamaker.model.priors import default_priors_for_category
 from wanamaker.model.spec import (
     ChannelSpec,
+    HoldoutConfig,
     LiftPrior,
     LiftTestWindow,
     ModelSpec,
@@ -96,6 +97,14 @@ def build_model_spec(cfg: WanamakerConfig) -> ModelSpec:
         lift_test_priors=lift_test_priors,
         seasonality=seasonality,
         runtime_mode=cfg.run.runtime_mode,
+        holdout_config=(
+            HoldoutConfig(
+                start_date=cfg.holdout.start_date.isoformat(),
+                end_date=cfg.holdout.end_date.isoformat(),
+            )
+            if cfg.holdout is not None
+            else None
+        ),
     )
 
 
