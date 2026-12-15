@@ -11,7 +11,9 @@
      - total_media_contribution
      - channels: list of channel views with confidence pre-tagged
      - trust_card_link
-     - has_weak_trust, weak_dimensions, moderate_dimensions
+     - has_weak_trust, weak_dimensions, moderate_dimensions,
+       not_evaluated_dimensions (checks that did not run; counted as
+       moderate for ramp sizing but never listed as a moderate result)
      - advisor_recommendations
      - refresh_narrative (optional)
 #}
@@ -136,12 +138,15 @@ ROI estimates were not available for this run.
 
 ## Key uncertainties
 
-{% if weak_dimensions or moderate_dimensions %}
+{% if weak_dimensions or moderate_dimensions or not_evaluated_dimensions %}
 {% for d in weak_dimensions %}
 - **{{ d.name }} (weak):** {{ d.explanation }}
 {% endfor %}
 {% for d in moderate_dimensions %}
 - **{{ d.name }} (moderate):** {{ d.explanation }}
+{% endfor %}
+{% for d in not_evaluated_dimensions %}
+- **{{ d.name }} (not evaluated):** {{ d.explanation }}
 {% endfor %}
 {% else %}
 No Trust Card dimension flagged a weakness for this run.

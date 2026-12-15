@@ -868,7 +868,32 @@ def _explain_recommendation(
     if trust_card is not None and trust_card.has_weak_dimension:
         weak = ", ".join(trust_card.weak_dimension_names)
         pieces.append(f"Trust Card flags weakness on: {weak}.")
+    unrun_note = _unevaluated_checks_note(trust_card)
+    if unrun_note:
+        pieces.append(unrun_note)
     return " ".join(pieces)
+
+
+def _unevaluated_checks_note(trust_card: TrustCard | None) -> str | None:
+    """Say which Trust Card checks did not run and how that affects sizing.
+
+    A check that did not run counts as ``moderate`` for sizing (multiplier
+    0.25, cap 50%), so the reader needs to know the cap is a precaution and
+    not a finding. Returns ``None`` when every check ran.
+    """
+    if trust_card is None:
+        return None
+    unrun = trust_card.not_evaluated_dimension_names
+    if not unrun:
+        return None
+    names = ", ".join(unrun)
+    if trust_card.only_unevaluated_caveats:
+        return (
+            f"Trust Card checks not run: {names}. They count as moderate, which "
+            "caps sizing at the moderate level; that is a precaution, not a "
+            "finding about the model."
+        )
+    return f"Trust Card checks not run (counted as moderate): {names}."
 
 
 def _explain_no_recommendation(
@@ -893,4 +918,7 @@ def _explain_no_recommendation(
     if trust_card is not None and trust_card.has_weak_dimension:
         weak = ", ".join(trust_card.weak_dimension_names)
         body += f" Trust Card flags weakness on: {weak}."
+    unrun_note = _unevaluated_checks_note(trust_card)
+    if unrun_note:
+        body += " " + unrun_note
     return body

@@ -294,6 +294,21 @@ verdict is one of four discrete categories:
 
 A few practical notes:
 
+- **Every CLI run is currently sized at the Trust Card's moderate level.**
+  The Trust Card's prior-sensitivity check is not yet run by any command,
+  so that dimension always reads "not evaluated". It counts as moderate as a
+  precaution, which means `recommend-ramp` uses the moderate fractional-Kelly
+  multiplier (0.25 instead of 0.5) and the moderate Trust Card cap (50 %
+  instead of 100 %). In practice the multiplier binds first: the sizing cap
+  is at most 25 %, so no step above 25 % can pass, however clean the other
+  checks are. Setting a `holdout` window evaluates holdout accuracy but does
+  not lift this limit. (From Python, `RiskTolerance.kelly_multiplier_override`
+  replaces the multiplier; the 50 % Trust Card cap still applies.) Read a `stage` verdict at 25 % with this in mind: the
+  limit is a precaution about a check that has not run, not a finding about
+  your model. The ramp explanation
+  names the checks that were not run. Reports label these checks "not
+  evaluated" rather than "moderate" so they are not mistaken for results
+  ([#148](https://github.com/mbagalman/wanamaker/issues/148)).
 - The verdict is gated on probability of improvement, probability of
   material loss, lower-tail (CVaR) risk, extrapolation severity, the Trust
   Card, a fractional-Kelly sizing cap, and an up-front block on
@@ -301,7 +316,8 @@ A few practical notes:
   in [`docs/internal/risk_adjusted_allocation.md`](../internal/risk_adjusted_allocation.md).
 - v1 caps the Kelly multiplier at 0.5 even with a clean Trust Card, so
   `proceed` at `f = 100%` is uncommon and `stage` at `f = 50%` is the
-  normal "everything looks good" outcome. That is intentional: the v1
+  normal "everything looks good" outcome once every Trust Card check runs
+  (until prior sensitivity is evaluated, see the first note: 25 %). That is intentional: the v1
   position is "the model can advise on direction, but the user owns the
   decision to commit the full budget."
 - `largest_move_share` (the share of moved budget concentrated in one

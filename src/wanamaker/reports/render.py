@@ -161,10 +161,17 @@ def build_executive_summary_context(
         for d in trust_card.dimensions
         if d.status == TrustStatus.WEAK
     ]
+    # A check that did not run keeps a precautionary moderate status (so ramp
+    # sizing stays conservative) but is listed apart from evaluated results.
     moderate_dimensions = [
         {"name": d.name, "explanation": d.explanation}
         for d in trust_card.dimensions
-        if d.status == TrustStatus.MODERATE
+        if d.status == TrustStatus.MODERATE and not d.not_evaluated
+    ]
+    not_evaluated_dimensions = [
+        {"name": d.name, "explanation": d.explanation}
+        for d in trust_card.dimensions
+        if d.not_evaluated
     ]
 
     refresh_narrative = _refresh_narrative(refresh_diff) if refresh_diff is not None else None
@@ -185,6 +192,7 @@ def build_executive_summary_context(
         "trust_card_link": trust_card_link or "trust_card.md",
         "weak_dimensions": weak_dimensions,
         "moderate_dimensions": moderate_dimensions,
+        "not_evaluated_dimensions": not_evaluated_dimensions,
         "has_weak_trust": bool(weak_dimensions),
         "advisor_recommendations": list(advisor_recommendations or []),
         "refresh_narrative": refresh_narrative,
@@ -219,6 +227,8 @@ def build_trust_card_context(
             {
                 "name": d.name,
                 "status": d.status.value,
+                "status_label": d.status_label,
+                "not_evaluated": d.not_evaluated,
                 "explanation": d.explanation,
             }
             for d in trust_card.dimensions

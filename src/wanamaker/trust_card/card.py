@@ -15,6 +15,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
+NOT_EVALUATED = "not_evaluated"
+"""``TrustDimension.incomplete_check`` value for a check that did not run at all.
+
+The dimension still reads ``moderate`` so ramp sizing stays conservative, but
+reports must say the check was not run rather than present it as a finding.
+"""
+
 
 class TrustStatus(StrEnum):
     """Discrete credibility status for one Trust Card dimension."""
@@ -33,9 +40,20 @@ class TrustDimension:
     explanation: str
     incomplete_check: str | None = None
     """Why part of this dimension's check gave no answer, or ``None`` if it ran
-    in full: ``"not_run"`` (the run predates it) or ``"inconclusive"``. Reports
-    that show a fixed sentence per status use it so they don't describe a
-    check that never finished as a clean result."""
+    in full: ``"not_run"`` (the run predates it), ``"inconclusive"``, or
+    ``"not_evaluated"`` (:data:`NOT_EVALUATED`: the check did not run at all,
+    and the status is a precautionary ``moderate``, not a finding). Reports
+    use it so they don't describe a check that never finished as a result."""
+
+    @property
+    def not_evaluated(self) -> bool:
+        """Whether this dimension's status is a placeholder for a check that did not run."""
+        return self.incomplete_check == NOT_EVALUATED
+
+    @property
+    def status_label(self) -> str:
+        """Status as reports should print it: ``"not evaluated"`` for an unrun check."""
+        return "not evaluated" if self.not_evaluated else self.status.value
 
 
 @dataclass(frozen=True)
@@ -52,6 +70,22 @@ class TrustCard:
     def has_weak_dimension(self) -> bool:
         """Whether any dimension should trigger hedged report language."""
         return any(dimension.status == TrustStatus.WEAK for dimension in self.dimensions)
+
+    @property
+    def not_evaluated_dimension_names(self) -> list[str]:
+        """Names of dimensions whose check did not run (status is a placeholder)."""
+        return [dimension.name for dimension in self.dimensions if dimension.not_evaluated]
+
+    @property
+    def only_unevaluated_caveats(self) -> bool:
+        """Whether every non-pass dimension is a check that did not run.
+
+        True when the checks that ran all passed and the card reads
+        ``moderate`` only because some checks were not run. Reports use it to
+        avoid calling that card "mixed evidence".
+        """
+        caveats = [d for d in self.dimensions if d.status != TrustStatus.PASS]
+        return bool(caveats) and all(d.not_evaluated for d in caveats)
 
     @property
     def weak_dimension_names(self) -> list[str]:

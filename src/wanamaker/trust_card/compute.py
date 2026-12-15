@@ -22,7 +22,7 @@ from wanamaker.engine.summary import (
 from wanamaker.model.spec import LiftPrior
 from wanamaker.refresh.classify import unexplained_fraction
 from wanamaker.refresh.diff import RefreshDiff
-from wanamaker.trust_card.card import TrustCard, TrustDimension, TrustStatus
+from wanamaker.trust_card.card import NOT_EVALUATED, TrustCard, TrustDimension, TrustStatus
 
 CONVERGENCE_RHAT_PASS = 1.01
 CONVERGENCE_RHAT_MODERATE = 1.05
@@ -209,7 +209,13 @@ def holdout_accuracy_dimension(
         return TrustDimension(
             name="holdout_accuracy",
             status=TrustStatus.MODERATE,
-            explanation="Holdout accuracy was not evaluated for this run.",
+            explanation=(
+                "Not evaluated: this run had no holdout period, so accuracy on "
+                "weeks the model did not see was not measured. Counted as moderate "
+                "as a precaution, not as a finding. Set a holdout window in the config "
+                "to evaluate it."
+            ),
+            incomplete_check=NOT_EVALUATED,
         )
 
     y_true = np.asarray(actuals, dtype=float)
@@ -224,7 +230,11 @@ def holdout_accuracy_dimension(
         return TrustDimension(
             name="holdout_accuracy",
             status=TrustStatus.MODERATE,
-            explanation="Holdout actuals sum to zero, so WAPE is undefined.",
+            explanation=(
+                "Inconclusive: holdout actuals sum to zero, so WAPE is undefined. "
+                "Counted as moderate as a precaution, not as a finding."
+            ),
+            incomplete_check="inconclusive",
         )
 
     wape = float(np.sum(np.abs(y_true - y_pred)) / denominator)
@@ -269,7 +279,12 @@ def prior_sensitivity_dimension(
         return TrustDimension(
             name="prior_sensitivity",
             status=TrustStatus.MODERATE,
-            explanation="Prior sensitivity was not evaluated for this run.",
+            explanation=(
+                "Not evaluated: this version of Wanamaker does not yet run the "
+                "prior-sensitivity check. Counted as moderate as a precaution, not "
+                "as a finding."
+            ),
+            incomplete_check=NOT_EVALUATED,
         )
 
     shift = (

@@ -73,8 +73,15 @@ _DECISION_NOTES: dict[str, str] = {
 def _trust_pill(trust_card: TrustCard) -> dict[str, str]:
     """Top-of-page verdict pill summarising the Trust Card.
 
-    Worst dimension wins. Empty Trust Card defaults to "moderate".
+    Worst dimension wins. Empty Trust Card defaults to "moderate". Checks
+    that did not run are named in the explanation, and a card whose only
+    caveats are unrun checks is labelled "Checks incomplete" rather than
+    "Mixed evidence".
     """
+    unrun = trust_card.not_evaluated_dimension_names
+    unrun_note = (
+        (" Not evaluated (counted as moderate): " + ", ".join(unrun) + ".") if unrun else ""
+    )
     if not trust_card.dimensions:
         return {
             "status": "moderate",
@@ -91,6 +98,17 @@ def _trust_pill(trust_card: TrustCard) -> dict[str, str]:
                 "The Trust Card flags weakness on "
                 + ", ".join(weak_names)
                 + ". Outputs touching those dimensions need careful interpretation."
+                + unrun_note
+            ),
+        }
+    if trust_card.only_unevaluated_caveats:
+        return {
+            "status": "moderate",
+            "label": "Checks incomplete",
+            "explanation": (
+                "Every Trust Card check that ran passed, but some checks were not "
+                "run. They are counted as moderate as a precaution, not as "
+                "findings." + unrun_note
             ),
         }
     if TrustStatus.MODERATE in statuses:
@@ -99,7 +117,7 @@ def _trust_pill(trust_card: TrustCard) -> dict[str, str]:
             "label": "Mixed evidence",
             "explanation": (
                 "The Trust Card is broadly OK, with moderate evidence on "
-                "some dimensions. Read each dimension before strong action."
+                "some dimensions. Read each dimension before strong action." + unrun_note
             ),
         }
     return {
@@ -265,6 +283,7 @@ def build_showcase_context(
         {
             "name": d["name"],
             "status": d["status"],
+            "status_label": d["status_label"],
             "explanation": d["explanation"],
             "decision_note": (_DECISION_NOTES.get(d["name"]) if d["status"] == "weak" else None),
         }

@@ -30,6 +30,7 @@ from wanamaker.reports._trust_card_translations import (
     consequence_for,
     decision_for,
     label_for,
+    not_evaluated_decision_for,
 )
 from wanamaker.reports.render import holdout_window, summary_periods
 from wanamaker.trust_card.card import TrustCard, TrustStatus
@@ -49,6 +50,13 @@ _VERDICT_TEXT: dict[str, dict[str, str]] = {
         "sentence": (
             "The model is broadly trustworthy, with caveats on a few "
             "checks. Read the items below before strong action."
+        ),
+    },
+    "unchecked": {
+        "label": "Checks incomplete",
+        "sentence": (
+            "Every check that ran passed, but some checks were not run. Until "
+            "they are, read the analysis as you would a mixed result."
         ),
     },
     "weak": {
@@ -76,12 +84,20 @@ def _verdict_for(trust_card: TrustCard) -> dict[str, str]:
     statuses = {d.status for d in trust_card.dimensions}
     if TrustStatus.WEAK in statuses:
         key = "weak"
+    elif trust_card.only_unevaluated_caveats:
+        key = "unchecked"
     elif TrustStatus.MODERATE in statuses:
         key = "moderate"
     else:
         key = "pass"
     v = _VERDICT_TEXT[key]
-    return {"status": key, "label": v["label"], "sentence": v["sentence"]}
+    sentence = v["sentence"]
+    unrun = [label_for(name) for name in trust_card.not_evaluated_dimension_names]
+    if unrun:
+        sentence += " Not checked: " + ", ".join(unrun) + "."
+    # "unchecked" is an amber verdict; it reuses the moderate pill colour.
+    status = "moderate" if key == "unchecked" else key
+    return {"status": status, "label": v["label"], "sentence": sentence}
 
 
 def build_trust_card_one_pager_context(
@@ -98,8 +114,10 @@ def build_trust_card_one_pager_context(
 
     The shaper applies the plain-English translation dictionary to each
     dimension, picks the verdict line based on the worst status, and
-    builds the per-weak-dimension decision bullets. No technical strings
-    survive into the output.
+    builds the decision bullets for weak dimensions and for checks that did
+    not run. A check that did not run keeps its precautionary ``moderate``
+    colour but is labelled "not evaluated", so it is never read as a
+    finding. No technical strings survive into the output.
     """
     dimensions = []
     decisions: list[dict[str, str]] = []
@@ -108,10 +126,18 @@ def build_trust_card_one_pager_context(
             {
                 "name_label": label_for(d.name),
                 "status": d.status.value,
+                "status_label": d.status_label,
                 "sentence": consequence_for(d.name, d.status, d.incomplete_check),
             }
         )
-        if d.status == TrustStatus.WEAK:
+        if d.not_evaluated:
+            decisions.append(
+                {
+                    "dimension_label": label_for(d.name),
+                    "sentence": not_evaluated_decision_for(d.name),
+                }
+            )
+        elif d.status == TrustStatus.WEAK:
             decisions.append(
                 {
                     "dimension_label": label_for(d.name),

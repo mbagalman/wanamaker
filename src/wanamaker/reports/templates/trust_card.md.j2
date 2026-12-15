@@ -4,7 +4,10 @@
    says, in plain English, where it does and does not deserve trust.
 
    Required context keys (built by build_trust_card_context):
-     - dimensions: list of {name, status, explanation}
+     - dimensions: list of {name, status, status_label, not_evaluated,
+                            explanation}. A dimension whose check did not
+       run prints "not evaluated (counted as moderate)", never a bare
+       "moderate", so an unrun check is not read as a finding.
      - saturation_channels: list of {name, spend_invariant,
                                      observed_spend_min, observed_spend_max}
      - has_invariant_channels: bool
@@ -17,13 +20,13 @@ No Trust Card dimensions were computed for this run.
 | Dimension | Status | Notes |
 |---|---|---|
 {% for d in dimensions %}
-| {{ d.name }} | **{{ d.status }}** | {{ d.explanation }} |
+| {{ d.name }} | **{{ d.status_label }}**{% if d.not_evaluated %} (counted as {{ d.status }}){% endif %} | {{ d.explanation }} |
 {% endfor %}
 
 ## Dimension details
 
 {% for d in dimensions %}
-### {{ d.name }} — {{ d.status }}
+### {{ d.name }} — {{ d.status_label }}{% if d.not_evaluated %} (counted as {{ d.status }}){% endif %}
 
 {{ d.explanation }}
 {% if d.name == "saturation_identifiability" and saturation_channels %}

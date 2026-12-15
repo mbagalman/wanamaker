@@ -484,11 +484,22 @@ def deserialize_trust_card(json_str: str) -> Any:
             name=dim["name"],
             status=TrustStatus(dim["status"]),
             explanation=dim["explanation"],
-            incomplete_check=dim.get("incomplete_check"),
+            incomplete_check=dim.get("incomplete_check")
+            or _LEGACY_INCOMPLETE_CHECKS.get((dim["name"], dim["explanation"])),
         )
         for dim in d.get("dimensions", [])
     ]
     return TrustCard(dimensions=dimensions)
+
+
+# Runs saved before ``incomplete_check`` marked unrun checks stored only these
+# sentences. Mapping them back keeps reports on older runs from presenting an
+# unrun check as an evaluated ``moderate`` result.
+_LEGACY_INCOMPLETE_CHECKS: dict[tuple[str, str], str] = {
+    ("prior_sensitivity", "Prior sensitivity was not evaluated for this run."): "not_evaluated",
+    ("holdout_accuracy", "Holdout accuracy was not evaluated for this run."): "not_evaluated",
+    ("holdout_accuracy", "Holdout actuals sum to zero, so WAPE is undefined."): "inconclusive",
+}
 
 
 def serialize_refresh_diff(diff: Any) -> str:

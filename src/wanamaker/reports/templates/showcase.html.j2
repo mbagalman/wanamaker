@@ -13,7 +13,8 @@
      - total_media_contribution
      - channels: list of channel views (already ranked, with confidence)
      - trust_card_pill: {status, label, explanation}
-     - trust_dimensions: list of {name, status, explanation, decision_note}
+     - trust_dimensions: list of {name, status, status_label, explanation,
+       decision_note}; status_label reads "not evaluated" for unrun checks
      - has_invariant_channels
      - contribution_chart_svg, roi_chart_svg, scenario_chart_svg
      - scenario: optional {plan_name, mean_total, hdi_low_total,
@@ -323,7 +324,7 @@
     <div class="wmk-trust-card">
       <div class="wmk-trust-card__head">
         <span class="wmk-trust-card__name">{{ d.name }}</span>
-        <span class="wmk-trust-card__pill wmk-pill--{{ d.status }}">{{ d.status }}</span>
+        <span class="wmk-trust-card__pill wmk-pill--{{ d.status }}">{{ d.status_label }}</span>
       </div>
       <p class="wmk-trust-card__explanation">{{ d.explanation }}</p>
       {% if d.decision_note %}

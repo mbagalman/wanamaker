@@ -159,7 +159,8 @@ class TestHoldoutAccuracyDimension:
         result = holdout_accuracy_dimension(summary, actuals=[100.0, 100.0])
 
         assert result.status == TrustStatus.MODERATE
-        assert "not evaluated" in result.explanation
+        assert result.explanation.startswith("Not evaluated:")
+        assert result.incomplete_check == "not_evaluated"
 
     def test_weak_for_high_wape(self) -> None:
         result = holdout_accuracy_dimension(
