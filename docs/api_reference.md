@@ -114,6 +114,21 @@ wanamaker export --run-id <run_id> --format excel
 | `--output` | path | `<run_dir>/summary.xlsx` | Output workbook path. |
 | `--scenario` | path, repeatable | none | Plan CSV to forecast and include as a row in the Scenarios sheet. |
 
+### `wanamaker run`
+
+Run `diagnose`, `fit` and `report` end to end on an example dataset bundled
+with the package, so a fresh install can produce an executive summary without
+any data of your own. Uses the quick runtime mode.
+
+```bash
+wanamaker run --example public_benchmark
+```
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--example` | string | required | Bundled example to run. Currently only `public_benchmark`. |
+| `--artifact-dir` | path | `.wanamaker` | Root artifact directory. |
+
 ### `wanamaker forecast`
 
 Forecast the target metric under one future spend plan.
@@ -147,6 +162,24 @@ wanamaker compare-scenarios --run-id <run_id> --plans path/to/base.csv --plans p
 | `--seed` | integer | run seed | Override posterior-predictive sampling seed. |
 | `--output` | path | `<run_dir>/scenario_comparison.md` | Markdown scenario report path. |
 | `--target` | float | none | A total outcome over the plans' periods. Reports the probability that each plan reaches it. |
+
+### `wanamaker compare-calibration`
+
+Compare a run fitted without lift tests against a run fitted with them, on the
+same data. Reports which channels' ROI moved after calibration and whether the
+experiment or the history dominates each estimate. The two runs must share the
+same training data and channels, and exactly one must have lift-test priors.
+
+```bash
+wanamaker compare-calibration --uncalibrated-run <run_id> --calibrated-run <run_id>
+```
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--uncalibrated-run` | string | required | Run ID of the fit without lift tests. |
+| `--calibrated-run` | string | required | Run ID of the fit with lift tests. |
+| `--artifact-dir` | path | `.wanamaker` | Root artifact directory. |
+| `--output` | path | `<calibrated_run_dir>/calibration_comparison.md` | Markdown report path. |
 
 ### `wanamaker suggest-scenarios`
 
@@ -254,7 +287,7 @@ Unknown fields are rejected.
 | `refresh` | `RefreshConfig` | `{anchor_strength: medium}` | Refresh accountability settings. |
 | `run` | `RunConfig` | `{seed: 0, runtime_mode: standard, artifact_dir: .wanamaker}` | Reproducibility and artifact settings. |
 | `calibration` | `CalibrationConfig` | `null` | External evidence and priors. |
-| `scenario_generation` | `ScenarioGenerationConfig` | `null` | Auditable constraints for future generated candidate scenarios. |
+| `scenario_generation` | `ScenarioGenerationConfig` | `null` | Auditable constraints for generated candidate scenarios (`suggest-scenarios`, `suggest-plan`). |
 
 ### `data`
 

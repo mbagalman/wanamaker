@@ -55,6 +55,7 @@ CORE_SUBPACKAGES: tuple[str, ...] = (
     "wanamaker.advisor",
     "wanamaker.reports",
     "wanamaker.artifacts",
+    "wanamaker.saved_run",
     "wanamaker.seeding",
 )
 

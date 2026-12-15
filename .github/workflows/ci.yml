@@ -43,7 +43,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.11", "3.12", "3.13"]
 
     steps:
       - uses: actions/checkout@v4
@@ -55,11 +55,32 @@ jobs:
       - name: Install package + dev deps
         run: pip install -e ".[dev]"
 
-      - name: Run unit & non-engine benchmark tests
-        run: pytest tests/unit/ tests/benchmarks/ -m "not engine" -ra --tb=short
+      # No paths: pyproject's testpaths covers tests/ and the doctests in
+      # src/wanamaker (--doctest-modules). Naming paths here would skip the
+      # doctests and tests/integration. Includes the static network guardrail.
+      - name: Run unit, integration, doctest & non-engine benchmark tests
+        run: pytest -m "not engine" -ra --tb=short
 
-      - name: Network guardrail
-        run: pytest tests/test_no_network_in_core.py -ra --tb=short
+  # -----------------------------------------------------------------------
+  # Docs — the site must build with no warnings (broken links, pages
+  # missing from the nav).
+  # -----------------------------------------------------------------------
+  docs:
+    name: Docs build (mkdocs --strict)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install package + docs deps
+        run: pip install -e ".[docs]"
+
+      - name: Build docs
+        run: mkdocs build --strict
 
   # -----------------------------------------------------------------------
   # Reproducibility & engine-backed tests — requires PyMC, runs on push to
@@ -74,6 +95,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.11", "3.12"]
+        include:
+          # One 3.13 lane: checks the engine itself on the newest supported
+          # Python without tripling the matrix.
+          - os: ubuntu-latest
+            python-version: "3.13"
 
     steps:
       - uses: actions/checkout@v4
@@ -97,6 +123,8 @@ jobs:
   # -----------------------------------------------------------------------
   # Behavior benchmarks — real PyMC fits: calibration (FR-1.3, FR-3.3) and
   # synthetic recovery (FR-3.1; the 15 % target is a strict known failure).
+  # Not run here: tests/benchmarks/test_refresh_stability.py (NFR-5), which
+  # currently fails at the default anchor weight. See issue #159.
   # One platform: these check model behavior, not platform support.
   # -----------------------------------------------------------------------
   calibration-benchmarks:

@@ -27,6 +27,11 @@ plugins:
             show_root_heading: true
             show_source: false
 
+# Working notes and old reviews: kept in the repo, not published.
+exclude_docs: |
+  archive/
+  internal/sampler_geometry_plan.md
+
 nav:
   - Home: index.md
   - Installation: installation.md

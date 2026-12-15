@@ -44,7 +44,7 @@ Wanamaker's architecture ensures that marketing agencies can safely use the soft
 Wanamaker is fully functional in air-gapped or network-isolated environments.
 
 To use Wanamaker in an air-gapped setup:
-1. **Docker (Recommended):** Use the official Wanamaker Docker image (`docker run wanamaker/wanamaker`). The container comes with all dependencies pre-resolved. You can mount your local client CSVs and configuration files into the container at runtime.
+1. **Docker (Recommended):** Build the image from the repository's `Dockerfile` on an internet-connected machine (`docker build -t wanamaker .`), move it with `docker save` / `docker load`, and run it with `docker run wanamaker`. No image is published to a registry yet. The container comes with all dependencies pre-resolved. You can mount your local client CSVs and configuration files into the container at runtime.
 2. **Local Python Install:** If installing via `pip`, you can download the wheel and its dependencies on an internet-connected machine, transfer them to the air-gapped machine, and install them offline.
 Once installed, no network connection is required to run the core operations (`diagnose`, `fit`, `report`, `forecast`, `compare-scenarios`, `refresh`). Wanamaker's core is continuously verified against a CI network-isolation test.
 

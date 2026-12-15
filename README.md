@@ -11,12 +11,12 @@ measurement without a PhD program.
 
 ---
 
-**Status:** Active pre-1.0 development. The combined BRD/PRD is locked at v0.4
+**Status:** Active pre-1.0 development. The combined BRD/PRD is at v0.7
 and lives in [`docs/internal/wanamaker_brd_prd.md`](docs/internal/wanamaker_brd_prd.md). The
 core local workflow is now in place: `diagnose`, `fit`, `report`, `showcase`,
-`trust-card`, `export`, `forecast`, `compare-scenarios`, `suggest-plan`,
-`recommend-ramp`,
-`refresh`, and `run --example public_benchmark`.
+`trust-card`, `export`, `forecast`, `compare-scenarios`, `compare-calibration`,
+`suggest-scenarios`, `suggest-plan`, `recommend-ramp`, `refresh`, and
+`run --example public_benchmark`.
 
 ## What this is for
 
