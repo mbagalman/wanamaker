@@ -935,6 +935,39 @@ def test_anchored_lognormal_prior_has_exact_mixture_density() -> None:
     assert model.rvs_to_transforms[model["half_life"]] is not None
 
 
+def test_anchored_coefficient_prior_has_exact_mixture_density() -> None:
+    """FR-4.4 / #150: the coefficient anchor is (1-w)·HalfNormal + w·LogNormal.
+
+    Worked example at w=0.3, default HalfNormal(250), previous posterior mean
+    100 / sd 100. The LogNormal component has exactly that mean and sd; the
+    old TruncatedNormal(100, 100, lower=0) had mean 128.8 and sd 79.4.
+    """
+    _require_engine_tests()
+    import math
+
+    import pymc as pm
+    from scipy.stats import halfnorm, lognorm
+
+    from wanamaker.engine.pymc import _coefficient_prior, _lognormal_params_from_moments
+
+    w = 0.3
+    mu_p, sig_p = _lognormal_params_from_moments(100.0, 100.0)
+    with pm.Model() as model:
+        _coefficient_prior(
+            pm, "coef", AnchoredPrior(mean=100.0, sd=100.0, weight=w), default_sigma=250.0
+        )
+    xs = np.array([1.0, 50.0, 100.0, 400.0])
+    logp = pm.logp(model["coef"], xs).eval()
+    expected = np.log(
+        (1 - w) * halfnorm.pdf(xs, scale=250.0) + w * lognorm.pdf(xs, s=sig_p, scale=math.exp(mu_p))
+    )
+    # PyMC's HalfNormal normalising constant differs from scipy's by a fixed
+    # ~9e-8 in log space; everything else agrees to float64 rounding.
+    np.testing.assert_allclose(logp, expected, rtol=0, atol=2e-7)
+    # Both components use the log transform, so NUTS samples log(coefficient).
+    assert type(model.rvs_to_transforms[model["coef"]]).__name__ == "LogTransform"
+
+
 @pytest.mark.parametrize("family", ["geometric", "weibull"])
 def test_lift_test_roi_leaves_out_carryover_from_earlier_spend(family: str) -> None:
     """Spend of 1000 the week before a 100-spend test isn't credited to the test.

@@ -273,6 +273,18 @@ Prior_new(theta_channel) = (1 - w) * Prior_default(theta_channel) + w * Posterio
 
 Apply this independently to each channel-level parameter. Joint structure (correlations between alpha and gamma within a channel, or between channels) is not anchored — it regenerates from the new fit.
 
+`Posterior_previous` is represented by a LogNormal with exactly the previous posterior's mean and sd, for every anchored parameter, the channel coefficient included:
+
+```
+cv       = sd / mean
+sigma_ln = sqrt(log(1 + cv^2))
+mu_ln    = log(mean) - 0.5 * log(1 + cv^2)
+```
+
+For the coefficient, `Prior_default` is the unanchored `HalfNormal`; both components use the log transform, so the sampler works on `log(coefficient)`.
+
+Do not represent a coefficient posterior with `TruncatedNormal(mu=mean, sigma=sd, lower=0)`. Once the posterior is within about 2 sd of zero that distribution has a different mean and sd (mean 100, sd 100 gives mean 128.8, sd 79.4), so it pulls weakly identified channels upward and is tighter than the posterior it stands for. No truncated normal can match a CV above 1 at all, and fitted coefficient posteriors reach about 1.2 (issue #150).
+
 ### 7.5 Spend-Invariant Handling
 
 When a channel's spend coefficient of variation is below 0.1:

@@ -10,9 +10,9 @@ posterior structure (parameter correlations) is regenerated from new data.
 The PyMC engine implements this as an exact two-component ``pm.Mixture``
 for every anchored parameter: ``_lognormal_prior`` for the positive
 parameters (half-life, Weibull shape and scale, EC50, Hill slope) and
-``_coefficient_prior`` for the channel coefficient. The previous posterior
-component is matched to that posterior's mean and standard deviation from
-``ParameterSummary``.
+``_coefficient_prior`` for the channel coefficient. In both, the previous
+posterior component is a LogNormal with exactly that posterior's mean and
+standard deviation from ``ParameterSummary`` (``_lognormal_params_from_moments``).
 
 Anchoring applies to channel-level parameters only:
 - channel ROI / coefficient

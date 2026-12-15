@@ -2063,10 +2063,22 @@ def _coefficient_prior(
     Implements FR-4.4 marginal posterior anchoring for channel coefficients:
     - ``anchor_prior is None`` or ``weight <= 0``: unanchored
       ``HalfNormal(sigma=default_sigma)``.
-    - ``weight >= 1``: ``TruncatedNormal(mu=prev_mean, sigma=prev_sd, lower=0)``.
+    - ``weight >= 1``: ``LogNormal(mu_prev, sigma_prev)``.
     - ``0 < weight < 1``: exact two-component ``pm.Mixture`` combining
       ``(1 - w) * HalfNormal(sigma=default_sigma)`` with
-      ``w * TruncatedNormal(mu=prev_mean, sigma=prev_sd, lower=0)``.
+      ``w * LogNormal(mu_prev, sigma_prev)``.
+
+    ``(mu_prev, sigma_prev)`` give the LogNormal with exactly the previous
+    posterior's mean and sd (``_lognormal_params_from_moments``), as for the
+    other anchored parameters. The previous component used to be
+    ``TruncatedNormal(mu=prev_mean, sigma=prev_sd, lower=0)``, which does not
+    have those moments once the posterior sits within about 2 sd of zero
+    (mean 100, sd 100 gave mean 128.8, sd 79.4), so it pulled weakly
+    identified channels upward and was tighter than the posterior (#150). No
+    truncated normal can match a coefficient of variation above 1, which
+    fitted coefficient posteriors do reach; a LogNormal matches any. Both
+    components use PyMC's log transform, so the mixture samples on
+    ``log(coefficient)``.
 
     Lift-test calibration is applied separately in ROI units via
     ``_add_lift_test_calibration`` so ROI constraints are never confused with
@@ -2076,22 +2088,16 @@ def _coefficient_prior(
     """
     if anchor_prior is not None:
         w = float(anchor_prior.weight)
-        prev_mu = max(float(anchor_prior.mean), 0.0)
-        prev_sd = max(float(anchor_prior.sd), 1e-6)
-        if w >= 1.0:
-            return pm.TruncatedNormal(name, mu=prev_mu, sigma=prev_sd, lower=0.0)
         if w > 0.0:
-            # Use TruncatedNormal(mu=0, lower=0) for the default component
-            # (mathematically identical to HalfNormal(sigma=default_sigma)) so
-            # both mixture components share the exact same support and default
-            # positivity transform in PyMC — avoiding MixtureTransformWarning
-            # and untransformed NUTS rejections at coefficient < 0.
+            mu_prev, sigma_prev = _lognormal_params_from_moments(anchor_prior.mean, anchor_prior.sd)
+            if w >= 1.0:
+                return pm.LogNormal(name, mu=mu_prev, sigma=sigma_prev)
             return pm.Mixture(
                 name,
                 w=[1.0 - w, w],
                 comp_dists=[
-                    pm.TruncatedNormal.dist(mu=0.0, sigma=default_sigma, lower=0.0),
-                    pm.TruncatedNormal.dist(mu=prev_mu, sigma=prev_sd, lower=0.0),
+                    pm.HalfNormal.dist(sigma=default_sigma),
+                    pm.LogNormal.dist(mu=mu_prev, sigma=sigma_prev),
                 ],
             )
     return pm.HalfNormal(name, sigma=default_sigma)
