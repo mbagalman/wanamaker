@@ -14,6 +14,7 @@ import numpy as np
 
 from wanamaker.engine.summary import (
     ChannelContributionSummary,
+    ConvergenceSummary,
     FitWithoutLiftTests,
     LiftTestWindowSummary,
     PosteriorSummary,
@@ -21,7 +22,7 @@ from wanamaker.engine.summary import (
 from wanamaker.model.spec import LiftPrior
 from wanamaker.refresh.classify import unexplained_fraction
 from wanamaker.refresh.diff import RefreshDiff
-from wanamaker.trust_card.card import TrustCard, TrustDimension, TrustStatus
+from wanamaker.trust_card.card import NOT_EVALUATED, TrustCard, TrustDimension, TrustStatus
 
 CONVERGENCE_RHAT_PASS = 1.01
 CONVERGENCE_RHAT_MODERATE = 1.05
@@ -34,11 +35,14 @@ REFRESH_UNEXPLAINED_MODERATE = 0.25
 PRIOR_SHIFT_PASS = 0.10
 PRIOR_SHIFT_MODERATE = 0.25
 SPEND_CV_THRESHOLD = 0.10
-# Largest share of divergent draws at which the fit without lift tests is still
-# used. Any divergence can signal bias, but a zero limit would switch the check
-# off for most fits: on the calibration benchmark, fits with up to 0.4% divergent
-# draws gave the same 95% ROI ranges as fits with none (target_accept 0.99).
-COMPARISON_MAX_DIVERGENCE_RATE = 0.02
+# Largest share of divergent draws at which a fit is still usable: above it,
+# convergence is rated weak, and the fit without lift tests is not compared.
+# Any divergence can signal bias, which is why "pass" needs none. But a zero
+# limit here would treat most real fits as unusable: on the calibration
+# benchmark, fits with up to 0.4% divergent draws gave the same 95% ROI ranges
+# as fits with none (target_accept 0.99).
+CONVERGENCE_MAX_DIVERGENCE_RATE = 0.02
+COMPARISON_MAX_DIVERGENCE_RATE = CONVERGENCE_MAX_DIVERGENCE_RATE
 NORMAL_95_Z = 1.959963984540054
 
 
@@ -144,34 +148,50 @@ def convergence_dimension(summary: PosteriorSummary) -> TrustDimension:
             explanation="R-hat or ESS was not available; review sampler output manually.",
         )
 
+    stats = f"max R-hat {r_hat:.3f}, min ESS {ess:.0f}, {_divergence_text(convergence)}"
+
     if r_hat < CONVERGENCE_RHAT_PASS and ess > CONVERGENCE_ESS_PASS and divergences == 0:
         return TrustDimension(
             name="convergence",
             status=TrustStatus.PASS,
-            explanation=(
-                f"Sampler diagnostics passed: max R-hat {r_hat:.3f}, "
-                f"min ESS {ess:.0f}, divergences {divergences}."
-            ),
+            explanation=f"Sampler diagnostics passed: {stats}.",
         )
 
-    if r_hat <= CONVERGENCE_RHAT_MODERATE and ess >= CONVERGENCE_ESS_MODERATE:
+    if (
+        r_hat <= CONVERGENCE_RHAT_MODERATE
+        and ess >= CONVERGENCE_ESS_MODERATE
+        and _divergence_rate(convergence) <= CONVERGENCE_MAX_DIVERGENCE_RATE
+    ):
         return TrustDimension(
             name="convergence",
             status=TrustStatus.MODERATE,
-            explanation=(
-                f"Sampler diagnostics are mixed: max R-hat {r_hat:.3f}, "
-                f"min ESS {ess:.0f}, divergences {divergences}."
-            ),
+            explanation=f"Sampler diagnostics are mixed: {stats}.",
         )
 
     return TrustDimension(
         name="convergence",
         status=TrustStatus.WEAK,
-        explanation=(
-            f"Sampler diagnostics are weak: max R-hat {r_hat:.3f}, "
-            f"min ESS {ess:.0f}, divergences {divergences}."
-        ),
+        explanation=f"Sampler diagnostics are weak: {stats}.",
     )
+
+
+def _divergence_rate(convergence: ConvergenceSummary) -> float:
+    """Share of all post-warmup draws that were divergent.
+
+    With no draw count recorded, any divergence counts as over the limit.
+    """
+    draws = convergence.n_chains * convergence.n_draws
+    if draws <= 0:
+        return 0.0 if convergence.n_divergences == 0 else 1.0
+    return convergence.n_divergences / draws
+
+
+def _divergence_text(convergence: ConvergenceSummary) -> str:
+    """``"divergences 12 (0.3% of draws)"``, or just the count without draws."""
+    count = convergence.n_divergences
+    if count == 0 or convergence.n_chains * convergence.n_draws <= 0:
+        return f"divergences {count}"
+    return f"divergences {count} ({_divergence_rate(convergence):.1%} of draws)"
 
 
 def holdout_accuracy_dimension(
@@ -189,7 +209,13 @@ def holdout_accuracy_dimension(
         return TrustDimension(
             name="holdout_accuracy",
             status=TrustStatus.MODERATE,
-            explanation="Holdout accuracy was not evaluated for this run.",
+            explanation=(
+                "Not evaluated: this run had no holdout period, so accuracy on "
+                "weeks the model did not see was not measured. Counted as moderate "
+                "as a precaution, not as a finding. Set a holdout window in the config "
+                "to evaluate it."
+            ),
+            incomplete_check=NOT_EVALUATED,
         )
 
     y_true = np.asarray(actuals, dtype=float)
@@ -204,7 +230,11 @@ def holdout_accuracy_dimension(
         return TrustDimension(
             name="holdout_accuracy",
             status=TrustStatus.MODERATE,
-            explanation="Holdout actuals sum to zero, so WAPE is undefined.",
+            explanation=(
+                "Inconclusive: holdout actuals sum to zero, so WAPE is undefined. "
+                "Counted as moderate as a precaution, not as a finding."
+            ),
+            incomplete_check="inconclusive",
         )
 
     wape = float(np.sum(np.abs(y_true - y_pred)) / denominator)
@@ -249,7 +279,12 @@ def prior_sensitivity_dimension(
         return TrustDimension(
             name="prior_sensitivity",
             status=TrustStatus.MODERATE,
-            explanation="Prior sensitivity was not evaluated for this run.",
+            explanation=(
+                "Not evaluated: this version of Wanamaker does not yet run the "
+                "prior-sensitivity check. Counted as moderate as a precaution, not "
+                "as a finding."
+            ),
+            incomplete_check=NOT_EVALUATED,
         )
 
     shift = (
@@ -379,9 +414,8 @@ def _comparison_fit_reliable(comparison: FitWithoutLiftTests) -> bool:
     convergence = comparison.convergence
     if convergence is None:
         return False
-    draws = convergence.n_chains * convergence.n_draws
     return (
-        convergence.n_divergences <= COMPARISON_MAX_DIVERGENCE_RATE * draws
+        _divergence_rate(convergence) <= COMPARISON_MAX_DIVERGENCE_RATE
         and convergence.max_r_hat is not None
         and convergence.min_ess_bulk is not None
         and convergence.max_r_hat <= CONVERGENCE_RHAT_MODERATE

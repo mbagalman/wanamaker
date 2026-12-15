@@ -159,7 +159,8 @@ class TestHoldoutAccuracyDimension:
         result = holdout_accuracy_dimension(summary, actuals=[100.0, 100.0])
 
         assert result.status == TrustStatus.MODERATE
-        assert "not evaluated" in result.explanation
+        assert result.explanation.startswith("Not evaluated:")
+        assert result.incomplete_check == "not_evaluated"
 
     def test_weak_for_high_wape(self) -> None:
         result = holdout_accuracy_dimension(
@@ -370,3 +371,41 @@ class TestBuildTrustCard:
 
 def _movement_list(cls: MovementClass, count: int) -> list[ParameterMovement]:
     return [_movement(cls) for _ in range(count)]
+
+
+class TestConvergenceDivergenceRate:
+    """Divergences above 2 % of draws make convergence weak (#147).
+
+    ``_convergence`` uses 4 chains x 1,000 draws, so the limit is 80.
+    """
+
+    def test_few_divergences_stay_moderate(self) -> None:
+        result = convergence_dimension(_summary(_convergence(divergences=2)))
+        assert result.status == TrustStatus.MODERATE
+        assert "divergences 2 (0.1% of draws)" in result.explanation
+
+    def test_divergences_at_the_limit_stay_moderate(self) -> None:
+        result = convergence_dimension(_summary(_convergence(divergences=80)))
+        assert result.status == TrustStatus.MODERATE
+
+    def test_divergences_over_the_limit_are_weak(self) -> None:
+        result = convergence_dimension(_summary(_convergence(divergences=81)))
+        assert result.status == TrustStatus.WEAK
+        assert "divergences 81 (2.0% of draws)" in result.explanation
+
+    def test_many_divergences_are_weak_even_with_good_rhat_and_ess(self) -> None:
+        result = convergence_dimension(_summary(_convergence(divergences=500)))
+        assert result.status == TrustStatus.WEAK
+
+    def test_unknown_draw_count_with_divergences_is_weak(self) -> None:
+        convergence = ConvergenceSummary(
+            max_r_hat=1.005, min_ess_bulk=500.0, n_divergences=1, n_chains=0, n_draws=0
+        )
+        result = convergence_dimension(_summary(convergence))
+        assert result.status == TrustStatus.WEAK
+        assert "divergences 1." in result.explanation
+
+    def test_zero_divergences_still_pass(self) -> None:
+        result = convergence_dimension(_summary(_convergence()))
+        assert result.status == TrustStatus.PASS
+        assert "divergences 0." in result.explanation

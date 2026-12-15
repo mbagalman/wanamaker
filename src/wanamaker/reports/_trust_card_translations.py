@@ -133,6 +133,37 @@ _INCOMPLETE_CHECK_CONSEQUENCES: Final[dict[tuple[str, TrustStatus, str], str]] =
         "We could not tell whether the field experiments conflict with your "
         "sales history. A longer model run may settle it."
     ),
+    ("holdout_accuracy", TrustStatus.MODERATE, "not_evaluated"): (
+        "Not checked. No recent weeks were held back to test the model, so how "
+        "well it forecasts weeks it has not seen is unknown. Marked moderate as "
+        "a precaution, not because a problem was found."
+    ),
+    ("holdout_accuracy", TrustStatus.MODERATE, "inconclusive"): (
+        "Could not be scored. The held-back weeks have no sales to compare "
+        "forecasts against. Marked moderate as a precaution, not because a "
+        "problem was found."
+    ),
+    ("prior_sensitivity", TrustStatus.MODERATE, "not_evaluated"): (
+        "Not checked. This run did not test how much the results depend on the "
+        "model's starting assumptions; Wanamaker does not run that check yet. "
+        "Marked moderate as a precaution, not because a problem was found."
+    ),
+}
+
+
+# Decision sentence for a check that did not run ("not_evaluated"), shown in
+# the "what this means for decisions" block so an unrun check is never read
+# as covered. Missing entry falls back to a generic sentence.
+_NOT_EVALUATED_DECISIONS: Final[dict[str, str]] = {
+    "holdout_accuracy": (
+        "Not yet tested on unseen weeks. Ask the analyst to hold back recent "
+        "weeks and refit before relying on the model's forecasts."
+    ),
+    "prior_sensitivity": (
+        "Not yet tested. Until it is, some of the results may reflect starting "
+        "assumptions rather than your data, so budget moves are sized more "
+        "cautiously than a fully checked model would allow."
+    ),
 }
 
 
@@ -215,6 +246,14 @@ def decision_for(dimension: str) -> str:
     return _DECISIONS.get(
         dimension,
         "Read the full report before acting on conclusions that touch this dimension.",
+    )
+
+
+def not_evaluated_decision_for(dimension: str) -> str:
+    """Return the executive-facing decision sentence for a check that did not run."""
+    return _NOT_EVALUATED_DECISIONS.get(
+        dimension,
+        "This check was not run. Treat conclusions that depend on it with caution.",
     )
 
 

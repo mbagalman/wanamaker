@@ -83,15 +83,26 @@ def _autosize_columns(ws: Any) -> None:
 
 
 def _verdict_label(card: TrustCard) -> str:
-    """Worst-dimension verdict, mirroring the showcase pill logic."""
+    """Worst-dimension verdict, mirroring the showcase pill logic.
+
+    Checks that did not run count as moderate, as they do for ramp sizing,
+    but the label names them so they aren't read as evaluated results.
+    """
     if not card.dimensions:
         return "no verdict"
     statuses = {d.status for d in card.dimensions}
     if TrustStatus.WEAK in statuses:
-        return "weak"
-    if TrustStatus.MODERATE in statuses:
-        return "moderate"
-    return "pass"
+        label = "weak"
+    elif TrustStatus.MODERATE in statuses:
+        label = "moderate"
+    else:
+        return "pass"
+    unrun = card.not_evaluated_dimension_names
+    if card.only_unevaluated_caveats:
+        return f"moderate (checks not run: {', '.join(unrun)})"
+    if unrun:
+        return f"{label} (also not run: {', '.join(unrun)})"
+    return label
 
 
 def _write_summary_sheet(
@@ -212,7 +223,7 @@ def _write_channels_sheet(wb: Workbook, summary: PosteriorSummary) -> None:
 def _write_trust_card_sheet(wb: Workbook, trust_card: TrustCard) -> None:
     ws = wb.create_sheet("Trust Card")
 
-    headers = ["Dimension", "Status", "Explanation"]
+    headers = ["Dimension", "Status", "Explanation", "Evaluated"]
     for col, header in enumerate(headers, start=1):
         cell = ws.cell(row=1, column=col, value=header)
         _bold(cell)
@@ -226,6 +237,7 @@ def _write_trust_card_sheet(wb: Workbook, trust_card: TrustCard) -> None:
         ws.cell(row=r, column=1, value=dim.name)
         ws.cell(row=r, column=2, value=dim.status.value)
         ws.cell(row=r, column=3, value=dim.explanation)
+        ws.cell(row=r, column=4, value="no" if dim.not_evaluated else "yes")
 
     _autosize_columns(ws)
 
@@ -353,7 +365,9 @@ def build_excel_workbook(
     - **Summary** — run metadata, headline numbers, Trust Card verdict.
     - **Channels** — one row per channel with contribution + ROI + observed
       spend range + spend-invariant flag, ranked by mean contribution.
-    - **Trust Card** — one row per dimension (name, status, explanation).
+    - **Trust Card** — one row per dimension (name, status, explanation,
+      and whether the check was evaluated; an unrun check reads "no" and its
+      status is a precautionary "moderate").
     - **Parameters** — one row per posterior parameter (mean, SD, HDI,
       R-hat, ESS bulk). Skipped when no parameters are available.
     - **Refresh diff** — one row per parameter movement (only when a
