@@ -698,13 +698,14 @@ class TestPerDrawHelpers:
         from wanamaker.forecast.scenarios import _hdi
 
         low, high = _hdi(
-            # Shortest 80% interval is [0, 3], not an interpolated
-            # equal-tailed interval that would include part of the outlier gap.
-            values=pd.Series([0.0, 1.0, 2.0, 3.0, 100.0]).to_numpy(),
+            # Shortest 80% interval is [0, 8] (floor(0.8 * 10) + 1 = 9 draws,
+            # as ArviZ counts them), not an interpolated equal-tailed interval
+            # that would include part of the outlier gap.
+            values=pd.Series([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 100.0]).to_numpy(),
             mass=0.8,
         )
 
-        assert (low, high) == (0.0, 3.0)
+        assert (low, high) == (0.0, 8.0)
 
 
 class TestNoBannedTerminology:

@@ -1426,6 +1426,8 @@ def _validate_lift_test_spend(model_spec: Any, data: pd.DataFrame, date_column: 
                     UserWarning,
                     stacklevel=2,
                 )
+            else:
+                _warn_if_lift_window_misaligned(data, date_column, window, mask, label)
 
 
 def _period_end(dates: pd.Series) -> pd.Timestamp:
@@ -1451,6 +1453,18 @@ def _lift_window_mask(
     """
     if not date_column or date_column not in data.columns:
         return np.zeros(len(data), dtype=bool)
+    starts, ends = _row_periods(data, date_column)
+    test_start = pd.Timestamp(window.test_start)
+    test_end_exclusive = pd.Timestamp(window.test_end) + pd.Timedelta(days=1)
+    return np.asarray((starts < test_end_exclusive) & (ends > test_start), dtype=bool)
+
+
+def _row_periods(data: pd.DataFrame, date_column: str) -> tuple[pd.Series, pd.Series]:
+    """Each row's period as ``(start, exclusive end)``, in the data's row order.
+
+    A period runs from the row's date until the next row's date; the last row
+    uses the median spacing, or seven days for a single row.
+    """
     starts = pd.to_datetime(data[date_column]).reset_index(drop=True)
     order = np.argsort(starts.to_numpy(), kind="stable")
     sorted_starts = starts.iloc[order].reset_index(drop=True)
@@ -1458,12 +1472,42 @@ def _lift_window_mask(
     cadence = steps.median() if len(steps) else pd.Timedelta(days=7)
     sorted_ends = sorted_starts.shift(-1)
     sorted_ends.iloc[-1] = sorted_starts.iloc[-1] + cadence
+    ends = pd.Series(pd.NaT, index=range(len(starts)), dtype=sorted_ends.dtype)
+    ends.iloc[order] = sorted_ends.to_numpy()
+    return starts, ends
+
+
+# A lift test whose dates miss the row boundaries by more than this many days
+# at either end gets a warning: the model's return is computed over the whole
+# rows, so it covers spend outside the test (#158).
+_LIFT_ALIGNMENT_TOLERANCE_DAYS = 2
+
+
+def _warn_if_lift_window_misaligned(
+    data: pd.DataFrame, date_column: str, window: Any, mask: NDArray[np.bool_], label: str
+) -> None:
+    """Warn when the rows a lift test selects run well past the test's dates."""
+    starts, ends = _row_periods(data, date_column)
+    covered_start = starts[mask].min()
+    covered_end = ends[mask].max()  # exclusive
     test_start = pd.Timestamp(window.test_start)
     test_end_exclusive = pd.Timestamp(window.test_end) + pd.Timedelta(days=1)
-    sorted_mask = (sorted_starts < test_end_exclusive) & (sorted_ends > test_start)
-    mask = np.zeros(len(data), dtype=bool)
-    mask[order] = sorted_mask.to_numpy(dtype=bool)
-    return mask
+    extra_before = (test_start - covered_start).days
+    extra_after = (covered_end - test_end_exclusive).days
+    if max(extra_before, extra_after) <= _LIFT_ALIGNMENT_TOLERANCE_DAYS:
+        return
+    n_rows = int(mask.sum())
+    test_days = (test_end_exclusive - test_start).days
+    covered_days = (covered_end - covered_start).days
+    last_day = (covered_end - pd.Timedelta(days=1)).date()
+    warnings.warn(
+        f"The {label} doesn't line up with the data's periods. It is compared with "
+        f"the model's return on the spend in the {n_rows} row(s) it overlaps, "
+        f"{covered_start.date()} to {last_day} ({covered_days} days for a "
+        f"{test_days}-day test). If you can, enter test dates that match the rows.",
+        UserWarning,
+        stacklevel=3,
+    )
 
 
 def _holdout_mask(

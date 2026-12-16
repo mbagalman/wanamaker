@@ -45,3 +45,23 @@ def test_hill_saturation_invalid_params():
 
     with pytest.raises(ValueError, match="slope must be strictly positive"):
         hill_saturation(spend, 50.0, -1.0)
+
+
+def test_hill_saturation_tiny_ratio_is_zero_without_overflow_warning():
+    # #158: with spend far below ec50 and a steep slope, -log_ratio is huge and
+    # the direct form 1 / (1 + exp(-z)) overflowed (correct result, noisy warning).
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = hill_saturation(np.array([1e-300, 1.0, 1e6]), ec50=1e6, slope=5.0)
+    assert out[0] == 0.0
+    assert out[1] == pytest.approx(1e-30, rel=1e-12)
+    assert out[2] == pytest.approx(0.5)
+
+
+def test_hill_saturation_matches_the_direct_formula():
+    spend = np.array([0.5, 10.0, 250.0, 1e4])
+    ec50, slope = 200.0, 1.7
+    direct = 1.0 / (1.0 + np.exp(-slope * (np.log(spend) - np.log(ec50))))
+    np.testing.assert_allclose(hill_saturation(spend, ec50=ec50, slope=slope), direct, rtol=1e-14)

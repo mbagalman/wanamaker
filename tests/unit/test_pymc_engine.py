@@ -482,6 +482,32 @@ class TestLiftTestWindows:
             warnings.simplefilter("error")
             _validate_lift_test_spend(spec, _weekly_frame([10.0] * 4), "week")
 
+    def test_mid_week_test_warns_that_it_covers_extra_rows(self) -> None:
+        # The #158 example: a 14-day test from Wed 3 Jan covers three Monday
+        # weeks, 1 Jan to 21 Jan, so the comparison spans 21 days.
+        spec = _windowed_spec("2024-01-03", "2024-01-16")
+        with pytest.warns(UserWarning, match="doesn't line up") as record:
+            _validate_lift_test_spend(spec, _weekly_frame([10.0] * 6), "week")
+        message = str(record[0].message)
+        assert "3 row(s)" in message
+        assert "2024-01-01 to 2024-01-21 (21 days for a 14-day test)" in message
+
+    @pytest.mark.parametrize(
+        ("start", "end"),
+        [("2024-01-09", "2024-01-21"), ("2024-01-08", "2024-01-19"), ("2024-01-10", "2024-01-20")],
+    )
+    def test_misalignment_of_two_days_or_less_is_quiet(self, start: str, end: str) -> None:
+        spec = _windowed_spec(start, end)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _validate_lift_test_spend(spec, _weekly_frame([10.0] * 6), "week")
+
+    def test_alignment_follows_row_dates_not_row_order(self) -> None:
+        data = _weekly_frame([10.0] * 6).iloc[[3, 0, 5, 1, 4, 2]].reset_index(drop=True)
+        spec = _windowed_spec("2024-01-03", "2024-01-16")
+        with pytest.warns(UserWarning, match="2024-01-01 to 2024-01-21"):
+            _validate_lift_test_spend(spec, data, "week")
+
 
 class TestSpendInvariantDetection:
     def test_explicit_channel_is_invariant_even_with_high_cv(self) -> None:

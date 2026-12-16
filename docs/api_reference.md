@@ -309,6 +309,8 @@ For `calibration.lift_tests.path` (or legacy `lift_test_csv`), Wanamaker support
 
 **Test dates matter.** Each row is compared with the return the model gives to the spend in the weeks the test ran (the rows whose periods overlap `[test_start, test_end]`), counted within those weeks: the modeled contribution there, minus what it would have been without that spend, divided by that spend. Carryover from spend before the test is left out, because the test didn't cause it. Each row's date is read as the first day of its period.
 
+**Align test dates with your rows where you can.** A test window includes every row it overlaps, in full. With weekly rows dated Mondays, a 14-day test from Wednesday 3 January to Tuesday 16 January covers three weeks of spend (the weeks of 1, 8 and 15 January), 21 days in all, and the model's return is computed over all of it. When a test's dates and the row boundaries differ by more than two days at either end, `fit` warns and names the rows used. If you can, enter dates that match the rows, or read the warning as a sign that the comparison covers more spend than the test did.
+
 **Enter the return measured between `test_start` and `test_end`.** If your readout also counts sales after the test ended (a cooldown or post-test period), don't use that number: compared with the in-test effect it is too high, and it would push the channel's ROI up. For a channel with long carryover, the in-test return is normally well below the channel's full ROI; a 4-week test on a channel with a 6-week half-life sees only about a quarter of it. The model accounts for that, so don't scale the number up yourself.
 
 This is an average return on the channel's spend during the test, not the marginal return of the test's extra spend. When the channel is saturating, the marginal return is lower. A test that doesn't overlap the input data, or that covers weeks with zero spend for its channel, stops the fit with an error; a test that only partly overlaps is used over the overlap, with a warning. The Trust Card's lift-test check makes the same comparison.
@@ -361,8 +363,8 @@ scenario_generation:
 | `max_total_moved_budget` | float in `[0, 1]` | `0.20` | Maximum shifted budget as a share of baseline total spend. |
 | `locked_channels` | list of channel names | `[]` | Channels that generated candidates must leave unchanged. |
 | `excluded_channels` | list of channel names | `[]` | Channels excluded from generated reallocations. |
-| `min_spend` | map of channel name to spend | `{}` | Per-channel lower bounds for generated candidates. |
-| `max_spend` | map of channel name to spend | `{}` | Per-channel upper bounds for generated candidates. |
+| `min_spend` | map of channel name to spend | `{}` | Per-channel lower bounds for generated candidates. Like `max_spend`, it only tightens the `max_channel_change` limit. |
+| `max_spend` | map of channel name to spend | `{}` | Per-channel upper bounds for generated candidates. Bounds only tighten: a channel's spend also stays within `max_channel_change` of its baseline, so a `max_spend` above `baseline × (1 + max_channel_change)` has no effect. The plan-suggestion report lists the limits each channel actually got. |
 | `require_historical_support` | boolean | `true` | Whether generated candidates must stay inside historically observed spend ranges. |
 
 Resolved constraints are immutable and should be written into generated reports under

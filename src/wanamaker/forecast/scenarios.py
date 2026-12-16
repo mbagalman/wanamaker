@@ -35,6 +35,7 @@ from wanamaker.forecast.posterior_predictive import (
     forecast,
     load_plan,
 )
+from wanamaker.intervals import hdi_interval
 
 # Material loss threshold for the downside-probability metric:
 # probability that the plan underperforms baseline by more than this
@@ -471,20 +472,16 @@ def _validate_draws(
 
 
 def _hdi(values: np.ndarray, mass: float = 0.95) -> tuple[float, float]:
-    """Return shortest interval containing ``mass`` of the sample draws."""
+    """Return the highest density interval of the draws (``(0, 0)`` if there are none).
+
+    Delegates to ``wanamaker.intervals.hdi_interval``, the ArviZ-matching
+    helper shared with the refresh diff (#158).
+    """
     if values.size == 0:
+        if not 0 < mass <= 1:
+            raise ValueError(f"mass must be in (0, 1]; got {mass!r}")
         return 0.0, 0.0
-    if not 0 < mass <= 1:
-        raise ValueError(f"mass must be in (0, 1]; got {mass!r}")
-    sorted_values = np.sort(np.asarray(values, dtype=float).reshape(-1))
-    interval_size = max(1, int(np.ceil(mass * sorted_values.size)))
-    if interval_size >= sorted_values.size:
-        return float(sorted_values[0]), float(sorted_values[-1])
-    lows = sorted_values[: sorted_values.size - interval_size + 1]
-    highs = sorted_values[interval_size - 1 :]
-    widths = highs - lows
-    best = int(np.argmin(widths))
-    return float(lows[best]), float(highs[best])
+    return hdi_interval(values, mass)
 
 
 def _interpretation_sentence(

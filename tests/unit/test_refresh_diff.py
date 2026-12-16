@@ -496,3 +496,20 @@ def test_hdi_interval_matches_arviz() -> None:
     low, high = hdi_interval(samples, 0.95)
     expected = az.hdi(samples, hdi_prob=0.95)
     assert (low, high) == pytest.approx((float(expected[0]), float(expected[1])))
+
+
+def test_scenario_and_refresh_intervals_use_the_same_helper() -> None:
+    # #158: one HDI helper for every report, matching ArviZ's draw count.
+    from wanamaker.forecast.scenarios import _hdi
+    from wanamaker.intervals import hdi_interval as shared
+
+    assert hdi_interval is shared
+    rng = np.random.default_rng(11)
+    samples = rng.lognormal(0.0, 1.0, size=257)
+    assert _hdi(samples, 0.9) == shared(samples, 0.9)
+
+
+@pytest.mark.parametrize("mass", [0.0, 1.5])
+def test_hdi_interval_rejects_bad_mass(mass: float) -> None:
+    with pytest.raises(ValueError, match="mass must be in"):
+        hdi_interval(np.arange(10.0), mass)

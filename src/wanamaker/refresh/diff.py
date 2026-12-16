@@ -33,6 +33,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import NDArray
 
+from wanamaker.intervals import hdi_interval
+
 if TYPE_CHECKING:
     from wanamaker.engine.summary import PosteriorSummary
     from wanamaker.refresh.classify import MovementClass
@@ -103,28 +105,8 @@ class RefreshDiff:
     period labels were recorded)."""
 
 
-def hdi_interval(samples: NDArray[np.float64], mass: float = INTERVAL_MASS) -> tuple[float, float]:
-    """Narrowest interval holding ``mass`` of ``samples`` (highest density interval).
-
-    Same algorithm as ArviZ's ``hdi`` for 1-D samples: sort, then take the
-    shortest window spanning ``floor(mass * n)`` steps (Hyndman 1996,
-    "Computing and graphing highest density regions").
-    """
-    ordered = np.sort(np.asarray(samples, dtype=np.float64).reshape(-1))
-    n = ordered.size
-    if n == 0:
-        raise ValueError("hdi_interval needs at least one sample")
-    width = int(np.floor(mass * n))
-    n_windows = n - width
-    if width == 0 or n_windows <= 0:
-        return float(ordered[0]), float(ordered[-1])
-    spans = ordered[width:] - ordered[:n_windows]
-    start = int(np.argmin(spans))
-    return float(ordered[start]), float(ordered[start + width])
-
-
 def _interval(channel: str, draws: NDArray[np.float64]) -> ContributionInterval:
-    low, high = hdi_interval(draws)
+    low, high = hdi_interval(draws, INTERVAL_MASS)
     return ContributionInterval(
         channel=channel, mean=float(np.mean(draws)), hdi_low=low, hdi_high=high
     )
