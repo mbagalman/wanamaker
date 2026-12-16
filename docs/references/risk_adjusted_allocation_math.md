@@ -194,7 +194,36 @@ Scaling Kelly down ("fractional Kelly") trades long-run growth rate for lower dr
 
 **Reference:** MacLean, Ziemba & Blazenko (1992); see § 7.
 
-### 4.5 Naming Discipline (Product Language)
+### 4.5 What the Sizing Cap Does in Practice
+
+The formula in §§ 4.2–4.4 reads as if the cap responds to posterior uncertainty. In practice it rarely does ([#149](https://github.com/mbagalman/wanamaker/issues/149)).
+
+The return `r_s` is measured against total outcome, which includes the baseline sales no reallocation touches. A typical move changes total outcome by 0.1–2 %, so `var(r_s)` is of order `1e-4`. Worked example: a move with mean `+1 %` and sd `2 %` gives `kelly_raw = 0.01 / 0.0004 = 25`, clamped to `1`.
+
+More generally, suppose the full move's draws are approximately normal and the *full* move would pass the default `P(improve) >= 0.75` gate (§ 3). Then `mean / sd >= 0.674`, so
+
+```text
+kelly_raw = (mean / sd) / sd >= 0.674 / sd
+```
+
+which is below `1` only when the sd of the return exceeds about 67 % of total outcome. No realistic reallocation does that, so in this case `kelly_clamped = 1` and the sizing cap equals the Trust Card multiplier.
+
+Two qualifications:
+
+- The bound depends on the normal approximation.
+- It covers the full move only. The Kelly term is computed from the full move (`f = 1`), while the probability gates are evaluated separately at each ramp step. A smaller step can pass `P(improve) >= 0.75` while the full move does not, for example when saturation makes the last part of the move less certain. Then the argument above does not apply, and the raw value can fall below `1`.
+
+So the Trust Card multipliers — **50 % / 25 % / 10 %** of the move for clean / moderate / weak — are maximum sizing limits. They are normally the binding value, and the calculated cap can be lower. It is `0` when the full move's expected change is not positive.
+
+Consequences, all deliberate for the first release:
+
+- The sizing cap never exceeds the Trust Card ramp cap (§ 5): 0.25 ≤ 0.50 under a moderate card, so the ramp cap does not bind there.
+- Under a clean card the sizing cap is at most 50 %, so the 75 % and 100 % ladder steps cannot pass unless `RiskTolerance.kelly_multiplier_override` is set (Python API only). `proceed` at 100 % is therefore unreachable from the CLI.
+- Posterior uncertainty affects the verdict mainly through the `p_positive`, `p_material_loss` and `cvar_5` gates. It lowers the sizing cap when the bound above does not hold for the full move, which is uncommon but possible.
+
+The rule is kept as is for the first release because it is the conservative behaviour the reports and guides describe. Reports describe it as a sizing cap whose maximum is set by the Trust Card. A rule that responds to the posterior, such as returns measured against the budget moved instead of total outcome, is a post-release change.
+
+### 4.6 Naming Discipline (Product Language)
 
 The term "Kelly" does not appear in user-facing reports. The design note ("Kelly-Inspired Sizing") explains why: invoking gambling math invites either false precision or rejection-by-association. Internally, the gate is `fractional_kelly`; in reports it surfaces as a "sizing cap" justified by the risk metrics above.
 
@@ -212,7 +241,7 @@ Independent of Kelly, the Trust Card directly caps the ramp:
 
 A candidate `f > ramp_cap` fails the `trust_card` gate. This gate operates on top of the Kelly cap, so the *binding* cap on any given run is `min(fractional_kelly, ramp_cap)`.
 
-The two caps overlap deliberately. Kelly characterises uncertainty *of the increment*; the Trust Card characterises uncertainty *of the underlying model*. Both can fail a candidate; both belong in the gate set.
+The two caps were meant to cover different things: Kelly the uncertainty *of the increment*, the Trust Card the uncertainty *of the underlying model*. As § 4.5 shows, the Kelly cap is at most the Trust Card multiplier, which is at or below the ramp cap at every level (0.50 ≤ 1.00, 0.25 ≤ 0.50, 0.10 = 0.10). So the ramp cap never binds alone; it is kept as a backstop for callers who raise the multiplier with `kelly_multiplier_override`.
 
 ---
 
@@ -271,7 +300,7 @@ For Wanamaker v1:
 
 1. The ladder is `{0.10, 0.25, 0.50, 0.75, 1.0}`. `f = 0` is the implicit do-nothing fallback.
 2. All risk metrics are computed paired-by-draw against the baseline outcome trajectory.
-3. The fractional Kelly is the continuous-time approximation (`mean(r) / var(r)`), clamped to `[0, 1]`, then scaled by a Trust-Card-derived multiplier (`0.5 / 0.25 / 0.10` for clean / moderate / weak).
+3. The fractional Kelly is the continuous-time approximation (`mean(r) / var(r)`), clamped to `[0, 1]`, then scaled by a Trust-Card-derived multiplier (`0.5 / 0.25 / 0.10` for clean / moderate / weak). Because `r` is measured against total outcome, the clamp normally binds, so the multiplier is a maximum that is normally the binding value; the calculated cap can be lower (§ 4.5).
 4. CVaR_5 is signed and gated against a negative tolerance (`-cvar_relative_tolerance * loss_threshold`).
 5. Spend-invariant channel reallocation is an up-front block; it never produces a positive `recommended_fraction`.
 6. The decision rule distinguishes evidence-quality failures from value/downside failures: the former route to `stage` or `test_first`, the latter to `proceed` (at the largest passing fraction) or `do_not_recommend`.

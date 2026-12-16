@@ -288,7 +288,7 @@ verdict is one of four discrete categories:
 | Status | Read it as |
 |---|---|
 | `proceed` | The model supports the recommended fraction. Higher fractions either fail because the model genuinely doesn't believe in larger moves, or you're already at 100%. Act with normal caution. |
-| `stage` | The recommended fraction passes, but higher fractions fail on **evidence-quality** grounds — extrapolation, weak Trust Card, or Kelly sizing. Adopt the recommended fraction and refresh after new data; the cap may lift on the next run. |
+| `stage` | The recommended fraction passes, but higher fractions fail on **evidence-quality** grounds — extrapolation, weak Trust Card, or the sizing cap. Adopt the recommended fraction and refresh after new data; the cap may lift on the next run. |
 | `test_first` | No positive fraction passes, **and** the binding failures are evidence-quality. The next useful action is a controlled experiment or a refresh, not a smaller move. |
 | `do_not_recommend` | No positive fraction passes, and the failures are about expected value or downside risk. The model does not currently support this reallocation in any form. |
 
@@ -297,11 +297,10 @@ A few practical notes:
 - **Every CLI run is currently sized at the Trust Card's moderate level.**
   The Trust Card's prior-sensitivity check is not yet run by any command,
   so that dimension always reads "not evaluated". It counts as moderate as a
-  precaution, which means `recommend-ramp` uses the moderate fractional-Kelly
-  multiplier (0.25 instead of 0.5) and the moderate Trust Card cap (50 %
-  instead of 100 %). In practice the multiplier binds first: the sizing cap
-  is at most 25 %, so no step above 25 % can pass, however clean the other
-  checks are. Setting a `holdout` window evaluates holdout accuracy but does
+  precaution, which means `recommend-ramp` uses the moderate sizing cap
+  (25 % of the move instead of 50 %) and the moderate Trust Card cap (50 %
+  instead of 100 %). The sizing cap binds first, so no step above 25 % can
+  pass, however clean the other checks are. Setting a `holdout` window evaluates holdout accuracy but does
   not lift this limit. (From Python, `RiskTolerance.kelly_multiplier_override`
   replaces the multiplier; the 50 % Trust Card cap still applies.) Read a `stage` verdict at 25 % with this in mind: the
   limit is a precaution about a check that has not run, not a finding about
@@ -311,10 +310,17 @@ A few practical notes:
   ([#148](https://github.com/mbagalman/wanamaker/issues/148)).
 - The verdict is gated on probability of improvement, probability of
   material loss, lower-tail (CVaR) risk, extrapolation severity, the Trust
-  Card, a fractional-Kelly sizing cap, and an up-front block on
+  Card, a sizing cap, and an up-front block on
   reallocations involving spend-invariant channels (FR-3.2). The math lives
   in [`docs/internal/risk_adjusted_allocation.md`](../internal/risk_adjusted_allocation.md).
-- v1 caps the Kelly multiplier at 0.5 even with a clean Trust Card, so
+- The sizing cap has a maximum set by the Trust Card: 50 % of the move for
+  a clean card, 25 % for moderate (or not evaluated), 10 % for weak. That
+  maximum is normally the binding value. The cap can be lower when the
+  forecast for the full move is very uncertain, but uncertainty in the
+  forecast mainly shows up in the probability and tail-risk gates
+  ([#149](https://github.com/mbagalman/wanamaker/issues/149); the math is in
+  [the reference](../references/risk_adjusted_allocation_math.md)).
+- v1 limits the sizing cap to 50 % even with a clean Trust Card, so
   `proceed` at `f = 100%` is uncommon and `stage` at `f = 50%` is the
   normal "everything looks good" outcome once every Trust Card check runs
   (until prior sensitivity is evaluated, see the first note: 25 %). That is intentional: the v1
