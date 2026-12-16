@@ -46,6 +46,7 @@ from wanamaker.reports.trust_card_one_pager import (
 )
 from wanamaker.trust_card.card import NOT_EVALUATED, TrustCard, TrustDimension, TrustStatus
 from wanamaker.trust_card.compute import (
+    build_trust_card,
     holdout_accuracy_dimension,
     prior_sensitivity_dimension,
 )
@@ -149,6 +150,28 @@ class TestComputeMarksUnrunChecks:
         assert dim.incomplete_check == "inconclusive"
         assert not dim.not_evaluated
         assert dim.explanation.startswith("Inconclusive:")
+
+    def test_holdout_forecast_without_actuals_says_why(self) -> None:
+        # #161: the run did hold weeks back; only the actuals were unreadable.
+        summary = PosteriorSummary(
+            holdout_predictive=PredictiveSummary(
+                periods=["a"], mean=[100.0], hdi_low=[90.0], hdi_high=[110.0]
+            )
+        )
+        dim = holdout_accuracy_dimension(summary, actuals=None)
+        assert dim.not_evaluated
+        assert "could not be read from the input data" in dim.explanation
+        assert "no holdout period" not in dim.explanation
+
+    def test_refreshed_run_without_a_diff_keeps_refresh_stability(self) -> None:
+        card = build_trust_card(_summary(), refreshed_from="prev_run")
+        dim = next(d for d in card.dimensions if d.name == "refresh_stability")
+        assert dim.status == TrustStatus.MODERATE
+        assert dim.not_evaluated
+        assert "refresh_stability" in card.not_evaluated_dimension_names
+        # A run that is not a refresh still omits the dimension.
+        names = [d.name for d in build_trust_card(_summary()).dimensions]
+        assert "refresh_stability" not in names
 
     def test_evaluated_results_carry_no_marker(self) -> None:
         assert prior_sensitivity_dimension(0.30).incomplete_check is None

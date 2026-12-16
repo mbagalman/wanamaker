@@ -266,3 +266,225 @@ def test_suggest_plan_works_through_a_loaded_run(
     assert cli.exit_code == 0, cli.output
     saved = pd.read_csv(artifact_dir / "runs" / RUN_ID / "suggested_plans" / "suggested_plan.csv")
     assert saved["search"].sum() == pytest.approx(suggested.spend_by_channel["search"])
+
+
+# ---------------------------------------------------------------------------
+# Trust Card and ramp from Python (#161)
+# ---------------------------------------------------------------------------
+
+
+def _ramp_plans(tmp_path: Path) -> tuple[Path, Path]:
+    baseline = _write_plan_csv(tmp_path, "baseline.csv", search=[12.0, 12.0], tv=[55.0, 55.0])
+    target = _write_plan_csv(tmp_path, "target.csv", search=[14.0, 14.0], tv=[58.0, 58.0])
+    return baseline, target
+
+
+def test_trust_card_is_the_card_the_cli_builds(tmp_path: Path, stub_engine) -> None:  # noqa: F811
+    from wanamaker.cli import _build_run_trust_card
+
+    artifact_dir, _ = _run(tmp_path)
+    run = load_run(RUN_ID, artifact_dir)
+
+    card = run.trust_card()
+    cli_card, _ = _build_run_trust_card(run.paths, run.summary, run.config)
+
+    assert card == cli_card
+    # Checks that did not run stay marked, never dropped or upgraded.
+    assert "prior_sensitivity" in card.not_evaluated_dimension_names
+    assert "holdout_accuracy" in card.not_evaluated_dimension_names
+
+
+def test_recommend_ramp_matches_the_cli(tmp_path: Path, stub_engine) -> None:  # noqa: F811
+    from wanamaker.cli import app
+    from wanamaker.reports import build_ramp_recommendation_context, render_ramp_recommendation
+
+    artifact_dir, _ = _run(tmp_path)
+    baseline, target = _ramp_plans(tmp_path)
+    report = tmp_path / "ramp.md"
+
+    rec = load_run(RUN_ID, artifact_dir).recommend_ramp(baseline, target)
+    cli = CliRunner().invoke(
+        app,
+        [
+            "recommend-ramp",
+            "--run-id",
+            RUN_ID,
+            "--baseline",
+            str(baseline),
+            "--target",
+            str(target),
+            "--artifact-dir",
+            str(artifact_dir),
+            "--output",
+            str(report),
+        ],
+    )
+
+    assert cli.exit_code == 0, cli.output
+    assert f"Verdict: {rec.status}" in cli.output
+    assert f"Recommended ramp: {rec.recommended_fraction:.0%}" in cli.output
+    for candidate in rec.candidates:
+        assert f"{candidate.expected_increment:>14,.0f}" in cli.output
+    # Same candidates, gates and extrapolation warnings: the CLI's saved report
+    # renders identically from the Python result.
+    context = build_ramp_recommendation_context(
+        rec, run_id=RUN_ID, baseline_path=baseline, target_path=target
+    )
+    assert render_ramp_recommendation(context) == report.read_text(encoding="utf-8")
+    # Both calls used the run's seed.
+    assert set(stub_engine["predictive_calls"]) == {7}
+
+
+def test_the_trust_card_limits_the_ramp(tmp_path: Path, stub_engine) -> None:  # noqa: F811
+    # The stub run's posterior favours the target in every draw, so only the
+    # Trust Card holds it back. Four weeks of nearly flat spend make
+    # saturation identifiability weak, so the move is capped at 10 %.
+    artifact_dir, _ = _run(tmp_path)
+    baseline, target = _ramp_plans(tmp_path)
+    run = load_run(RUN_ID, artifact_dir)
+
+    rec = run.recommend_ramp(baseline, target)
+
+    weak = [d.name for d in run.trust_card().dimensions if d.status.value == "weak"]
+    assert weak == ["saturation_identifiability"]
+    assert rec.recommended_fraction == pytest.approx(0.10)
+    assert rec.status == "stage"
+    above = [c for c in rec.candidates if c.fraction > 0.10]
+    assert above and all("trust_card" in c.failed_gates for c in above)
+    assert all(c.probability_positive == 1.0 for c in rec.candidates)
+
+
+def test_trust_card_refuses_a_changed_input_file(tmp_path: Path, stub_engine) -> None:  # noqa: F811
+    artifact_dir, csv = _run(tmp_path)
+    run = load_run(RUN_ID, artifact_dir)
+    csv.write_text(csv.read_text() + "2024-01-29,130,16,61\n")
+
+    with pytest.raises(SavedRunError, match="has changed since run"):
+        run.trust_card()
+    baseline, target = _ramp_plans(tmp_path)
+    with pytest.raises(SavedRunError, match="has changed since run"):
+        run.recommend_ramp(baseline, target)
+
+
+def test_refreshed_run_without_its_diff_keeps_refresh_stability_unevaluated(
+    tmp_path: Path,
+    stub_engine,  # noqa: F811
+) -> None:
+    import json
+
+    artifact_dir, _ = _run(tmp_path)
+    manifest = artifact_dir / "runs" / RUN_ID / "manifest.json"
+    from wanamaker.artifacts import MANIFEST_SCHEMA_VERSION
+
+    manifest.write_text(
+        json.dumps(
+            {
+                "schema_version": MANIFEST_SCHEMA_VERSION,
+                "anchoring": {"previous_run_id": "prev_run", "weight": 0.3},
+            }
+        )
+    )
+
+    card = load_run(RUN_ID, artifact_dir).trust_card()
+
+    refresh = next(d for d in card.dimensions if d.name == "refresh_stability")
+    assert refresh.not_evaluated
+    assert "refreshed from run prev_run" in refresh.explanation
+    assert "refresh_diff.json" in refresh.explanation
+
+
+def test_unreadable_manifest_is_reported_not_ignored(
+    tmp_path: Path,
+    stub_engine,  # noqa: F811
+) -> None:
+    # The manifest records skip_validation; ignoring it would hide that flag.
+    artifact_dir, _ = _run(tmp_path)
+    (artifact_dir / "runs" / RUN_ID / "manifest.json").write_text('{"skip_validation": true}')
+
+    with pytest.raises(SavedRunError, match="manifest .* can't be read"):
+        load_run(RUN_ID, artifact_dir).trust_card()
+
+
+def test_unreadable_refresh_diff_is_reported(tmp_path: Path, stub_engine) -> None:  # noqa: F811
+    artifact_dir, _ = _run(tmp_path)
+    (artifact_dir / "runs" / RUN_ID / "refresh_diff.json").write_text("{not json")
+
+    with pytest.raises(SavedRunError, match="refresh diff .* can't be read"):
+        load_run(RUN_ID, artifact_dir).trust_card()
+
+
+_NEW_PROCESS_SCRIPT = """
+import sys
+from pathlib import Path
+
+from wanamaker.engine.base import Posterior
+from wanamaker.engine.summary import PredictiveSummary
+import wanamaker.engine.pymc as pymc_engine
+
+
+def _load_posterior(self, run_dir, model_spec, data):
+    return Posterior(raw=object())
+
+
+def _posterior_predictive(self, posterior, new_data, seed):
+    mean = new_data["search"].astype(float) * 2.0 + new_data["tv"].astype(float) * 0.5
+    return PredictiveSummary(
+        periods=new_data["period"].astype(str).tolist(),
+        mean=mean.tolist(),
+        hdi_low=(mean * 0.8).tolist(),
+        hdi_high=(mean * 1.2).tolist(),
+        draws=[(mean * f).tolist() for f in (0.8, 1.0, 1.2)],
+    )
+
+
+pymc_engine.PyMCEngine.load_posterior = _load_posterior
+pymc_engine.PyMCEngine.posterior_predictive = _posterior_predictive
+
+import wanamaker
+
+artifact_dir, data_csv, baseline, target = sys.argv[1:5]
+run = wanamaker.load_run("{run_id}", artifact_dir, data_csv=data_csv)
+rec = run.recommend_ramp(baseline, target)
+card = run.trust_card()
+print(rec.status, rec.recommended_fraction, ",".join(card.not_evaluated_dimension_names))
+"""
+
+
+def test_relocated_run_loads_in_a_new_process(tmp_path: Path) -> None:
+    """Copy the run and its data elsewhere, then load it from a fresh interpreter."""
+    import shutil
+    import subprocess
+    import sys
+
+    original = tmp_path / "original"
+    original.mkdir()
+    artifact_dir, csv = _run(original)
+    moved = tmp_path / "moved"
+    shutil.copytree(artifact_dir, moved / ".wanamaker")
+    moved_csv = moved / "data.csv"
+    shutil.copy2(csv, moved_csv)
+    shutil.rmtree(original)  # the config's paths no longer resolve
+    baseline, target = _ramp_plans(moved)
+    script = moved / "load.py"
+    script.write_text(_NEW_PROCESS_SCRIPT.replace("{run_id}", RUN_ID))
+
+    src = Path(__file__).resolve().parents[2] / "src"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            str(moved / ".wanamaker"),
+            str(moved_csv),
+            str(baseline),
+            str(target),
+        ],
+        capture_output=True,
+        text=True,
+        env={**__import__("os").environ, "PYTHONPATH": str(src)},
+        timeout=300,
+    )
+
+    assert result.returncode == 0, result.stderr
+    status, fraction, unevaluated = result.stdout.strip().splitlines()[-1].split(" ")
+    assert (status, float(fraction)) == ("stage", 0.10)
+    assert "prior_sensitivity" in unevaluated.split(",")

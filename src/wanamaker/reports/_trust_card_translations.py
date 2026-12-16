@@ -134,9 +134,14 @@ _INCOMPLETE_CHECK_CONSEQUENCES: Final[dict[tuple[str, TrustStatus, str], str]] =
         "sales history. A longer model run may settle it."
     ),
     ("holdout_accuracy", TrustStatus.MODERATE, "not_evaluated"): (
-        "Not checked. No recent weeks were held back to test the model, so how "
-        "well it forecasts weeks it has not seen is unknown. Marked moderate as "
-        "a precaution, not because a problem was found."
+        "Not checked. The model's forecasts were not scored against weeks it "
+        "had not seen, so how well it forecasts them is unknown. Marked moderate "
+        "as a precaution, not because a problem was found."
+    ),
+    ("refresh_stability", TrustStatus.MODERATE, "not_evaluated"): (
+        "Not checked. This run updates an earlier one, but the record of how "
+        "its estimates moved is missing, so that change was not reviewed. "
+        "Marked moderate as a precaution, not because a problem was found."
     ),
     ("holdout_accuracy", TrustStatus.MODERATE, "inconclusive"): (
         "Could not be scored. The held-back weeks have no sales to compare "
@@ -163,6 +168,10 @@ _NOT_EVALUATED_DECISIONS: Final[dict[str, str]] = {
         "Not yet tested. Until it is, some of the results may reflect starting "
         "assumptions rather than your data, so budget moves are sized more "
         "cautiously than a fully checked model would allow."
+    ),
+    "refresh_stability": (
+        "Not reviewed. Ask the analyst to restore the refresh record, or rerun "
+        "the refresh, before comparing these results with the previous run's."
     ),
 }
 

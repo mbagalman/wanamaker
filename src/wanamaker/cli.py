@@ -439,9 +439,7 @@ def report(
         refresh_diff = deserialize_refresh_diff(paths.refresh_diff.read_text())
 
     cfg = load_config(paths.config)
-    trust_card, spend_by_channel = _build_run_trust_card(
-        paths, summary, cfg, refresh_diff=refresh_diff
-    )
+    trust_card, spend_by_channel = _build_run_trust_card(paths, summary, cfg)
 
     # Anchor in the same Markdown file rather than a separate trust_card.md;
     # report.md is meant to be self-contained per the issue acceptance.
@@ -546,9 +544,7 @@ def showcase(
         refresh_diff = deserialize_refresh_diff(paths.refresh_diff.read_text())
 
     cfg = load_config(paths.config)
-    trust_card, spend_by_channel = _build_run_trust_card(
-        paths, summary, cfg, refresh_diff=refresh_diff
-    )
+    trust_card, spend_by_channel = _build_run_trust_card(paths, summary, cfg)
 
     # Manifest gives us the engine label and fingerprint. The showcase
     # falls back gracefully when manifest is absent (e.g. older runs).
@@ -643,7 +639,6 @@ def trust_card(
 
     from wanamaker import __version__
     from wanamaker.artifacts import (
-        deserialize_refresh_diff,
         deserialize_summary,
         load_manifest,
         run_paths,
@@ -677,12 +672,8 @@ def trust_card(
 
     summary = deserialize_summary(paths.summary.read_text())
 
-    refresh_diff = None
-    if paths.refresh_diff.exists():
-        refresh_diff = deserialize_refresh_diff(paths.refresh_diff.read_text())
-
     cfg = load_config(paths.config)
-    card, _ = _build_run_trust_card(paths, summary, cfg, refresh_diff=refresh_diff)
+    card, _ = _build_run_trust_card(paths, summary, cfg)
 
     run_fingerprint = ""
     if paths.manifest.exists():
@@ -803,7 +794,7 @@ def export(
         refresh_diff = deserialize_refresh_diff(paths.refresh_diff.read_text())
 
     cfg = load_config(paths.config)
-    card, _ = _build_run_trust_card(paths, summary, cfg, refresh_diff=refresh_diff)
+    card, _ = _build_run_trust_card(paths, summary, cfg)
 
     runtime_mode = cfg.run.runtime_mode
     run_fingerprint = ""
@@ -1535,7 +1526,6 @@ def recommend_ramp(
     ),
 ) -> None:
     """Recommend a risk-adjusted ramp from a baseline plan to a target plan."""
-    from wanamaker.artifacts import deserialize_refresh_diff
     from wanamaker.config import load_config
     from wanamaker.forecast.ramp import recommend_ramp as run_recommend_ramp
     from wanamaker.reports import (
@@ -1546,14 +1536,8 @@ def recommend_ramp(
     plan_engine, _, summary, paths, run_seed = _load_run_for_forecast(artifact_dir, run_id)
     seed_used = seed if seed is not None else run_seed
 
-    refresh_diff = None
-    if paths.refresh_diff.exists():
-        refresh_diff = deserialize_refresh_diff(paths.refresh_diff.read_text())
-
     cfg = load_config(paths.config)
-    trust_card, spend_by_channel = _build_run_trust_card(
-        paths, summary, cfg, refresh_diff=refresh_diff
-    )
+    trust_card, spend_by_channel = _build_run_trust_card(paths, summary, cfg)
 
     typer.echo(
         f"Recommending ramp from {baseline} to {target} with run {run_id} (seed={seed_used})..."
@@ -2926,22 +2910,10 @@ def _echo_second_fit(model_spec: Any) -> None:
 
 
 def _load_lift_priors_if_any(cfg: Any) -> Any:
-    """Return lift-test priors keyed by channel if the config supplies them.
+    """Lift-test priors keyed by channel if the config supplies them (see ``saved_run``)."""
+    from wanamaker.saved_run import lift_priors_if_any
 
-    Used by the report command so the Trust Card's lift-test-consistency
-    dimension can be evaluated when calibration data is part of the run.
-    Returns ``None`` when no lift-test CSV is configured, which omits the
-    dimension cleanly.
-    """
-    from wanamaker.model.builder import build_model_spec
-
-    calibration = getattr(cfg, "calibration", None)
-    lift_tests = getattr(calibration, "lift_tests", None)
-    legacy_path = getattr(cfg.data, "lift_test_csv", None)
-    if lift_tests is None and legacy_path is None:
-        return None
-    spec = build_model_spec(cfg)
-    return spec.lift_test_priors or None
+    return lift_priors_if_any(cfg)
 
 
 def _safe_advisor_recommendations(
@@ -2985,102 +2957,28 @@ def _training_data_diagnostics(
     cfg: Any,
     summary: Any | None,
 ) -> tuple[dict[str, float] | None, dict[str, float] | None, list[float] | None]:
-    """Compute spend totals, spend CVs, and aligned holdout actuals from training CSV.
+    """Spend totals, spend CVs and holdout actuals (see ``saved_run``)."""
+    from wanamaker.saved_run import training_data_diagnostics
 
-    Returns ``(spend_by_channel, spend_cv_by_channel, holdout_actuals)``. Any
-    entry falls back to ``None`` when the required columns or periods are not
-    available so synthetic/stubbed test fixtures stay resilient.
-    """
-    from wanamaker.data.io import load_input_csv
-
-    csv_path = getattr(cfg.data, "csv_path", None)
-    if csv_path is None or not Path(csv_path).exists():
-        return None, None, None
-
-    data = load_input_csv(cfg.data)
-    spend_columns = list(cfg.data.spend_columns or [])
-    spend_by_channel: dict[str, float] | None = None
-    spend_cv_by_channel: dict[str, float] | None = None
-    if spend_columns and all(col in data.columns for col in spend_columns):
-        spend_by_channel = {col: float(data[col].sum()) for col in spend_columns}
-        cvs: dict[str, float] = {}
-        for col in spend_columns:
-            series = data[col].dropna().astype(float)
-            if series.empty:
-                cvs[col] = 0.0
-            else:
-                mean_abs = abs(float(series.mean()))
-                std = float(series.std(ddof=0))
-                cvs[col] = 0.0 if mean_abs == 0.0 else std / mean_abs
-        spend_cv_by_channel = cvs
-
-    holdout_actuals: list[float] | None = None
-    predictive = getattr(summary, "holdout_predictive", None)
-    if (
-        predictive is not None
-        and predictive.periods
-        and cfg.data.date_column in data.columns
-        and cfg.data.target_column in data.columns
-    ):
-        # Match predictive period strings against training CSV dates.
-        date_keys = data[cfg.data.date_column].astype(str)
-        target_by_date: dict[str, float] = {}
-        for key, val in zip(date_keys, data[cfg.data.target_column].astype(float), strict=True):
-            target_by_date[key] = float(val)
-        pred_keys = [str(p) for p in predictive.periods]
-        if all(key in target_by_date for key in pred_keys):
-            holdout_actuals = [target_by_date[key] for key in pred_keys]
-
-    return spend_by_channel, spend_cv_by_channel, holdout_actuals
-
-
-def _manifest_skip_validation(paths: Any) -> bool:
-    """Return ``True`` if ``manifest.json`` records ``skip_validation: true``."""
-    from wanamaker.artifacts import load_manifest
-
-    if not paths.manifest.exists():
-        return False
-    try:
-        manifest = load_manifest(paths.manifest.read_text())
-    except ValueError:
-        return False
-    return bool(manifest.get("skip_validation", False))
+    return training_data_diagnostics(cfg, summary)
 
 
 def _build_run_trust_card(
     paths: Any,
     summary: Any,
     cfg: Any,
-    *,
-    refresh_diff: Any | None = None,
 ) -> tuple[Any, dict[str, float] | None]:
-    """Build a run's Trust Card with full available diagnostics from artifacts.
+    """Build a run's Trust Card with the shared builder, exiting on a changed input.
 
-    The holdout accuracy, spend variability and lift-test checks are rebuilt
-    from the run's input files, so both are verified against the hashes
-    recorded at fit time first. Without that, editing a CSV would change an
-    old run's Trust Card without a refit.
+    ``saved_run.run_trust_card_and_spend`` is the one implementation, so the
+    CLI and ``SavedRun.trust_card`` always produce the same card (#161).
     """
-    from wanamaker.trust_card.compute import build_trust_card
+    from wanamaker.saved_run import SavedRunError, run_trust_card_and_spend
 
-    run_id = paths.root.name
-    _require_unchanged_input_data(paths, cfg.data.csv_path, run_id)
-    _require_unchanged_lift_tests(paths, cfg, run_id)
-    lift_test_priors = _load_lift_priors_if_any(cfg)
-    spend_by_channel, spend_cv_by_channel, holdout_actuals = _training_data_diagnostics(
-        cfg, summary
-    )
-    validation_skipped = _manifest_skip_validation(paths)
-    card = build_trust_card(
-        summary,
-        holdout_actuals=holdout_actuals,
-        refresh_diff=refresh_diff,
-        spend_cv_by_channel=spend_cv_by_channel,
-        lift_test_priors=lift_test_priors,
-        spend_by_channel=spend_by_channel,
-        validation_skipped=validation_skipped,
-    )
-    return card, spend_by_channel
+    try:
+        return run_trust_card_and_spend(paths, summary, cfg)
+    except SavedRunError as exc:
+        _exit_with_error(str(exc))
 
 
 if __name__ == "__main__":  # pragma: no cover

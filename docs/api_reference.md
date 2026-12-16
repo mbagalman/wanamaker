@@ -468,8 +468,10 @@ run:
 ### Saved Runs
 
 `wanamaker.load_run` opens a fitted run from Python and returns a `SavedRun`
-that forecasts budget plans. It is the supported way for another tool to get
-predictions from a fitted model.
+that forecasts budget plans, builds the run's Trust Card and recommends
+ramps. It is the supported way for another tool to get predictions from a
+fitted model. `build_run_trust_card` is the one builder behind both the CLI's
+Trust Card and `SavedRun.trust_card`.
 
 ::: wanamaker.saved_run
 
