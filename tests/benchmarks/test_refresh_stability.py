@@ -8,7 +8,9 @@ NFR-5 targets (must hold at the medium preset, w=0.3):
   - ≥ 90 % of parameter movements classified as non-unexplained
 
 The test uses the refresh-stability benchmark dataset: a known-stable base
-series plus a deterministic "4 weeks added" variant. It sweeps w in
+series plus a deterministic "4 weeks added" variant. Metrics are computed by
+``wanamaker.benchmarks.refresh_stability`` over the historical weeks both
+fits cover, with the spec ``fit`` / ``refresh`` would build (#159). It sweeps w in
 {0.0, 0.1, 0.2, 0.3, 0.4, 0.5,
 0.6, 0.7} and measures the three NFR-5 metrics for each weight.  The medium
 preset (w=0.3) must meet all three targets; other presets are informational.
@@ -18,7 +20,6 @@ Marked ``engine`` — skipped automatically in the fast unit job.
 
 from __future__ import annotations
 
-import numpy as np
 import pytest
 
 _W_SWEEP = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
@@ -29,73 +30,39 @@ _W_SWEEP = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
 # ---------------------------------------------------------------------------
 
 
-def _build_spec(gt: dict, anchor_priors: dict | None = None):
-    """Build a ModelSpec from ground-truth metadata."""
-    from wanamaker.model.spec import AnchoredPrior, ChannelSpec, ModelSpec
+def _fit_pair(weight: float, *, runtime_mode: str, seeds: tuple[int, int] = (42, 43)):
+    """Initial fit on the base data, then a refresh on the extended data.
 
-    channels = [ChannelSpec(name=ch["name"], category=ch["category"]) for ch in gt["channels"]]
-    ap: dict | None = None
-    if anchor_priors:
-        ap = {
-            k: AnchoredPrior(mean=v["mean"], sd=v["sd"], weight=v["weight"])
-            for k, v in anchor_priors.items()
-        }
-    return ModelSpec(
-        channels=channels,
-        target_column=gt["target_column"],
-        date_column=gt["date_column"],
-        anchor_priors=ap,
+    Specs and anchors come from ``wanamaker.benchmarks.refresh_stability``,
+    which builds them the way ``fit`` and ``refresh`` do (production
+    seasonality, trend, controls and category priors).
+    """
+    from wanamaker.benchmarks.loaders import BENCHMARK_DIR, load_refresh_stability
+    from wanamaker.benchmarks.refresh_stability import refresh_stability_spec
+    from wanamaker.engine.pymc import PyMCEngine
+
+    df, df_extended, gt = load_refresh_stability()
+    csv = BENCHMARK_DIR / "refresh_stability_base.csv"
+    engine = PyMCEngine()
+    initial = engine.fit(
+        refresh_stability_spec(gt, csv), df, seed=seeds[0], runtime_mode=runtime_mode
     )
+    refresh_spec = refresh_stability_spec(
+        gt, csv, previous_summary=initial.summary, anchor_weight=weight
+    )
+    refreshed = engine.fit(refresh_spec, df_extended, seed=seeds[1], runtime_mode=runtime_mode)
+    return engine, initial, refreshed
 
 
-def _contribution_movement(
-    prev_contribs: dict[str, float],
-    curr_contribs: dict[str, float],
-) -> dict[str, float]:
-    """Return relative contribution movement per channel."""
-    movements = {}
-    for ch, prev in prev_contribs.items():
-        curr = curr_contribs.get(ch, 0.0)
-        if abs(prev) > 0:
-            movements[ch] = abs(curr - prev) / abs(prev)
-    return movements
+def _metrics(engine, initial, refreshed):
+    from wanamaker.benchmarks.refresh_stability import refresh_stability_metrics
 
-
-def _unexplained_fraction_from_summaries(
-    prev_summary,
-    curr_summary,
-) -> float:
-    """Compute unexplained-movement fraction using classify_movement."""
-    from wanamaker.refresh.classify import MovementClass, classify_movement
-
-    prev_map = {p.name: p for p in prev_summary.parameters}
-    count_total = 0
-    count_unexplained = 0
-    for curr_param in curr_summary.parameters:
-        prev_param = prev_map.get(curr_param.name)
-        if prev_param is None:
-            continue
-        mc = classify_movement(
-            prev_hdi=(prev_param.hdi_low, prev_param.hdi_high),
-            curr_mean=curr_param.mean,
-            curr_hdi=(curr_param.hdi_low, curr_param.hdi_high),
-        )
-        count_total += 1
-        if mc == MovementClass.UNEXPLAINED:
-            count_unexplained += 1
-    if count_total == 0:
-        return 0.0
-    return count_unexplained / count_total
-
-
-def _build_anchor_priors_from_summary(summary, weight: float) -> dict:
-    """Extract anchor prior params from a PosteriorSummary."""
-    return {
-        p.name: {"mean": p.mean, "sd": p.sd, "weight": weight}
-        for p in summary.parameters
-        if p.name.startswith("channel.")
-        and p.name.rsplit(".", 1)[-1] in ("half_life", "ec50", "slope", "coefficient")
-    }
+    return refresh_stability_metrics(
+        initial.summary,
+        engine.contribution_draws(initial.posterior),
+        refreshed.summary,
+        engine.contribution_draws(refreshed.posterior),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -108,56 +75,32 @@ def _build_anchor_priors_from_summary(summary, weight: float) -> dict:
 def test_medium_preset_meets_nfr5() -> None:
     """Anchor weight w=0.3 (medium preset) must satisfy all three NFR-5 targets.
 
+    Standard runtime mode, the mode users run. Contribution movement is
+    measured over the 128 historical weeks both fits cover, not over each
+    fit's full window (#159).
+
     Acceptance criteria:
-    - Average contribution movement ≤ 10 %
-    - Max single-channel contribution movement ≤ 25 %
-    - ≥ 90 % of parameter movements classified as non-unexplained
+    - Average historical contribution movement ≤ 10 %
+    - Max single-channel historical contribution movement ≤ 25 %
+    - ≤ 10 % of refresh-diff movements classified as unexplained
     """
-    try:
-        from wanamaker.engine.pymc import PyMCEngine
-    except ImportError:
-        pytest.skip("PyMC engine not available.")
+    pytest.importorskip("pymc")
 
-    from wanamaker.benchmarks.loaders import load_refresh_stability
+    engine, initial, refreshed = _fit_pair(0.3, runtime_mode="standard")
+    m = _metrics(engine, initial, refreshed)
 
-    df, df_extended, gt = load_refresh_stability()
-    engine = PyMCEngine()
-
-    # Initial fit (no anchoring)
-    spec_initial = _build_spec(gt)
-    result_initial = engine.fit(spec_initial, df, seed=42, runtime_mode="quick")
-    summary_initial = result_initial.summary
-
-    contribs_initial = {
-        c.channel: c.mean_contribution for c in summary_initial.channel_contributions
-    }
-
-    # Re-fit on the 4-weeks-added variant with medium anchor weight.
-    anchor_priors = _build_anchor_priors_from_summary(summary_initial, weight=0.3)
-    spec_refresh = _build_spec(gt, anchor_priors=anchor_priors)
-    result_refresh = engine.fit(spec_refresh, df_extended, seed=43, runtime_mode="quick")
-    summary_refresh = result_refresh.summary
-
-    contribs_refresh = {
-        c.channel: c.mean_contribution for c in summary_refresh.channel_contributions
-    }
-
-    movements = _contribution_movement(contribs_initial, contribs_refresh)
-    avg_movement = float(np.mean(list(movements.values()))) if movements else 0.0
-    max_movement = float(max(movements.values())) if movements else 0.0
-    unexplained = _unexplained_fraction_from_summaries(summary_initial, summary_refresh)
-
-    assert avg_movement <= 0.10, (
-        f"Average contribution movement {avg_movement:.1%} exceeds NFR-5 target of 10 %.\n"
-        f"Per-channel movements: {movements}"
+    assert m.n_shared_periods == 128 and m.n_new_periods == 4
+    assert m.average_movement <= 0.10, (
+        f"Average contribution movement {m.average_movement:.1%} exceeds NFR-5 target of 10 %.\n"
+        f"Per-channel movements: {m.contribution_movement}"
     )
-    assert max_movement <= 0.25, (
-        f"Max single-channel contribution movement {max_movement:.1%} exceeds "
+    assert m.max_movement <= 0.25, (
+        f"Max single-channel contribution movement {m.max_movement:.1%} exceeds "
         f"NFR-5 target of 25 %.\n"
-        f"Per-channel movements: {movements}"
+        f"Per-channel movements: {m.contribution_movement}"
     )
-    assert unexplained <= 0.10, (
-        f"Unexplained movement fraction {unexplained:.1%} exceeds "
+    assert m.unexplained_fraction <= 0.10, (
+        f"Unexplained movement fraction {m.unexplained_fraction:.1%} exceeds "
         f"NFR-5 target of ≤ 10 % (i.e. ≥ 90 % non-unexplained)."
     )
 
@@ -169,34 +112,24 @@ def test_anchor_weight_sweep_produces_stability_gradient() -> None:
 
     This test validates the monotonicity property: increasing w should not
     increase average contribution movement on stable data.  If it does, the
-    blending implementation is broken.
+    blending implementation is broken. Quick mode: nine fits, and the check
+    is about direction, not the NFR-5 thresholds.
     """
-    try:
-        from wanamaker.engine.pymc import PyMCEngine
-    except ImportError:
-        pytest.skip("PyMC engine not available.")
-
-    from wanamaker.benchmarks.loaders import load_refresh_stability
+    pytest.importorskip("pymc")
+    from wanamaker.benchmarks.loaders import BENCHMARK_DIR, load_refresh_stability
+    from wanamaker.benchmarks.refresh_stability import refresh_stability_spec
+    from wanamaker.engine.pymc import PyMCEngine
 
     df, df_extended, gt = load_refresh_stability()
+    csv = BENCHMARK_DIR / "refresh_stability_base.csv"
     engine = PyMCEngine()
-
-    # Initial fit to get the previous posterior
-    spec_initial = _build_spec(gt)
-    result_initial = engine.fit(spec_initial, df, seed=42, runtime_mode="quick")
-    summary_initial = result_initial.summary
-    contribs_initial = {
-        c.channel: c.mean_contribution for c in summary_initial.channel_contributions
-    }
+    initial = engine.fit(refresh_stability_spec(gt, csv), df, seed=42, runtime_mode="quick")
 
     avg_movements = {}
     for w in _W_SWEEP:
-        anchor_priors = _build_anchor_priors_from_summary(summary_initial, weight=w)
-        spec = _build_spec(gt, anchor_priors=anchor_priors)
-        result = engine.fit(spec, df_extended, seed=43, runtime_mode="quick")
-        contribs = {c.channel: c.mean_contribution for c in result.summary.channel_contributions}
-        movements = _contribution_movement(contribs_initial, contribs)
-        avg_movements[w] = float(np.mean(list(movements.values()))) if movements else 0.0
+        spec = refresh_stability_spec(gt, csv, previous_summary=initial.summary, anchor_weight=w)
+        refreshed = engine.fit(spec, df_extended, seed=43, runtime_mode="quick")
+        avg_movements[w] = _metrics(engine, initial, refreshed).average_movement
 
     # Monotonicity: w=0.5 should move less than w=0.0 on stable data
     assert avg_movements[0.5] <= avg_movements[0.0], (

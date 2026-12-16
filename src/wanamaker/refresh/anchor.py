@@ -58,6 +58,9 @@ from __future__ import annotations
 
 from typing import Final
 
+from wanamaker.engine.summary import PosteriorSummary
+from wanamaker.model.spec import AnchoredPrior
+
 ANCHOR_PRESETS: Final[dict[str, float]] = {
     "none": 0.0,
     "light": 0.2,
@@ -92,3 +95,27 @@ def resolve_anchor_weight(value: str | float) -> float:
     if not 0.0 <= float(value) <= 1.0:
         raise ValueError(f"anchor weight must be in [0, 1]; got {value}")
     return float(value)
+
+
+def anchor_priors_from_summary(
+    previous_summary: PosteriorSummary, weight: float
+) -> dict[str, AnchoredPrior]:
+    """Mixture-prior components for a refresh, from the previous run's summary.
+
+    Every scalar parameter of the previous run gets an ``AnchoredPrior`` keyed
+    by its stable name. The engine uses the names it recognises (the
+    channel-level parameters listed in the module docstring) and ignores the
+    rest. ``wanamaker refresh`` and the NFR-5 benchmark both build their
+    anchors here, so the benchmark measures what users run.
+
+    Args:
+        previous_summary: ``PosteriorSummary`` from the previous run.
+        weight: Mixture weight ``w`` in ``[0, 1]`` on the previous posterior.
+
+    Returns:
+        A dict suitable for ``ModelSpec.anchor_priors``.
+    """
+    return {
+        p.name: AnchoredPrior(mean=p.mean, sd=p.sd, weight=weight)
+        for p in previous_summary.parameters
+    }

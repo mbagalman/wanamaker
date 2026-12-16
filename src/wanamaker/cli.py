@@ -2236,12 +2236,10 @@ def _build_anchor_priors(prev_summary: object, weight: float) -> dict[str, Ancho
         A dict suitable for ``ModelSpec.anchor_priors``.
     """
     from wanamaker.engine.summary import PosteriorSummary
-    from wanamaker.model.spec import AnchoredPrior
+    from wanamaker.refresh.anchor import anchor_priors_from_summary
 
     assert isinstance(prev_summary, PosteriorSummary)
-    return {
-        p.name: AnchoredPrior(mean=p.mean, sd=p.sd, weight=weight) for p in prev_summary.parameters
-    }
+    return anchor_priors_from_summary(prev_summary, weight)
 
 
 def _print_diff_summary(diff: object) -> None:
