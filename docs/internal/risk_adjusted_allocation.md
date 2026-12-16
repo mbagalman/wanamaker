@@ -219,10 +219,10 @@ benchmark cases than guess at it for the v1 gate set.
 ## Kelly-Inspired Sizing
 
 > **As built (#149).** Because `r_s` is measured against total outcome, the
-> clamped Kelly term is 1 for any move the other gates accept, so the sizing
-> cap is in practice the Trust Card multiplier (0.50 / 0.25 / 0.10). The
-> rule is kept for the first release and described in reports as a Trust
-> Card sizing cap; see `docs/references/risk_adjusted_allocation_math.md`
+> clamped Kelly term is normally 1, so the Trust Card multiplier
+> (0.50 / 0.25 / 0.10) is a maximum that normally binds; the calculated cap
+> can be lower. The rule is kept for the first release and described in
+> reports as a sizing cap whose maximum is set by the Trust Card; see `docs/references/risk_adjusted_allocation_math.md`
 > § 4.5. A posterior-responsive rule is deferred to after release.
 
 Raw Kelly for a simple bet can be summarized as:

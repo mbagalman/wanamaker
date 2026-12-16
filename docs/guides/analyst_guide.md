@@ -313,10 +313,11 @@ A few practical notes:
   Card, a sizing cap, and an up-front block on
   reallocations involving spend-invariant channels (FR-3.2). The math lives
   in [`docs/internal/risk_adjusted_allocation.md`](../internal/risk_adjusted_allocation.md).
-- The sizing cap is set by the Trust Card, not by how wide the posterior
-  is: 50 % of the move for a clean card, 25 % for moderate (or not
-  evaluated), 10 % for weak. Uncertainty in the forecast shows up in the
-  probability and tail-risk gates instead
+- The sizing cap has a maximum set by the Trust Card: 50 % of the move for
+  a clean card, 25 % for moderate (or not evaluated), 10 % for weak. That
+  maximum is normally the binding value. The cap can be lower when the
+  forecast for the full move is very uncertain, but uncertainty in the
+  forecast mainly shows up in the probability and tail-risk gates
   ([#149](https://github.com/mbagalman/wanamaker/issues/149); the math is in
   [the reference](../references/risk_adjusted_allocation_math.md)).
 - v1 limits the sizing cap to 50 % even with a clean Trust Card, so

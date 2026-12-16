@@ -543,10 +543,12 @@ class TestKellyClamp:
         assert _fractional_kelly(delta, baseline, card) == pytest.approx(multiplier)
 
     @pytest.mark.parametrize("sd", [0.001, 0.02, 0.10, 0.50])
-    def test_moves_that_pass_p_positive_always_hit_the_clamp(self, sd: float) -> None:
-        # The bound in the _fractional_kelly docstring: with roughly normal
-        # draws, P(improve) >= 0.75 means mean/sd >= 0.674, so raw Kelly
-        # >= 0.674 / sd, which is >= 1 for any sd below 67 % of outcome.
+    def test_full_moves_that_pass_p_positive_hit_the_clamp(self, sd: float) -> None:
+        # The bound in the _fractional_kelly docstring: with approximately
+        # normal draws, a *full* move with P(improve) >= 0.75 has
+        # mean/sd >= 0.674, so raw Kelly >= 0.674 / sd, which is >= 1 for any
+        # sd below 67 % of outcome. It says nothing about a smaller step
+        # passing while the full move fails; see the next test.
         rng = np.random.default_rng(0)
         baseline = np.full(4000, 1_000_000.0)
         z = rng.standard_normal(4000)
@@ -555,6 +557,14 @@ class TestKellyClamp:
         delta = (mean + sd * z) * baseline
         assert np.mean(delta > 0) == pytest.approx(0.75, abs=0.03)
         assert _fractional_kelly(delta, baseline, None) == pytest.approx(0.5)
+
+    def test_uncertain_full_move_can_lower_the_cap_below_the_multiplier(self) -> None:
+        # The Trust Card multiplier is a maximum, not a constant: a full move
+        # with mean 1 % and sd 20 % (P(improve) about 0.52) gives raw Kelly
+        # 0.01 / 0.04 = 0.25, so the cap is 0.25 x 0.5 = 0.125, not 0.5.
+        baseline = np.full(4, 1_000_000.0)
+        delta = np.array([1.0, -1.0, 1.0, -1.0]) * 200_000.0 * np.sqrt(3 / 4) + 10_000.0
+        assert _fractional_kelly(delta, baseline, None) == pytest.approx(0.125)
 
     def test_no_signal_yields_kelly_at_or_near_zero(self) -> None:
         # When delta is dominated by noise, the Kelly numerator is

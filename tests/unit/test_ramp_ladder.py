@@ -194,7 +194,7 @@ def test_failure_reasons_translate_each_gate_into_plain_english() -> None:
     assert "downside risk too high" in text
     assert "worst-case tail loss too large" in text
     assert "Trust Card caps the move" in text
-    assert "exceeds the sizing cap the Trust Card allows" in text
+    assert "exceeds the sizing cap" in text
     assert "exceeds historical spend range" in text
     # Concrete numbers attached where they aid the reader.
     assert "30% chance of a material loss" in text
@@ -319,8 +319,9 @@ def test_no_kelly_language_in_executive_ladder() -> None:
     # The analyst detail says plainly where the sizing cap comes from (#149).
     detail = body[detail_start:]
     assert "Kelly" not in detail
-    assert "set by the Trust Card" in detail
-    assert "50% of the move for a clean card" in detail
+    assert "maximum set by the Trust Card" in detail
+    assert "50% of the\nmove for a clean card" in detail
+    assert "can be lower" in detail
 
 
 def test_analyst_detail_table_preserves_raw_metrics() -> None:

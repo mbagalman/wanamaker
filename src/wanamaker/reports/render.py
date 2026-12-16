@@ -555,7 +555,7 @@ _GATE_EXPLANATIONS: dict[str, str] = {
     "p_material_loss": "downside risk too high",
     "cvar_5": "worst-case tail loss too large",
     "trust_card": "Trust Card caps the move",
-    "fractional_kelly": "exceeds the sizing cap the Trust Card allows",
+    "fractional_kelly": "exceeds the sizing cap",
     "extrapolation": "exceeds historical spend range",
 }
 
