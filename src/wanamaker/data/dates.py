@@ -115,7 +115,7 @@ def average_interval(dates: pd.Series) -> pd.Timedelta | None:
     regular = intervals[
         (intervals >= expected / GAP_TOLERANCE) & (intervals <= expected * GAP_TOLERANCE)
     ]
-    average = pd.Timedelta(regular.mean())
+    average: pd.Timedelta = pd.Timedelta(regular.mean())
     return average
 
 
