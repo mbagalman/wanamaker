@@ -173,6 +173,42 @@ class PredictiveSummary:
 
 
 @dataclass(frozen=True)
+class ForecastLayout:
+    """Where a plan sits relative to the fitted data (#162).
+
+    The model predicts a plan as ``[fitted history | gap | plan]``: the fitted
+    rows before the plan's first period carry adstock into it, and whole
+    periods between the end of the fitted data and the plan's start are
+    given zero spend. ``Engine.forecast_layout`` reports that arrangement
+    from the same code the forecast uses, without sampling.
+    """
+
+    fitted_periods: int
+    """Rows in the fitted data."""
+    history_periods: int
+    """Fitted rows placed before the plan, carrying adstock into it."""
+    gap_periods: int
+    """Whole periods between the last fitted period and the plan's first,
+    forecast with zero spend."""
+    placed_by_date: bool
+    """``True`` when the plan's dates set its position; ``False`` when the plan
+    is undated (or its dates can't be read) and follows the fitted data."""
+    fitted_start: str | None = None
+    """First fitted period, when the run has dated periods."""
+    fitted_end: str | None = None
+    """Last fitted period, when the run has dated periods."""
+    plan_start: str | None = None
+    """The plan's first period, when it was placed by date."""
+
+    @property
+    def overlapping_fitted_periods(self) -> int:
+        """Fitted rows on or after the plan's start, which the plan replaces."""
+        if not self.placed_by_date:
+            return 0
+        return max(self.fitted_periods - self.history_periods, 0)
+
+
+@dataclass(frozen=True)
 class ConvergenceSummary:
     """Aggregate convergence statistics for a fit.
 

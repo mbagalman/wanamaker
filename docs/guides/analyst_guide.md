@@ -236,6 +236,23 @@ These are the same computations as `wanamaker forecast` and
 `wanamaker compare-scenarios`, with the same warnings for spend outside the
 range the model saw. `run.summary` holds the ROI and contribution estimates.
 
+To see what a forecast will assume before running it, inspect the plan. No
+samples are drawn, and the answer comes from the same preparation code the
+forecast runs:
+
+```python
+inspection = run.inspect_plan("plans/q3.csv")
+inspection.layout.gap_periods  # periods before the plan forecast with zero spend
+inspection.controls  # each control's values and source: supplied, fitted_mean or zero_fallback
+inspection.notes  # the same, in plain English
+```
+
+`wanamaker forecast` prints these notes under "Plan assumptions" and adds
+them to its report. Watch for two. Periods between the end of the fitted
+data and the plan's first period are forecast with zero spend, so less
+carryover reaches the plan. A control left out of the plan is held at its
+average over the fitted data.
+
 The run's Trust Card and ramp recommendation come from the same code as
 `wanamaker trust-card` and `wanamaker recommend-ramp`:
 

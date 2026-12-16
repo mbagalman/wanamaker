@@ -34,6 +34,7 @@ from wanamaker.forecast.generator import (
     CandidateScenarioSet,
     suggest_scenarios,
 )
+from wanamaker.forecast.inspection import ControlAssumption, PlanInspection, inspect_plan
 from wanamaker.forecast.posterior_predictive import (
     ExtrapolationFlag,
     ForecastResult,
@@ -53,9 +54,11 @@ __all__ = [
     "CandidateScenarioSet",
     "ChannelLimit",
     "ChannelResponseEngine",
+    "ControlAssumption",
     "EvaluatedPlan",
     "ExtrapolationFlag",
     "ForecastResult",
+    "PlanInspection",
     "PlanSuggestion",
     "PosteriorPredictiveEngine",
     "ScenarioComparisonResult",
@@ -64,6 +67,7 @@ __all__ = [
     "compare_scenarios",
     "format_constraints_markdown",
     "forecast",
+    "inspect_plan",
     "probability_of_reaching",
     "resolve_scenario_generation_constraints",
     "suggest_plan",

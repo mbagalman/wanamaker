@@ -1021,12 +1021,22 @@ def forecast(
     plan_engine, posterior, summary, paths, run_seed = _load_run_for_forecast(artifact_dir, run_id)
     seed_used = seed if seed is not None else run_seed
 
+    from wanamaker.forecast.inspection import inspect_plan
+
+    inspection = inspect_plan(summary, plan, plan_engine)
     typer.echo(f"Forecasting {plan} with run {run_id} (seed={seed_used})…")
     result = run_forecast(summary, plan, seed_used, plan_engine)
 
     _print_forecast_table(result)
+    assumption_lines = [f"- {note}" for note in inspection.notes]
+    if assumption_lines:
+        typer.echo("\nPlan assumptions:")
+        for line in assumption_lines:
+            typer.echo(f"  {line}")
 
     report = _format_forecast_markdown(result, run_id, plan)
+    if assumption_lines:
+        report += "\n## Plan assumptions\n\n" + "\n".join(assumption_lines) + "\n"
     if target is not None:
         import numpy as np
 

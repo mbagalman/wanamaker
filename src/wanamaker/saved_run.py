@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from wanamaker.artifacts import RunPaths
     from wanamaker.config import WanamakerConfig
     from wanamaker.engine.summary import PosteriorSummary
+    from wanamaker.forecast.inspection import PlanInspection
     from wanamaker.forecast.posterior_predictive import ForecastResult
     from wanamaker.forecast.ramp import RampRecommendation, RiskTolerance
     from wanamaker.forecast.scenarios import ScenarioComparisonResult
@@ -87,20 +88,30 @@ class PosteriorBoundEngine:
             self._posterior, self._with_controls(new_data), multipliers, seed
         )
 
+    def forecast_layout(self, new_data: Any) -> Any:
+        """Where the forecast would place ``new_data`` (see ``wanamaker.forecast.inspection``)."""
+        return self._engine.forecast_layout(self._posterior, self._with_controls(new_data))
+
+    def control_assumptions(self, new_data: Any) -> Any:
+        """The control values the forecast would use for ``new_data``, with their sources."""
+        _, assumptions = self._fill_controls(new_data)
+        return assumptions
+
     def _with_controls(self, new_data: Any) -> Any:
         """Fill control columns the plan leaves out with their fitted means."""
-        data_for_engine = new_data
+        data_for_engine, _ = self._fill_controls(new_data)
+        return data_for_engine
+
+    def _fill_controls(self, new_data: Any) -> tuple[Any, list[Any]]:
+        from wanamaker.forecast.inspection import control_assumptions_for
+
         raw = getattr(self._posterior, "raw", None)
         model_spec = getattr(raw, "model_spec", None)
         control_columns = list(getattr(model_spec, "control_columns", []) or [])
-        if control_columns and hasattr(new_data, "columns"):
-            missing_controls = [c for c in control_columns if c not in new_data.columns]
-            if missing_controls:
-                control_means = dict(getattr(raw, "control_means", {}) or {})
-                data_for_engine = new_data.copy()
-                for col in missing_controls:
-                    data_for_engine[col] = float(control_means.get(col, 0.0))
-        return data_for_engine
+        if not control_columns or not hasattr(new_data, "columns"):
+            return new_data, []
+        control_means = dict(getattr(raw, "control_means", {}) or {})
+        return control_assumptions_for(new_data, control_columns, control_means)
 
 
 @dataclass(frozen=True)
@@ -176,6 +187,29 @@ class SavedRun:
         from wanamaker.forecast.scenarios import compare_scenarios
 
         return compare_scenarios(self.summary, list(plans), self._seed(seed), self.engine)
+
+    def inspect_plan(self, plan: str | Path | pd.DataFrame) -> PlanInspection:
+        """Report what forecasting ``plan`` will assume, without sampling (#162).
+
+        The preview comes from the same preparation code ``forecast`` runs:
+        how the plan lines up with the fitted data, periods between the end
+        of the fitted data and the plan that will be forecast with zero
+        spend, fitted periods the plan replaces, and each control's values
+        and source (supplied, fitted mean or zero fallback).
+
+        Args:
+            plan: A plan CSV path or ``DataFrame``, as for ``forecast``.
+
+        Returns:
+            A ``PlanInspection`` whose ``notes`` say each assumption in plain
+            English.
+
+        Raises:
+            ValueError: If the plan is malformed, as ``forecast`` would.
+        """
+        from wanamaker.forecast.inspection import inspect_plan
+
+        return inspect_plan(self.summary, plan, self.engine)
 
     def trust_card(self) -> TrustCard:
         """The run's Trust Card, built exactly as the CLI builds it.
