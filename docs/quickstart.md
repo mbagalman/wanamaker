@@ -316,8 +316,8 @@ a Markdown report saved to:
 Read the verdict alongside the candidate table. The verdict tells you
 which fraction of the move the model can defend now; the table shows
 *why* higher fractions failed (extrapolation, weak Trust Card, expected
-value, downside risk). v1 caps the Kelly multiplier at 0.5 even on a
-clean run, so a `stage` verdict at 50% is the typical "everything looks
+value, downside risk). v1 limits each recommendation to 50% of the move
+even on a clean run, so a `stage` verdict at 50% is the typical "everything looks
 good" outcome and `proceed` at 100% is uncommon — that is intentional.
 
 For the design rationale and the four-status interpretation guide, see

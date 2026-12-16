@@ -555,7 +555,7 @@ _GATE_EXPLANATIONS: dict[str, str] = {
     "p_material_loss": "downside risk too high",
     "cvar_5": "worst-case tail loss too large",
     "trust_card": "Trust Card caps the move",
-    "fractional_kelly": "exceeds the risk-adjusted sizing cap",
+    "fractional_kelly": "exceeds the sizing cap the Trust Card allows",
     "extrapolation": "exceeds historical spend range",
 }
 
@@ -577,7 +577,12 @@ def _failure_reasons(failed_gates: list[str], candidate: Any) -> list[str]:
             n = len(candidate.extrapolation_flags)
             reasons.append(f"{base} ({n} cell(s) outside training range)")
         elif gate == "fractional_kelly":
-            reasons.append(f"{base} (sizing cap = {candidate.fractional_kelly:.0%})")
+            if candidate.fractional_kelly <= 0.0:
+                reasons.append(
+                    "the full move is not expected to beat the baseline (sizing cap = 0%)"
+                )
+            else:
+                reasons.append(f"{base} (sizing cap = {candidate.fractional_kelly:.0%})")
         else:
             reasons.append(base)
     return reasons

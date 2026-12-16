@@ -194,13 +194,28 @@ def test_failure_reasons_translate_each_gate_into_plain_english() -> None:
     assert "downside risk too high" in text
     assert "worst-case tail loss too large" in text
     assert "Trust Card caps the move" in text
-    assert "exceeds the risk-adjusted sizing cap" in text
+    assert "exceeds the sizing cap the Trust Card allows" in text
     assert "exceeds historical spend range" in text
     # Concrete numbers attached where they aid the reader.
     assert "30% chance of a material loss" in text
     assert "P(beats baseline) = 40%" in text
     assert "1 cell(s) outside training range" in text
     assert "sizing cap = 25%" in text
+
+
+def test_zero_sizing_cap_says_the_move_is_not_expected_to_help() -> None:
+    """A 0% cap comes from a non-positive expected change, not the Trust
+    Card, so the reason must say that instead of blaming the card (#149)."""
+    cand = _candidate(0.10, fractional_kelly=0.0, failed_gates=["fractional_kelly"])
+    rec = _recommendation([cand], recommended_fraction=0.0, status="do_not_recommend")
+    ctx = build_ramp_recommendation_context(
+        rec,
+        run_id="x",
+        baseline_path="b.csv",
+        target_path="t.csv",
+    )
+    reasons = ctx["candidates"][0]["failure_reasons"]
+    assert reasons == ["the full move is not expected to beat the baseline (sizing cap = 0%)"]
 
 
 def test_no_failure_reasons_for_passing_candidates() -> None:
@@ -290,8 +305,8 @@ def test_why_each_fractions_verdict_section_explains_failures() -> None:
 
 
 def test_no_kelly_language_in_executive_ladder() -> None:
-    """`Kelly` only appears in the analyst-detail section, not in the lead
-    ladder. Per the issue: don't use Kelly language in executive output."""
+    """`Kelly` appears nowhere in the rendered report; the analyst detail
+    describes the sizing cap as the Trust Card lookup it is (#149)."""
     cand = _candidate(1.0, fractional_kelly=0.25, failed_gates=["fractional_kelly"])
     rec = _recommendation([cand], recommended_fraction=0.0, status="do_not_recommend")
     body = _render(rec)
@@ -301,8 +316,11 @@ def test_no_kelly_language_in_executive_ladder() -> None:
     ladder_section = body[ladder_start:detail_start]
     assert "Kelly" not in ladder_section
     assert "kelly" not in ladder_section
-    # The analyst-detail section may legitimately use the word.
-    assert "Kelly" in body[detail_start:]
+    # The analyst detail says plainly where the sizing cap comes from (#149).
+    detail = body[detail_start:]
+    assert "Kelly" not in detail
+    assert "set by the Trust Card" in detail
+    assert "50% of the move for a clean card" in detail
 
 
 def test_analyst_detail_table_preserves_raw_metrics() -> None:

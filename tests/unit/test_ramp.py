@@ -515,6 +515,47 @@ class TestKellyClamp:
     def test_single_draw_is_zero(self) -> None:
         assert _fractional_kelly(np.array([10.0]), np.array([100.0]), None) == 0.0
 
+    @pytest.mark.parametrize(
+        ("status", "multiplier"),
+        [(None, 0.50), (TrustStatus.MODERATE, 0.25), (TrustStatus.WEAK, 0.10)],
+    )
+    def test_realistic_move_gives_the_trust_card_multiplier(
+        self, status: TrustStatus | None, multiplier: float
+    ) -> None:
+        # Worked example from #149: total outcome 1,000,000; the full move
+        # changes it by +1 % with sd 2 %. Raw Kelly = 0.01 / 0.02**2 = 25,
+        # clamped to 1, so the sizing cap is exactly the Trust Card
+        # multiplier. Draws are a fixed +-1 sd pair so the moments are exact.
+        baseline = np.full(4, 1_000_000.0)
+        delta = np.array([10_000.0 + 20_000.0, 10_000.0 - 20_000.0] * 2) * np.sqrt(3 / 4)
+        delta += 10_000.0 - delta.mean()
+        r = delta / baseline
+        assert np.mean(r) == pytest.approx(0.01)
+        raw = np.mean(r) / np.var(r, ddof=1)
+        assert raw == pytest.approx(25.0)
+        card = (
+            None
+            if status is None
+            else TrustCard(
+                dimensions=[TrustDimension(name="convergence", status=status, explanation="x")]
+            )
+        )
+        assert _fractional_kelly(delta, baseline, card) == pytest.approx(multiplier)
+
+    @pytest.mark.parametrize("sd", [0.001, 0.02, 0.10, 0.50])
+    def test_moves_that_pass_p_positive_always_hit_the_clamp(self, sd: float) -> None:
+        # The bound in the _fractional_kelly docstring: with roughly normal
+        # draws, P(improve) >= 0.75 means mean/sd >= 0.674, so raw Kelly
+        # >= 0.674 / sd, which is >= 1 for any sd below 67 % of outcome.
+        rng = np.random.default_rng(0)
+        baseline = np.full(4000, 1_000_000.0)
+        z = rng.standard_normal(4000)
+        z = (z - z.mean()) / z.std(ddof=1)
+        mean = 0.6745 * sd  # P(r > 0) = 0.75 at the boundary
+        delta = (mean + sd * z) * baseline
+        assert np.mean(delta > 0) == pytest.approx(0.75, abs=0.03)
+        assert _fractional_kelly(delta, baseline, None) == pytest.approx(0.5)
+
     def test_no_signal_yields_kelly_at_or_near_zero(self) -> None:
         # When delta is dominated by noise, the Kelly numerator is
         # near zero and the fractional Kelly should not get crowded

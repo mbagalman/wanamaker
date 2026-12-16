@@ -6,7 +6,14 @@ Given a baseline plan ``x0`` and a model-favored target plan ``x_star``,
 passes a fixed gate set: posterior probability of improvement, downside
 probability of material loss, lower-tail (CVaR_5) tolerance, Trust Card
 gating, extrapolation severity, spend-invariant channel exclusion, and a
-fractional-Kelly cap clamped to ``[0, 1]``.
+sizing cap.
+
+The sizing cap is computed in ``_fractional_kelly`` as a clamped
+``mean / variance`` term times a Trust Card multiplier, but in practice it
+is a Trust Card lookup: 50 % of the move for a clean card, 25 % if any
+dimension is moderate (or not evaluated), 10 % if any is weak, and 0 when
+the full move's expected change is not positive. ``_fractional_kelly``
+explains why the variance term almost never changes that (#149).
 
 The output is a discrete verdict — ``proceed``, ``stage``, ``test_first``,
 ``do_not_recommend`` — not a continuous "optimized budget." This is
@@ -73,7 +80,10 @@ _RAMP_LADDER: tuple[float, ...] = (0.10, 0.25, 0.50, 0.75, 1.0)
 
 # Trust Card → ramp cap. Any weak dimension materially related to the
 # move caps the recommendation hard; any moderate dim caps it softly;
-# clean cards leave the cap alone.
+# clean cards leave the cap alone. These only bind where they are below
+# the sizing cap (the multipliers below), which in practice is never: the
+# sizing cap is 0.50 / 0.25 / 0.10, so the moderate cap of 0.50 and the
+# clean cap of 1.00 do no work, and the weak cap ties with it (#149).
 _TRUST_RAMP_CAP_WEAK = 0.10
 _TRUST_RAMP_CAP_MODERATE = 0.50
 _TRUST_RAMP_CAP_PASS = 1.00
@@ -128,7 +138,9 @@ class RiskTolerance:
     intentionally conservative for v1; an override lets the caller tune the
     Kelly cap when supplemental evidence (e.g. recent lift tests) justifies
     a less restrictive ceiling. Tests also use this hook to exercise the
-    full ramp ladder without changing the Trust Card surface."""
+    full ramp ladder without changing the Trust Card surface. Because the
+    clamped Kelly term is almost always 1 (see ``_fractional_kelly``), the
+    override is in practice the sizing cap itself."""
 
 
 @dataclass(frozen=True)
@@ -564,6 +576,21 @@ def _fractional_kelly(
     lower-drawdown behaviour. v1 deliberately uses conservative multipliers;
     the design note (``docs/internal/risk_adjusted_allocation.md`` § "Kelly-Inspired
     Sizing") explains why.
+
+    What this does in practice (#149): ``r_s`` is measured against total
+    outcome, including the baseline sales that no reallocation touches, so
+    a typical move changes it by 0.1-2 % and ``var(r)`` is tiny. A move with
+    mean 1 % and sd 2 % gives ``0.01 / 0.0004 = 25``, clamped to 1. More
+    generally, if the draws are roughly normal and the move passes the
+    default ``P(improve) >= 0.75`` gate, then ``mean / sd >= 0.674`` and the
+    raw value is at least ``0.674 / sd``, which is below 1 only when the sd of
+    the return exceeds about 67 % of total outcome. So for any move the
+    other gates would accept, the result is just the Trust Card multiplier,
+    and the variance term acts only as a sign check (0 when the expected
+    change is not positive). A rule that responds to the posterior (for
+    example, returns measured against the budget moved) is deferred until
+    after the first release; the current rule is kept because it is the
+    conservative, documented behaviour the reports describe.
 
     References:
         - Kelly, J. L. (1956). *Bell System Technical Journal*, 35(4):

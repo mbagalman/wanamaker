@@ -107,7 +107,7 @@ The output is one of four verdicts:
 
 | Verdict | What it means |
 |---|---|
-| `proceed` | Defensible at 100%. Rare on first runs by design (v1 caps the Kelly multiplier at 0.5). |
+| `proceed` | Defensible at 100%. Rare on first runs by design (v1 limits each recommendation to 50% of the move, even with a clean Trust Card). |
 | `stage` | Defensible at 25%–50%. The expected outcome at this fraction. |
 | `test_first` | The move is plausible, but evidence is too thin — design an experiment first. |
 | `do_not_recommend` | Either the math is unfavorable or the Trust Card flags a blocker. |

@@ -55,9 +55,11 @@ better evidence, not a larger immediate move.
 
 ## Sizing detail (for analysts)
 
-The ladder above hides Kelly-style sizing math behind the
-"risk-adjusted sizing cap" gate. The table below preserves the raw
-metrics so analysts can audit the verdict.
+The "Sizing cap" column is set by the Trust Card, not by the spread of
+the posterior: 50% of the move for a clean card, 25% if any check is
+moderate or not evaluated, 10% if any check is weak, and 0% when the
+full move is not expected to beat the baseline. The table below
+preserves the raw metrics so analysts can audit the verdict.
 
 {% if candidates %}
 | Ramp | P(improve) | P(material loss) | q05 increment | CVaR 5 | Largest move share | Sizing cap | Failed gates |
