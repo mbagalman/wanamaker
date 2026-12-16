@@ -205,23 +205,24 @@ moved:
 ## Step 5 — See whether the verdict changes
 
 If you have a budget plan that increases paid-social spend, run the
-ramp recommendation against both runs:
+ramp recommendation against both runs. The plans start the week after the
+data ends and keep every channel inside its historical range:
 
 ```bash
 cat > baseline.csv <<'EOF'
 period,paid_search,paid_social,linear_tv,ctv,online_video,display,affiliate,email
-2025-01-06,9700,8500,20800,12100,9700,4700,3300,2500
-2025-01-13,9700,8500,20800,12100,9700,4700,3300,2500
-2025-01-20,9700,8500,20800,12100,9700,4700,3300,2500
-2025-01-27,9700,8500,20800,12100,9700,4700,3300,2500
+2024-12-30,11000,8500,20800,12100,8100,5000,3300,2500
+2025-01-06,11000,8500,20800,12100,8100,5000,3300,2500
+2025-01-13,11000,8500,20800,12100,8100,5000,3300,2500
+2025-01-20,11000,8500,20800,12100,8100,5000,3300,2500
 EOF
 
 cat > scale_paid_social.csv <<'EOF'
 period,paid_search,paid_social,linear_tv,ctv,online_video,display,affiliate,email
-2025-01-06,9700,12500,20800,12100,9700,4700,3300,2500
-2025-01-13,9700,12500,20800,12100,9700,4700,3300,2500
-2025-01-20,9700,12500,20800,12100,9700,4700,3300,2500
-2025-01-27,9700,12500,20800,12100,9700,4700,3300,2500
+2024-12-30,11000,12500,20800,12100,8100,5000,3300,2500
+2025-01-06,11000,12500,20800,12100,8100,5000,3300,2500
+2025-01-13,11000,12500,20800,12100,8100,5000,3300,2500
+2025-01-20,11000,12500,20800,12100,8100,5000,3300,2500
 EOF
 
 wanamaker recommend-ramp --run-id "$RUN_UNCAL" \
@@ -242,6 +243,10 @@ behavior:
 - **Calibrated:** the ramp is more conservative — lower fraction, or a
   `test_first` verdict. The lift-test prior pulled the expected return
   down, and the math now flags less headroom for the increase.
+
+Both reports also note that the target plan spends $4,000 a week more than
+the baseline. The verdict concerns modelled revenue; whether that revenue
+covers the extra spend is a margin calculation Wanamaker does not do.
 
 This is the calibration mechanism doing exactly what it should: an
 expensive real-world experiment overrides historical correlations.

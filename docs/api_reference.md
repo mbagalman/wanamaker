@@ -27,6 +27,15 @@ wanamaker diagnose benchmark_data/public_example.csv --config benchmark_data/pub
 Exit code is non-zero when the readiness level is `diagnostic_only` or
 `not_recommended`.
 
+`diagnostic_only` is reserved. No check produces it today: a blocker gives
+`not_recommended`, a warning gives `usable_with_warnings`, and anything else
+gives `ready`. The level exists because FR-2.3 defines it ("the model can fit
+but should not be used for decisions"), and it will stay unused until a check
+with a clear rule for it is agreed. If a future check does produce it,
+`diagnose` exits non-zero, while `fit` and `refresh` go ahead (they block only
+on `not_recommended`) and record the level in the run manifest. Nothing after
+the fit reads that level yet.
+
 ### `wanamaker fit`
 
 Fit the Bayesian model and write a versioned run directory.
@@ -163,6 +172,12 @@ wanamaker compare-scenarios --run-id <run_id> --plans path/to/base.csv --plans p
 | `--output` | path | `<run_dir>/scenario_comparison.md` | Markdown scenario report path. |
 | `--target` | float | none | A total outcome over the plans' periods. Reports the probability that each plan reaches it. |
 
+The ranking compares modelled outcome only. When a plan's total spend differs
+from the baseline's (the first plan) by more than 0.1%, the report's Caveats
+section and the terminal output say so: a plan that spends more and brings in
+more has not been shown to cover the extra spend. There is no profitability
+model.
+
 ### `wanamaker compare-calibration`
 
 Compare a run fitted without lift tests against a run fitted with them, on the
@@ -202,6 +217,8 @@ wanamaker suggest-scenarios --run-id <run_id> --baseline path/to/base.csv
 | `--output-dir` | path | `<run_dir>/candidates/` | Directory for candidate CSVs. |
 | `--seed` | integer | run seed | Override posterior-predictive sampling seed. |
 
+Each candidate moves money from one channel to another by scaling each channel's per-period spend, so it keeps the baseline's overall total and each channel's timing, but not each period's total: weekly totals can change. `top_n` limits the candidate set *before* ranking. Moves are tried in a fixed order (lowest-ROI channel to highest-ROI channel, largest move first) and the first `top_n` that pass every constraint are kept, so a caller who filters the candidates afterwards, for example on weekly totals, can be left with none. There is no weekly-total constraint today.
+
 The command exits non-zero when no candidate plans could be produced — for example when every channel is locked, excluded, spend-invariant, or has a zero baseline. The saved Markdown still records why so the failure is auditable.
 
 ### `wanamaker suggest-plan`
@@ -224,6 +241,8 @@ The baseline plan sets the periods and each channel's timing; suggested plans ch
 The result is the plan the fitted model scores highest within those limits. The model is an estimate, so each plan comes with its 95% credible interval, its change against the baseline, and the probability that it beats the baseline. With `--target`, it also shows the probability of reaching the target: 80% means four of the model's simulations in five reach the full target, not that the plan reaches 80% of it.
 
 With the default 15% limit, a budget or target far from the baseline can't be met; the command says what total spend the limits allow. Raise `--max-channel-change` to look further, knowing that plans further from the baseline lean more on the model's response curves.
+
+Like `suggest-scenarios`, a suggested plan keeps each channel's timing and changes its level, so the total in a given period can differ from the baseline's even when the overall budget is the same. With `--budget` or `--target`, suggested plans usually spend a different total from the baseline; their change against the baseline compares modelled outcome only, and the report says so.
 
 Suggested plan CSVs are written to `<run_dir>/suggested_plans/` and can be passed to `forecast` or `compare-scenarios`, which report the same numbers for them. The report is saved to `<run_dir>/plan_suggestion.md`.
 
@@ -256,6 +275,11 @@ wanamaker recommend-ramp --run-id <run_id> --baseline path/to/base.csv --target 
 | `--artifact-dir` | path | `.wanamaker` | Root artifact directory. |
 | `--seed` | integer | run seed | Override posterior-predictive sampling seed. |
 | `--output` | path | `<run_dir>/ramp_<baseline>_to_<target>.md` | Markdown ramp report path. |
+
+The verdict concerns modelled outcome. When the target plan spends a different
+total from the baseline (by more than 0.1%), the report and terminal output
+say so: moving toward a bigger budget has not been shown to pay for the extra
+spend.
 
 ### `wanamaker refresh`
 

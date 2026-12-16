@@ -58,7 +58,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -181,6 +181,13 @@ class RampRecommendation:
     """When non-empty, names the up-front block (e.g.
     ``"spend_invariant_reallocation"``) that short-circuited the
     recommendation before any candidate metrics were computed."""
+    baseline_total_spend: float | None = None
+    """Baseline total spend across channels and periods. ``None`` in
+    artifacts written before #166."""
+    target_total_spend: float | None = None
+    """Target total spend across channels and periods. When it differs from
+    the baseline, the verdict covers modelled outcome only, not whether the
+    extra outcome pays for the extra spend (#166)."""
 
 
 # ---------------------------------------------------------------------------
@@ -320,6 +327,8 @@ def recommend_ramp(
 
     baseline_name = _plan_name(baseline_plan, "baseline")
     target_name = _plan_name(target_plan, "target")
+    baseline_total = float(baseline.data[required_channels].to_numpy().sum())
+    target_total = float(target.data[required_channels].to_numpy().sum())
 
     # Up-front block: any spend-invariant channel that would be moved by
     # the target plan triggers ``do_not_recommend`` regardless of
@@ -336,6 +345,8 @@ def recommend_ramp(
         return RampRecommendation(
             baseline_plan_name=baseline_name,
             target_plan_name=target_name,
+            baseline_total_spend=baseline_total,
+            target_total_spend=target_total,
             recommended_fraction=0.0,
             status="do_not_recommend",
             candidates=[],
@@ -412,12 +423,17 @@ def recommend_ramp(
             )
         )
 
-    return _build_recommendation(
+    recommendation = _build_recommendation(
         candidates=candidates,
         baseline_name=baseline_name,
         target_name=target_name,
         trust_card=trust_card,
         fractional_kelly=fractional_kelly,
+    )
+    return replace(
+        recommendation,
+        baseline_total_spend=baseline_total,
+        target_total_spend=target_total,
     )
 
 

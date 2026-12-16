@@ -40,6 +40,9 @@ The readiness levels are plain:
 | `diagnostic_only` | The dataset can teach you what is wrong, but should not drive budget decisions. |
 | `not_recommended` | Fix the data problem before using the model. |
 
+`diagnostic_only` is reserved for a future check. You will see one of the
+other three today.
+
 Do not treat warnings as housekeeping. A warning about flat spend or collinear
 channels may be the reason the model cannot separate two budget options.
 

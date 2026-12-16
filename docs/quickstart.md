@@ -109,7 +109,7 @@ Readiness levels are:
 |---|---|
 | `ready` | No blockers or major warnings found |
 | `usable_with_warnings` | Fit is possible, but some outputs need caution |
-| `diagnostic_only` | Useful for understanding data, not for decisions |
+| `diagnostic_only` | Useful for understanding data, not for decisions (reserved: no check produces it yet) |
 | `not_recommended` | Do not fit until the data problem is fixed |
 
 ## Step 2: Fit The Model
@@ -238,9 +238,15 @@ Example wide-format plan:
 
 ```csv
 period,paid_search,paid_social,linear_tv,ctv,online_video,display,affiliate,email
-2026-01-05,21000,16000,30000,15000,12000,8500,6000,2800
-2026-01-12,21000,16000,30000,15000,12000,8500,6000,2800
+2024-12-30,21000,16000,30000,15000,12000,8500,6000,2800
+2025-01-06,21000,16000,30000,15000,12000,8500,6000,2800
 ```
+
+Start a plan in the period right after the training data ends (the example
+data ends on 2024-12-23). If a plan starts later, Wanamaker assumes no spend
+in the periods in between, and the forecast loses the carryover from recent
+spend. Keep each channel inside the range it covered in the training data;
+Wanamaker flags amounts outside it.
 
 Forecast one plan:
 
@@ -286,19 +292,21 @@ two-period plans next to the example YAML:
 ```bash
 cat > base.csv <<EOF
 period,paid_search,paid_social,linear_tv,ctv,online_video,display,affiliate,email
-2024-08-05,18000,15000,28000,15000,12000,8000,5500,2600
-2024-08-12,18000,15000,28000,15000,12000,8000,5500,2600
+2024-12-30,18000,15000,28000,15000,12000,8000,5500,2600
+2025-01-06,18000,15000,28000,15000,12000,8000,5500,2600
 EOF
 
 cat > alt.csv <<EOF
 period,paid_search,paid_social,linear_tv,ctv,online_video,display,affiliate,email
-2024-08-05,21000,16000,30000,15000,12000,8500,6000,2800
-2024-08-12,21000,16000,30000,15000,12000,8500,6000,2800
+2024-12-30,21000,16000,30000,15000,12000,8500,6000,2800
+2025-01-06,21000,16000,30000,15000,12000,8500,6000,2800
 EOF
 ```
 
-`base.csv` continues the previous spend mix; `alt.csv` shifts a few
-thousand dollars per week toward search and social. With a fitted run ID
+`base.csv` continues the previous spend mix; `alt.csv` spends $7,200 a week
+more, mostly on search and social. Because the totals differ, the ramp
+report notes that its verdict compares modelled revenue only: it does not show
+that the extra revenue covers the extra spend. With a fitted run ID
 in hand, ask Wanamaker how far to move:
 
 ```bash

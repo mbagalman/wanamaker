@@ -36,6 +36,7 @@ from wanamaker.reports.render import (
     render_plan_suggestion,
     render_ramp_recommendation,
     render_trust_card,
+    spend_difference_note,
 )
 from wanamaker.reports.showcase import build_showcase_context, render_showcase
 from wanamaker.reports.trust_card_one_pager import (
@@ -67,5 +68,6 @@ __all__ = [
     "render_showcase",
     "render_trust_card",
     "render_trust_card_one_pager",
+    "spend_difference_note",
     "write_excel_workbook",
 ]

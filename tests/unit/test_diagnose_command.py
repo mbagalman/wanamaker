@@ -366,3 +366,49 @@ class TestDiagnoseSpendAwareViaConfig:
         result = runner.invoke(app, ["diagnose", str(csv), "--config", str(cfg)])
         assert result.exit_code == 0
         assert "variable_count" in result.output.lower() or "INFO" in result.output
+
+
+# ---------------------------------------------------------------------------
+# diagnostic_only is reserved (#163)
+# ---------------------------------------------------------------------------
+
+
+class TestDiagnosticOnlyIsReserved:
+    """No check produces ``diagnostic_only`` today; pin both halves of that.
+
+    The classifier maps BLOCKER / WARNING / other to the three remaining
+    levels, so the reserved level cannot be reached from any combination of
+    check severities. If a future check does produce it, ``diagnose`` must
+    still exit non-zero, as documented in the API reference.
+    """
+
+    def test_no_severity_combination_yields_diagnostic_only(self) -> None:
+        from itertools import combinations_with_replacement
+
+        from wanamaker.cli import _readiness_level_from_results
+        from wanamaker.diagnose.readiness import CheckResult, CheckSeverity, ReadinessLevel
+
+        for n in range(4):
+            for severities in combinations_with_replacement(list(CheckSeverity), n):
+                results = [CheckResult(name="x", severity=s, message="m") for s in severities]
+                level = _readiness_level_from_results(results)
+                assert level != ReadinessLevel.DIAGNOSTIC_ONLY
+
+    def test_diagnose_exits_1_if_the_level_is_ever_produced(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        import wanamaker.cli as cli_module
+        from wanamaker.diagnose.readiness import ReadinessLevel
+
+        monkeypatch.setattr(
+            cli_module,
+            "_readiness_level_from_results",
+            lambda results: ReadinessLevel.DIAGNOSTIC_ONLY,
+        )
+        csv = _write_clean_csv(tmp_path)
+        result = runner.invoke(
+            app,
+            ["diagnose", str(csv), "--date-column", "week", "--target-column", "revenue"],
+        )
+        assert result.exit_code == 1
+        assert "diagnostic_only" in result.output

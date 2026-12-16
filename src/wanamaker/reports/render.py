@@ -86,6 +86,61 @@ def render_trust_card(context: dict[str, Any]) -> str:
     return _render("trust_card.md.j2", context)
 
 
+SPEND_DIFFERENCE_TOLERANCE = 0.001
+"""Relative difference in total spend below which two plans count as equal.
+
+Small enough to catch any deliberate change to the budget, large enough to
+ignore rounding in hand-edited plan CSVs (#166).
+"""
+
+
+def spend_difference_note(
+    plan_name: str,
+    baseline_total: float,
+    plan_total: float,
+) -> str | None:
+    """Say when a plan spends a different total from its baseline (#166).
+
+    Rankings, deltas and ramp verdicts compare modelled outcomes only. When
+    the plans spend different totals, a higher outcome has not been shown to
+    pay for the extra spend, and a lower one may still be worth the saving.
+    Wanamaker has no profitability model, so it says so instead of netting
+    spend out.
+
+    Args:
+        plan_name: Name of the plan being compared with the baseline.
+        baseline_total: Baseline total spend over the plan periods.
+        plan_total: The plan's total spend over the same periods.
+
+    Returns:
+        One sentence, or ``None`` when the totals agree within
+        ``SPEND_DIFFERENCE_TOLERANCE``.
+
+    Examples:
+        >>> spend_difference_note("plan_b", 100_000.0, 100_000.0) is None
+        True
+        >>> note = spend_difference_note("plan_b", 100_000.0, 110_000.0)
+        >>> note.startswith("`plan_b` spends 10,000 more in total than the baseline (+10%).")
+        True
+    """
+    difference = plan_total - baseline_total
+    scale = max(abs(baseline_total), abs(plan_total))
+    if scale == 0.0 or abs(difference) <= SPEND_DIFFERENCE_TOLERANCE * scale:
+        return None
+    share = f" ({difference / baseline_total:+.0%})" if baseline_total != 0.0 else ""
+    if difference > 0:
+        return (
+            f"`{plan_name}` spends {difference:,.0f} more in total than the "
+            f"baseline{share}. The comparison covers modelled outcome only: a "
+            "higher outcome here has not been shown to cover the extra spend."
+        )
+    return (
+        f"`{plan_name}` spends {-difference:,.0f} less in total than the "
+        f"baseline{share}. The comparison covers modelled outcome only: it "
+        "does not count the money saved."
+    )
+
+
 def render_ramp_recommendation(context: dict[str, Any]) -> str:
     """Render a risk-adjusted allocation ramp recommendation (FR-5.6)."""
     return _render("ramp_recommendation.md.j2", context)
@@ -311,7 +366,19 @@ def build_ramp_recommendation_context(
         "blocking_reason": recommendation.blocking_reason,
         "candidates": candidates,
         "advisor_handoff": advisor_handoff,
+        "spend_note": _ramp_spend_note(recommendation),
     }
+
+
+def _ramp_spend_note(recommendation: Any) -> str | None:
+    """``spend_difference_note`` for the ramp's target, when totals are known."""
+    baseline_total = getattr(recommendation, "baseline_total_spend", None)
+    target_total = getattr(recommendation, "target_total_spend", None)
+    if baseline_total is None or target_total is None:
+        return None
+    return spend_difference_note(
+        recommendation.target_plan_name, float(baseline_total), float(target_total)
+    )
 
 
 _HELD_LABELS = {
@@ -377,6 +444,11 @@ def build_plan_suggestion_context(
             for plan in plans
             if plan.extrapolation_flags
         ],
+        "spend_differs": any(
+            spend_difference_note(plan.label, suggestion.baseline.total_spend, plan.total_spend)
+            is not None
+            for plan in plans
+        ),
         "spend_low": suggestion.spend_range[0],
         "spend_high": suggestion.spend_range[1],
         "max_channel_change": max_channel_change,

@@ -372,6 +372,27 @@ def test_report_explains_the_target_probability() -> None:
     assert "- 80%: not reached." in text
 
 
+def _report(**kwargs: float) -> str:
+    result = suggest_plan(
+        _summary(), _baseline(), _constraints(), seed=0, engine=_SqrtEngine(), **kwargs
+    )
+    return render_plan_suggestion(
+        build_plan_suggestion_context(
+            result, run_id="run1", max_channel_change=1.0, require_historical_support=False
+        )
+    )
+
+
+def test_report_says_when_a_plan_spends_a_different_total() -> None:
+    """#166: a plan with a bigger budget has not been shown to pay for it."""
+    baseline_total = float(_baseline()[["a", "b"]].to_numpy().sum())
+
+    assert "spend a different total from the baseline" not in _report()
+    text = _report(budget=baseline_total * 1.2)
+    assert "spend a different total from the baseline" in text
+    assert "do not count" in text
+
+
 def test_compare_scenarios_reports_target_probability() -> None:
     plans = [_baseline(), _baseline().assign(a=[400.0, 600.0])]
 
