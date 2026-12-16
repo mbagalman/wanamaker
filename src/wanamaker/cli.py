@@ -1093,6 +1093,8 @@ def compare_scenarios(
     results = run_compare(summary, plan_paths, seed_used, plan_engine, target=target)
 
     _print_scenario_comparison_table(results)
+    for note in _scenario_spend_notes(results):
+        typer.echo(f"  Note: {note}")
 
     report = _format_scenario_comparison_markdown(results, run_id)
     if target is not None:
@@ -2534,6 +2536,26 @@ def _print_scenario_comparison_table(results: list[Any]) -> None:
             )
 
 
+def _scenario_spend_notes(results: list[Any]) -> list[str]:
+    """One note per plan whose total spend differs from the baseline's (#166)."""
+    from wanamaker.reports import spend_difference_note
+
+    baseline_row = next((r for r in results if r.is_baseline), None)
+    if baseline_row is None:
+        return []
+    baseline_total = sum(baseline_row.total_spend_by_channel.values())
+    notes = []
+    for result in results:
+        if result.is_baseline:
+            continue
+        note = spend_difference_note(
+            result.plan_name, baseline_total, sum(result.total_spend_by_channel.values())
+        )
+        if note is not None:
+            notes.append(note)
+    return notes
+
+
 def _format_scenario_comparison_markdown(results: list[Any], run_id: str) -> str:
     """Produce the saved Markdown report for a scenario comparison.
 
@@ -2617,9 +2639,12 @@ def _format_scenario_comparison_markdown(results: list[Any], run_id: str) -> str
         lines.append("")
 
     flagged = [r for r in results if r.extrapolation_flags or r.spend_invariant_channels]
-    if flagged:
+    spend_notes = _scenario_spend_notes(results)
+    if flagged or spend_notes:
         lines.append("## Caveats")
         lines.append("")
+        for note in spend_notes:
+            lines.append(f"- {note}")
         for result in flagged:
             if result.spend_invariant_channels:
                 lines.append(
@@ -2854,6 +2879,18 @@ def _print_ramp_recommendation(recommendation: Any) -> None:
     typer.echo(f"  {recommendation.explanation}")
     if recommendation.blocking_reason:
         typer.echo(f"  Blocking reason: {recommendation.blocking_reason}")
+    if recommendation.baseline_total_spend is not None and (
+        recommendation.target_total_spend is not None
+    ):
+        from wanamaker.reports import spend_difference_note
+
+        note = spend_difference_note(
+            recommendation.target_plan_name,
+            recommendation.baseline_total_spend,
+            recommendation.target_total_spend,
+        )
+        if note is not None:
+            typer.echo(f"  Note: {note}")
 
     if not recommendation.candidates:
         return

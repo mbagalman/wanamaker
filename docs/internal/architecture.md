@@ -187,7 +187,7 @@ Implements `wanamaker diagnose` (FR-2). Runs before fitting; cannot be silently 
 |---|---|
 | `ready` | No blockers, no significant warnings |
 | `usable_with_warnings` | Model can fit; specific outputs should be treated with caution |
-| `diagnostic_only` | Model can fit but should not drive decisions |
+| `diagnostic_only` | Model can fit but should not drive decisions. Reserved: no check produces it yet (#163) |
 | `not_recommended` | Fundamental data problems; specific issues identified |
 
 ### 3.7 `engine/` -- Bayesian Engine Abstraction

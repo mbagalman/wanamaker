@@ -211,6 +211,14 @@ A few rules about plans:
 - **Plans in one comparison must cover the same periods.** A 13-week plan
   can't be ranked against a 12-week baseline; the totals would differ by a
   week of outcome. Give every plan the baseline's periods.
+- **Rankings compare outcome, not profit.** If one plan spends more than the
+  baseline and is expected to bring in more revenue, the comparison has not
+  shown that the extra revenue covers the extra spend. Wanamaker has no
+  margin or cost model. When totals differ, the report and the terminal output
+  say so; do that arithmetic yourself before calling the bigger plan better.
+  The same holds for a plan that spends less: a lower expected outcome may
+  still be worth the saving. See [Comparing Plans That Spend Different
+  Amounts](#comparing-plans-that-spend-different-amounts).
 - **A run forecasts from the data it was fit on.** If the input CSV has been
   edited or appended to since the fit, `forecast` and the other commands that
   forecast from a saved run stop with an error. Restore the original file, or
@@ -433,6 +441,43 @@ make the model look better while making the marketing estimates worse.
 A channel with the highest mean ROI is not always the best place to move budget.
 Look at the interval, saturation identifiability, historical spend range, and
 operational reality.
+
+### Comparing Plans That Spend Different Amounts
+
+`compare-scenarios`, `recommend-ramp` and `suggest-plan` all compare a plan's
+modelled outcome with the baseline's. That is the right question when the
+budget is fixed and only the split changes. When the totals differ, "beats the
+baseline" means "brings in more modelled outcome," not "is the better use of
+money." A plan that spends 10% more and is expected to bring in 3% more
+revenue will rank above the baseline, and may still lose money once margin is
+counted.
+
+Wanamaker adds a note to the comparison, ramp and suggestion reports whenever
+a plan's total spend differs from the baseline's by more than 0.1%. It does
+not net the spend out, because it does not know your margins. For a fair
+read, either compare plans with the same total, or take the expected change in
+outcome (and its interval) and set it against the change in spend yourself.
+
+A ramp toward a bigger budget has the same limit: the verdict says how far the
+model supports moving toward the target plan's outcome, not whether the extra
+spend pays.
+
+### Weekly Totals in Suggested Plans
+
+`suggest-scenarios` and `suggest-plan` move money between channels by changing
+each channel's level across the whole plan, keeping its week-by-week shape
+from the baseline. Holding the overall budget does not hold each week's total:
+moving money from a channel concentrated in early weeks to one spread evenly
+changes how much is spent in each week. If a weekly cash or pacing limit
+matters, check the weekly totals in the candidate CSVs before using them.
+
+`suggest-scenarios` also stops at `top_n` candidates *before* ranking. It
+works through moves in a fixed order (from the lowest-ROI channel to the
+highest-ROI channel, largest move first) and keeps the first `top_n` that
+pass every constraint. If you then filter those candidates on something the
+generator did not check, such as a weekly limit, you may be left with none,
+even though other moves would have passed. Raising `top_n` (up to 20) gives a
+filter more to work with.
 
 ### Reading Average ROI as the Return on More Spend
 

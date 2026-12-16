@@ -45,6 +45,13 @@ and changes only its level.
 
 {% endfor %}
 
+{% if spend_differs %}
+Some of these plans spend a different total from the baseline. "Change vs
+baseline" and "P(beats baseline)" compare modelled outcome only: they do not
+show whether a higher outcome covers the extra spend, and they do not count
+money saved.
+
+{% endif %}
 {% if target is not none %}
 "P(reaches target)" is the share of the model's simulations in which the plan's
 total outcome reaches the full target. 80% means four simulations in five reach

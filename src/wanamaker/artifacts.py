@@ -634,4 +634,11 @@ def deserialize_ramp_recommendation(json_str: str) -> Any:
         candidates=candidates,
         explanation=d["explanation"],
         blocking_reason=d.get("blocking_reason"),
+        baseline_total_spend=_optional_float(d.get("baseline_total_spend")),
+        target_total_spend=_optional_float(d.get("target_total_spend")),
     )
+
+
+def _optional_float(value: Any) -> float | None:
+    """``float(value)``, or ``None`` for a field absent from an older artifact."""
+    return None if value is None else float(value)
