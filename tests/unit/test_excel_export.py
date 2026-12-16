@@ -422,7 +422,8 @@ def test_scenarios_sheet_total_interval_uses_the_forecast_level() -> None:
     )
     low, high, level = _scenario_cells(forecast)
     assert (low, high) == total_interval(forecast)
-    assert high - low == 79.0  # type: ignore[operator]
+    # floor(0.8 * 100) + 1 = 81 draws, as ArviZ counts them (#158).
+    assert high - low == 80.0  # type: ignore[operator]
     assert level == 0.8
 
 

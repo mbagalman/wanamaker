@@ -277,7 +277,17 @@ def channel_limits(
 
         low = baseline * (1.0 - constraints.max_channel_change)
         high = baseline * (1.0 + constraints.max_channel_change)
-        high = min(high, baseline * RESPONSE_GRID[-1])
+        if high > baseline * RESPONSE_GRID[-1] * (1.0 + 1e-12):
+            # The config caps max_channel_change at 1, so this can't happen
+            # through the CLI; refuse rather than silently cutting the limit
+            # to the end of the response grid (#158).
+            raise ValueError(
+                f"max_channel_change {constraints.max_channel_change:g} would let channel "
+                f"{channel!r} reach {1.0 + constraints.max_channel_change:g}x its baseline "
+                f"spend, but suggested plans are evaluated only up to "
+                f"{RESPONSE_GRID[-1]:g}x. Use a max_channel_change of at most "
+                f"{RESPONSE_GRID[-1] - 1.0:g}."
+            )
         if constraints.require_historical_support:
             # Scaling must keep every period inside the spend the model saw. A
             # baseline already outside that range isn't moved further out.

@@ -76,5 +76,8 @@ def hill_saturation(
         return out
 
     log_ratio = slope * (np.log(spend[positive]) - np.log(ec50))
-    out[positive] = 1.0 / (1.0 + np.exp(-log_ratio))
+    # 1 / (1 + exp(-z)) written as exp(-log(1 + exp(-z))): logaddexp is
+    # stable for any z, so a tiny spend / ec50 ratio gives 0 without the
+    # overflow warning the direct form raises (#158).
+    out[positive] = np.exp(-np.logaddexp(0.0, -log_ratio))
     return out

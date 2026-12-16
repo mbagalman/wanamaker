@@ -643,7 +643,10 @@ def test_scenario_total_interval_matches_comparison_when_draws_cancel() -> None:
 
 
 def test_scenario_total_interval_uses_the_forecast_level_for_varying_totals() -> None:
-    """Totals 1..100 at an 80 % level: the shortest interval spans 80 draws."""
+    """Totals 1..100 at an 80 % level: the shortest interval spans 81 draws.
+
+    ``floor(0.8 * 100) + 1``, as ArviZ counts them (#158).
+    """
     from wanamaker.forecast import total_interval
     from wanamaker.reports.showcase import _scenario_block
 
@@ -652,7 +655,7 @@ def test_scenario_total_interval_uses_the_forecast_level_for_varying_totals() ->
     block = _scenario_block(forecast, "A", None)
     low, high = block["hdi_low_total"], block["hdi_high_total"]
     assert (low, high) == total_interval(forecast)
-    assert high - low == 79.0
+    assert high - low == 80.0
     assert block["interval_percent"] == 80
 
 

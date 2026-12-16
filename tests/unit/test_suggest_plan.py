@@ -307,6 +307,22 @@ def test_response_grid_covers_zero_to_twice_baseline() -> None:
     assert 1.0 in RESPONSE_GRID
 
 
+def test_limits_beyond_the_response_grid_are_refused_not_cut() -> None:
+    # #158: the grid stops at 2x baseline. A max_channel_change above 1 used
+    # to be cut to 2x without a word; now it is refused with the fix.
+    with pytest.raises(ValueError, match="evaluated only up to 2x.*at most 1"):
+        channel_limits(_summary(), _baseline(), _constraints(max_channel_change=1.5))
+
+
+def test_max_spend_above_the_change_limit_has_no_effect() -> None:
+    # Documented in api_reference.md: bounds only tighten max_channel_change.
+    limits = channel_limits(
+        _summary(), _baseline(), _constraints(max_channel_change=0.2, max_spend=(("a", 5000.0),))
+    )
+    by_channel = {limit.channel: limit for limit in limits}
+    assert by_channel["a"].high == pytest.approx(600.0)
+
+
 # ---------------------------------------------------------------------------
 # Report text and scenario comparison
 # ---------------------------------------------------------------------------
