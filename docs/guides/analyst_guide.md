@@ -267,9 +267,7 @@ constraints = resolve_scenario_generation_constraints(run.config)
 plans = suggest_plan(
     run.summary, "plans/current.csv", constraints, run.seed, run.engine, budget=250_000
 )
-candidates = suggest_scenarios(
-    run.summary, "plans/current.csv", constraints, run.seed, run.engine
-)
+candidates = suggest_scenarios(run.summary, "plans/current.csv", constraints, run.seed, run.engine)
 ```
 
 These match `wanamaker suggest-plan` and `wanamaker suggest-scenarios` run

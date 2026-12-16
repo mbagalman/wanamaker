@@ -330,8 +330,7 @@ def _read_manifest(paths: RunPaths) -> dict[str, Any]:
         return dict(load_manifest(paths.manifest.read_text()))
     except ValueError as exc:
         raise SavedRunError(
-            f"the manifest for run {paths.root.name!r} ({paths.manifest}) can't be read: "
-            f"{exc}"
+            f"the manifest for run {paths.root.name!r} ({paths.manifest}) can't be read: {exc}"
         ) from exc
 
 
