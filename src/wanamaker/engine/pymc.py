@@ -35,6 +35,7 @@ from wanamaker.engine.summary import (
     ChannelContributionSummary,
     ConvergenceSummary,
     FitWithoutLiftTests,
+    ForecastLayout,
     LiftTestWindowSummary,
     OverallRoiSummary,
     ParameterSummary,
@@ -428,6 +429,28 @@ class PyMCEngine:
             return self._posterior_predictive_in_sample(raw, seed)
         _validate_new_data(raw, new_data)
         return self._posterior_predictive_forecast(raw, new_data, seed)
+
+    def forecast_layout(self, posterior: Posterior, new_data: pd.DataFrame) -> ForecastLayout:
+        """Where ``posterior_predictive`` would place a plan, without sampling (#162).
+
+        Runs the same validation and the same placement code as a forecast:
+        the fitted rows carried in as history, the zero-spend gap before the
+        plan, and any fitted rows the plan replaces.
+
+        Args:
+            posterior: A ``Posterior`` from ``fit`` or ``load_posterior``.
+            new_data: The plan, as for ``posterior_predictive``.
+
+        Returns:
+            The plan's ``ForecastLayout``.
+
+        Raises:
+            ValueError: If ``new_data`` is not a valid plan, as for
+                ``posterior_predictive``.
+        """
+        raw = _as_pymc_raw(posterior)
+        _validate_new_data(raw, new_data)
+        return _forecast_layout(raw, new_data)
 
     def _posterior_predictive_in_sample(
         self, raw: PyMCRawPosterior, seed: int
@@ -1748,25 +1771,58 @@ def _forecast_history_layout(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> t
     given zero spend. Adstock decays once per row, so they are counted at the
     fitted data's cadence (months for monthly data), not in weeks.
     """
+    layout = _forecast_layout(raw, new_data)
+    return layout.history_periods, layout.gap_periods
+
+
+def _forecast_layout(raw: PyMCRawPosterior, new_data: pd.DataFrame) -> ForecastLayout:
+    """Place a plan relative to the fitted data; see ``_forecast_history_layout``.
+
+    The one implementation behind both the forecast's data layout and the
+    plan inspection (#162), so the two cannot disagree.
+    """
     n_fitted = raw.n_train_periods or int(raw.idata.posterior.sizes.get(_TIME_COORD_NAME, 0))
+    labels = list(raw.period_labels or [])
+    fitted_start = labels[0] if labels else None
+    fitted_end = labels[-1] if labels else None
+
+    def _undated() -> ForecastLayout:
+        return ForecastLayout(
+            fitted_periods=n_fitted,
+            history_periods=n_fitted,
+            gap_periods=0,
+            placed_by_date=False,
+            fitted_start=fitted_start,
+            fitted_end=fitted_end,
+        )
+
     date_candidates = [c for c in (raw.date_column, "period") if c and c in new_data.columns]
     if raw.train_start_timestamp is None or not raw.period_labels or not date_candidates:
-        return n_fitted, 0
+        return _undated()
     try:
         fitted_dates = pd.DatetimeIndex(pd.to_datetime(raw.period_labels))
     except (ValueError, TypeError):
-        return n_fitted, 0
+        return _undated()
     for col in date_candidates:
         try:
             plan_start = pd.Timestamp(pd.to_datetime(new_data[col]).min())
         except (ValueError, TypeError):
             continue
         n_prefix = int(np.sum(fitted_dates < plan_start))
-        if n_prefix < len(fitted_dates):
-            return n_prefix, 0
-        periods_after = (plan_start - fitted_dates[-1]) / _fitted_period(raw)
-        return n_prefix, max(int(round(periods_after)) - 1, 0)
-    return n_fitted, 0
+        n_gap = 0
+        if n_prefix >= len(fitted_dates):
+            periods_after = (plan_start - fitted_dates[-1]) / _fitted_period(raw)
+            n_gap = max(int(round(periods_after)) - 1, 0)
+        return ForecastLayout(
+            fitted_periods=len(fitted_dates),
+            history_periods=n_prefix,
+            gap_periods=n_gap,
+            placed_by_date=True,
+            fitted_start=fitted_start,
+            fitted_end=fitted_end,
+            plan_start=str(plan_start.date()),
+        )
+    return _undated()
 
 
 def _fitted_history(raw: PyMCRawPosterior, name: str, n_rows: int) -> NDArray[np.float64]:

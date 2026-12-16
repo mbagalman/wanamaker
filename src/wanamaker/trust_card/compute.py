@@ -68,6 +68,7 @@ def build_trust_card(
     lift_test_priors: Mapping[str, LiftPrior] | None = None,
     spend_by_channel: Mapping[str, float] | None = None,
     validation_skipped: bool = False,
+    refreshed_from: str | None = None,
 ) -> TrustCard:
     """Build a v1 Trust Card from completed fit artifacts.
 
@@ -89,6 +90,9 @@ def build_trust_card(
         validation_skipped: When ``True`` (the run used ``--skip-validation``),
             includes a ``weak`` ``data_validation`` dimension flagging that
             pre-fit readiness checks were bypassed (FR-2.4).
+        refreshed_from: The previous run's ID when this run is a refresh.
+            With no ``refresh_diff``, refresh stability is then included as
+            not evaluated instead of omitted.
 
     Returns:
         Trust card with deterministic v1 dimensions.
@@ -102,6 +106,8 @@ def build_trust_card(
 
     if refresh_diff is not None:
         dimensions.append(refresh_stability_dimension(refresh_diff))
+    elif refreshed_from is not None:
+        dimensions.append(refresh_stability_not_evaluated_dimension(refreshed_from or None))
     if lift_test_priors:
         dimensions.append(
             lift_test_consistency_dimension(
@@ -205,6 +211,19 @@ def holdout_accuracy_dimension(
     treated as holdout evidence.
     """
     predictive = summary.holdout_predictive
+    if predictive is not None and actuals is None:
+        return TrustDimension(
+            name="holdout_accuracy",
+            status=TrustStatus.MODERATE,
+            explanation=(
+                "Not evaluated: this run forecast a holdout period, but the actual "
+                "values for those weeks could not be read from the input data, so the "
+                "forecasts were not scored. Counted as moderate as a precaution, not as "
+                "a finding. Check that the input CSV's dates match the run's holdout "
+                "weeks."
+            ),
+            incomplete_check=NOT_EVALUATED,
+        )
     if predictive is None or actuals is None:
         return TrustDimension(
             name="holdout_accuracy",
@@ -249,6 +268,27 @@ def holdout_accuracy_dimension(
         name="holdout_accuracy",
         status=status,
         explanation=f"Holdout WAPE is {wape:.1%}.",
+    )
+
+
+def refresh_stability_not_evaluated_dimension(previous_run_id: str | None) -> TrustDimension:
+    """Refresh stability for a refreshed run whose diff can't be read.
+
+    A refresh run always writes ``refresh_diff.json``. When it is missing,
+    the check is kept on the card as not evaluated instead of dropped, so
+    the card is never cleaner than the evidence (#161).
+    """
+    source = f" from run {previous_run_id}" if previous_run_id else ""
+    return TrustDimension(
+        name="refresh_stability",
+        status=TrustStatus.MODERATE,
+        explanation=(
+            f"Not evaluated: this run was refreshed{source}, but its refresh diff "
+            "(refresh_diff.json) is missing, so how far the estimates moved was not "
+            "checked. Counted as moderate as a precaution, not as a finding. Restore "
+            "the file or re-run 'wanamaker refresh'."
+        ),
+        incomplete_check=NOT_EVALUATED,
     )
 
 

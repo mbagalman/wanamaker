@@ -35,8 +35,11 @@ if TYPE_CHECKING:
     from wanamaker.artifacts import RunPaths
     from wanamaker.config import WanamakerConfig
     from wanamaker.engine.summary import PosteriorSummary
+    from wanamaker.forecast.inspection import PlanInspection
     from wanamaker.forecast.posterior_predictive import ForecastResult
+    from wanamaker.forecast.ramp import RampRecommendation, RiskTolerance
     from wanamaker.forecast.scenarios import ScenarioComparisonResult
+    from wanamaker.trust_card.card import TrustCard
 
 DEFAULT_ARTIFACT_DIR = Path(".wanamaker")
 
@@ -85,20 +88,30 @@ class PosteriorBoundEngine:
             self._posterior, self._with_controls(new_data), multipliers, seed
         )
 
+    def forecast_layout(self, new_data: Any) -> Any:
+        """Where the forecast would place ``new_data`` (see ``wanamaker.forecast.inspection``)."""
+        return self._engine.forecast_layout(self._posterior, self._with_controls(new_data))
+
+    def control_assumptions(self, new_data: Any) -> Any:
+        """The control values the forecast would use for ``new_data``, with their sources."""
+        _, assumptions = self._fill_controls(new_data)
+        return assumptions
+
     def _with_controls(self, new_data: Any) -> Any:
         """Fill control columns the plan leaves out with their fitted means."""
-        data_for_engine = new_data
+        data_for_engine, _ = self._fill_controls(new_data)
+        return data_for_engine
+
+    def _fill_controls(self, new_data: Any) -> tuple[Any, list[Any]]:
+        from wanamaker.forecast.inspection import control_assumptions_for
+
         raw = getattr(self._posterior, "raw", None)
         model_spec = getattr(raw, "model_spec", None)
         control_columns = list(getattr(model_spec, "control_columns", []) or [])
-        if control_columns and hasattr(new_data, "columns"):
-            missing_controls = [c for c in control_columns if c not in new_data.columns]
-            if missing_controls:
-                control_means = dict(getattr(raw, "control_means", {}) or {})
-                data_for_engine = new_data.copy()
-                for col in missing_controls:
-                    data_for_engine[col] = float(control_means.get(col, 0.0))
-        return data_for_engine
+        if not control_columns or not hasattr(new_data, "columns"):
+            return new_data, []
+        control_means = dict(getattr(raw, "control_means", {}) or {})
+        return control_assumptions_for(new_data, control_columns, control_means)
 
 
 @dataclass(frozen=True)
@@ -175,8 +188,254 @@ class SavedRun:
 
         return compare_scenarios(self.summary, list(plans), self._seed(seed), self.engine)
 
+    def inspect_plan(self, plan: str | Path | pd.DataFrame) -> PlanInspection:
+        """Report what forecasting ``plan`` will assume, without sampling (#162).
+
+        The preview comes from the same preparation code ``forecast`` runs:
+        how the plan lines up with the fitted data, periods between the end
+        of the fitted data and the plan that will be forecast with zero
+        spend, fitted periods the plan replaces, and each control's values
+        and source (supplied, fitted mean or zero fallback).
+
+        Args:
+            plan: A plan CSV path or ``DataFrame``, as for ``forecast``.
+
+        Returns:
+            A ``PlanInspection`` whose ``notes`` say each assumption in plain
+            English.
+
+        Raises:
+            ValueError: If the plan is malformed, as ``forecast`` would.
+        """
+        from wanamaker.forecast.inspection import inspect_plan
+
+        return inspect_plan(self.summary, plan, self.engine)
+
+    def trust_card(self) -> TrustCard:
+        """The run's Trust Card, built exactly as the CLI builds it.
+
+        Same card as ``wanamaker trust-card`` and the one ``recommend-ramp``
+        sizes moves with: holdout accuracy, spend variability and lift-test
+        checks are rebuilt from the run's input files, the refresh diff is
+        read for a refreshed run, and checks that were not run stay marked
+        not evaluated. See ``build_run_trust_card``.
+
+        Raises:
+            SavedRunError: If the input or lift-test CSV has changed since
+                the fit, or the refresh diff can't be read.
+        """
+        return build_run_trust_card(self.paths, self.summary, self.config)
+
+    def recommend_ramp(
+        self,
+        baseline: str | Path | pd.DataFrame,
+        target: str | Path | pd.DataFrame,
+        seed: int | None = None,
+        risk_tolerance: RiskTolerance | None = None,
+    ) -> RampRecommendation:
+        """Recommend how much of a move from ``baseline`` to ``target`` to make now.
+
+        Same computation as ``wanamaker recommend-ramp``, sized with this
+        run's Trust Card (``trust_card()``).
+
+        Args:
+            baseline: The current plan, as a CSV path or ``DataFrame``.
+            target: The plan to move toward, with the same periods.
+            seed: Posterior-predictive seed. Defaults to the run's seed.
+            risk_tolerance: Risk settings. Defaults to the CLI's defaults.
+
+        Returns:
+            A ``RampRecommendation`` with the verdict, the recommended
+            fraction and every candidate on the ladder.
+
+        Raises:
+            SavedRunError: If the Trust Card can't be built (see
+                ``trust_card``).
+            ValueError: If the plans are malformed or don't line up.
+        """
+        from wanamaker.forecast.ramp import RiskTolerance
+        from wanamaker.forecast.ramp import recommend_ramp as run_recommend_ramp
+
+        return run_recommend_ramp(
+            self.summary,
+            baseline,
+            target,
+            self._seed(seed),
+            self.engine,
+            trust_card=self.trust_card(),
+            risk_tolerance=risk_tolerance if risk_tolerance is not None else RiskTolerance(),
+        )
+
     def _seed(self, seed: int | None) -> int:
         return self.seed if seed is None else int(seed)
+
+
+def build_run_trust_card(
+    paths: RunPaths,
+    summary: PosteriorSummary,
+    cfg: WanamakerConfig,
+) -> TrustCard:
+    """Build a saved run's Trust Card from its artifacts (FR-5.4).
+
+    This is the one place the card for a saved run is built; the CLI's
+    ``report``, ``showcase``, ``trust-card``, ``export`` and
+    ``recommend-ramp`` and ``SavedRun.trust_card`` all call it, so a Python
+    caller gets the same card and the same ramp sizing as the CLI.
+
+    The holdout accuracy, spend variability and lift-test checks are rebuilt
+    from the run's input files, so both are verified against the hashes
+    recorded at fit time first. A refreshed run's ``refresh_diff.json`` is
+    read for the refresh-stability check; if it is missing, that check is
+    kept as not evaluated rather than dropped. No missing artifact makes the
+    card cleaner.
+
+    Args:
+        paths: The run's ``RunPaths``.
+        summary: The run's posterior summary.
+        cfg: The run's configuration, with its CSV paths as they are now.
+
+    Returns:
+        The run's ``TrustCard``.
+
+    Raises:
+        SavedRunError: If the input or lift-test CSV is missing or has
+            changed since the fit, or the refresh diff can't be read.
+    """
+    card, _ = run_trust_card_and_spend(paths, summary, cfg)
+    return card
+
+
+def run_trust_card_and_spend(
+    paths: RunPaths,
+    summary: PosteriorSummary,
+    cfg: WanamakerConfig,
+) -> tuple[TrustCard, dict[str, float] | None]:
+    """``build_run_trust_card`` plus total spend per channel over the training data.
+
+    The CLI uses the spend totals for the Experiment Advisor's wording.
+    """
+    from wanamaker.artifacts import deserialize_refresh_diff
+    from wanamaker.trust_card.compute import build_trust_card
+
+    run_id = paths.root.name
+    check_input_data_unchanged(paths, Path(cfg.data.csv_path), run_id)
+    check_lift_tests_unchanged(paths, cfg, run_id)
+    refresh_diff = None
+    if paths.refresh_diff.exists():
+        try:
+            refresh_diff = deserialize_refresh_diff(paths.refresh_diff.read_text())
+        except (ValueError, KeyError, TypeError) as exc:
+            raise SavedRunError(
+                f"the refresh diff for run {run_id!r} ({paths.refresh_diff}) can't be read: "
+                f"{exc}. Restore the file or re-run 'wanamaker refresh'."
+            ) from exc
+    manifest = _read_manifest(paths)
+    anchoring = manifest.get("anchoring") or {}
+    refreshed_from = anchoring.get("previous_run_id") if isinstance(anchoring, dict) else None
+    spend_by_channel, spend_cv_by_channel, holdout_actuals = training_data_diagnostics(cfg, summary)
+    card = build_trust_card(
+        summary,
+        holdout_actuals=holdout_actuals,
+        refresh_diff=refresh_diff,
+        spend_cv_by_channel=spend_cv_by_channel,
+        lift_test_priors=lift_priors_if_any(cfg),
+        spend_by_channel=spend_by_channel,
+        validation_skipped=bool(manifest.get("skip_validation", False)),
+        refreshed_from=str(refreshed_from) if refreshed_from is not None else None,
+    )
+    return card, spend_by_channel
+
+
+def _read_manifest(paths: RunPaths) -> dict[str, Any]:
+    """The run's manifest, or ``{}`` if the run has none.
+
+    An unreadable manifest is an error, not an empty one: it records whether
+    validation was skipped and which run a refresh came from, and dropping
+    those would make the Trust Card cleaner than the run deserves.
+
+    Raises:
+        SavedRunError: If the manifest exists but can't be read.
+    """
+    from wanamaker.artifacts import load_manifest
+
+    if not paths.manifest.exists():
+        return {}
+    try:
+        return dict(load_manifest(paths.manifest.read_text()))
+    except ValueError as exc:
+        raise SavedRunError(
+            f"the manifest for run {paths.root.name!r} ({paths.manifest}) can't be read: {exc}"
+        ) from exc
+
+
+def lift_priors_if_any(cfg: WanamakerConfig) -> Any:
+    """Lift-test priors keyed by channel if the config supplies them, else ``None``.
+
+    The Trust Card's lift-test-consistency dimension is included only when
+    calibration data is part of the run.
+    """
+    from wanamaker.model.builder import build_model_spec
+
+    calibration = getattr(cfg, "calibration", None)
+    lift_tests = getattr(calibration, "lift_tests", None)
+    legacy_path = getattr(cfg.data, "lift_test_csv", None)
+    if lift_tests is None and legacy_path is None:
+        return None
+    spec = build_model_spec(cfg)
+    return spec.lift_test_priors or None
+
+
+def training_data_diagnostics(
+    cfg: WanamakerConfig,
+    summary: PosteriorSummary | None,
+) -> tuple[dict[str, float] | None, dict[str, float] | None, list[float] | None]:
+    """Spend totals, spend CVs and aligned holdout actuals from the training CSV.
+
+    Returns ``(spend_by_channel, spend_cv_by_channel, holdout_actuals)``. Any
+    entry is ``None`` when the columns or periods it needs are not available;
+    the Trust Card then marks the dependent check not evaluated.
+    """
+    from wanamaker.data.io import load_input_csv
+
+    csv_path = getattr(cfg.data, "csv_path", None)
+    if csv_path is None or not Path(csv_path).exists():
+        return None, None, None
+
+    data = load_input_csv(cfg.data)
+    spend_columns = list(cfg.data.spend_columns or [])
+    spend_by_channel: dict[str, float] | None = None
+    spend_cv_by_channel: dict[str, float] | None = None
+    if spend_columns and all(col in data.columns for col in spend_columns):
+        spend_by_channel = {col: float(data[col].sum()) for col in spend_columns}
+        cvs: dict[str, float] = {}
+        for col in spend_columns:
+            series = data[col].dropna().astype(float)
+            if series.empty:
+                cvs[col] = 0.0
+            else:
+                mean_abs = abs(float(series.mean()))
+                std = float(series.std(ddof=0))
+                cvs[col] = 0.0 if mean_abs == 0.0 else std / mean_abs
+        spend_cv_by_channel = cvs
+
+    holdout_actuals: list[float] | None = None
+    predictive = getattr(summary, "holdout_predictive", None)
+    if (
+        predictive is not None
+        and predictive.periods
+        and cfg.data.date_column in data.columns
+        and cfg.data.target_column in data.columns
+    ):
+        # Match predictive period strings against training CSV dates.
+        date_keys = data[cfg.data.date_column].astype(str)
+        target_by_date: dict[str, float] = {}
+        for key, val in zip(date_keys, data[cfg.data.target_column].astype(float), strict=True):
+            target_by_date[key] = float(val)
+        pred_keys = [str(p) for p in predictive.periods]
+        if all(key in target_by_date for key in pred_keys):
+            holdout_actuals = [target_by_date[key] for key in pred_keys]
+
+    return spend_by_channel, spend_cv_by_channel, holdout_actuals
 
 
 def check_input_data_unchanged(paths: RunPaths, csv_path: Path, run_id: str) -> None:

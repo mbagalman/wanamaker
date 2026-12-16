@@ -25,6 +25,7 @@ from wanamaker.engine.base import Posterior
 from wanamaker.engine.summary import (
     ChannelContributionSummary,
     ConvergenceSummary,
+    ForecastLayout,
     PosteriorSummary,
     PredictiveSummary,
 )
@@ -171,10 +172,23 @@ def stub_engine(monkeypatch: pytest.MonkeyPatch):
             draws=[(mean * factor).tolist() for factor in (0.8, 1.0, 1.2)],
         )
 
+    def _forecast_layout(self: Any, posterior: Any, new_data: Any) -> ForecastLayout:
+        captured.setdefault("layout_calls", 0)
+        captured["layout_calls"] += 1
+        return ForecastLayout(
+            fitted_periods=4,
+            history_periods=4,
+            gap_periods=0,
+            placed_by_date=False,
+            fitted_start="2024-01-01",
+            fitted_end="2024-01-22",
+        )
+
     monkeypatch.setattr("wanamaker.engine.pymc.PyMCEngine.load_posterior", _load_posterior)
     monkeypatch.setattr(
         "wanamaker.engine.pymc.PyMCEngine.posterior_predictive", _posterior_predictive
     )
+    monkeypatch.setattr("wanamaker.engine.pymc.PyMCEngine.forecast_layout", _forecast_layout)
     return captured
 
 
@@ -286,6 +300,29 @@ class TestForecastErrors:
 
 
 class TestForecastHappyPath:
+    def test_prints_and_saves_plan_assumptions(self, tmp_path: Path, stub_engine) -> None:
+        # #162: what the forecast assumes is shown before anyone reads the numbers.
+        artifact_dir = tmp_path / ".wanamaker"
+        csv = _write_data_csv(tmp_path)
+        run_dir = _write_run(tmp_path, csv_path=csv, artifact_dir=artifact_dir)
+        plan = _write_plan_csv(tmp_path)
+
+        from wanamaker.cli import app
+
+        result = runner.invoke(
+            app,
+            ["forecast", "--run-id", "00000000_20260101T000000Z", "--plan", str(plan)]
+            + ["--artifact-dir", str(artifact_dir)],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert stub_engine["layout_calls"] == 1
+        # The stub engine reports an undated layout.
+        assert "Plan assumptions:" in result.output
+        assert "placed directly after the last fitted period (2024-01-22)" in result.output
+        report = (run_dir / "forecast_plan.md").read_text()
+        assert "## Plan assumptions" in report
+
     def test_writes_markdown_report_and_predictive_table(self, tmp_path: Path, stub_engine) -> None:
         artifact_dir = tmp_path / ".wanamaker"
         csv = _write_data_csv(tmp_path)
