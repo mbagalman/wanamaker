@@ -512,8 +512,14 @@ def test_comparison_model_sees_neither_lift_tests_nor_anchoring() -> None:
     point = {name: value + 0.3 for name, value in plain.initial_point().items()}
     expected = plain.compile_logp()(point)
     np.testing.assert_allclose(comparison.compile_logp()(point), expected, rtol=1e-12)
-    # The anchoring was real: it changes how the coefficient is parameterized.
-    assert calibrated.initial_point().keys() != plain.initial_point().keys()
+    # The anchoring was real: with the lift tests removed but the anchors
+    # kept, the density differs from the plain model's at the same point.
+    # (Anchored and unanchored coefficients share the log transform, #150, so
+    # their value variables have the same names.)
+    anchored_only = build(dataclasses.replace(full_spec, lift_test_priors={}))
+    assert anchored_only.initial_point().keys() == plain.initial_point().keys()
+    assert not np.isclose(anchored_only.compile_logp()(point), expected, rtol=1e-6)
+    assert "lift_test__tv__0" in calibrated.named_vars
 
 
 def test_dated_lift_tests_calibrate_the_roi_over_their_own_weeks() -> None:
@@ -933,6 +939,39 @@ def test_anchored_lognormal_prior_has_exact_mixture_density() -> None:
     np.testing.assert_allclose(logp, expected, rtol=1e-9)
     # The sampler works on log(half_life): both components share PyMC's log transform.
     assert model.rvs_to_transforms[model["half_life"]] is not None
+
+
+def test_anchored_coefficient_prior_has_exact_mixture_density() -> None:
+    """FR-4.4 / #150: the coefficient anchor is (1-w)·HalfNormal + w·LogNormal.
+
+    Worked example at w=0.3, default HalfNormal(250), previous posterior mean
+    100 / sd 100. The LogNormal component has exactly that mean and sd; the
+    old TruncatedNormal(100, 100, lower=0) had mean 128.8 and sd 79.4.
+    """
+    _require_engine_tests()
+    import math
+
+    import pymc as pm
+    from scipy.stats import halfnorm, lognorm
+
+    from wanamaker.engine.pymc import _coefficient_prior, _lognormal_params_from_moments
+
+    w = 0.3
+    mu_p, sig_p = _lognormal_params_from_moments(100.0, 100.0)
+    with pm.Model() as model:
+        _coefficient_prior(
+            pm, "coef", AnchoredPrior(mean=100.0, sd=100.0, weight=w), default_sigma=250.0
+        )
+    xs = np.array([1.0, 50.0, 100.0, 400.0])
+    logp = pm.logp(model["coef"], xs).eval()
+    expected = np.log(
+        (1 - w) * halfnorm.pdf(xs, scale=250.0) + w * lognorm.pdf(xs, s=sig_p, scale=math.exp(mu_p))
+    )
+    # PyMC's HalfNormal normalising constant differs from scipy's by a fixed
+    # ~9e-8 in log space; everything else agrees to float64 rounding.
+    np.testing.assert_allclose(logp, expected, rtol=0, atol=2e-7)
+    # Both components use the log transform, so NUTS samples log(coefficient).
+    assert type(model.rvs_to_transforms[model["coef"]]).__name__ == "LogTransform"
 
 
 @pytest.mark.parametrize("family", ["geometric", "weibull"])

@@ -32,6 +32,7 @@ from wanamaker.engine.pymc import (
     _holdout_mask,
     _is_spend_invariant,
     _lift_window_mask,
+    _lognormal_params_from_moments,
     _resolve_channel_priors,
     _safe_target_std,
     _training_time_grid,
@@ -273,6 +274,7 @@ class _FakePyMC:
     def __init__(self) -> None:
         self.HalfNormal = _FakeDistFactory("HalfNormal")
         self.TruncatedNormal = _FakeDistFactory("TruncatedNormal")
+        self.LogNormal = _FakeDistFactory("LogNormal")
         self.Normal = _FakeDistFactory("Normal")
         self.Mixture = _FakeDistFactory("Mixture")
 
@@ -289,15 +291,18 @@ class TestControlAndCoefficientPriors:
         res = _coefficient_prior(fake_pm, "channel__tv__coefficient", ap, default_sigma=10000.0)
         assert res == ("HalfNormal", "channel__tv__coefficient", {"sigma": 10000.0})
 
-    def test_coefficient_prior_anchor_weight_one_uses_truncated_normal(self) -> None:
+    def test_coefficient_prior_anchor_weight_one_uses_moment_matched_lognormal(self) -> None:
+        # Worked example (#150): previous posterior mean 100, sd 100, so cv = 1:
+        #   sigma_log = sqrt(log 2)                = 0.8325546111576977
+        #   mu_log    = log(100) - 0.5 * log 2     = 4.258596595708119
         fake_pm = _FakePyMC()
-        ap = AnchoredPrior(mean=5000.0, sd=400.0, weight=1.0)
-        res = _coefficient_prior(fake_pm, "channel__tv__coefficient", ap, default_sigma=10000.0)
-        assert res == (
-            "TruncatedNormal",
-            "channel__tv__coefficient",
-            {"mu": 5000.0, "sigma": 400.0, "lower": 0.0},
+        ap = AnchoredPrior(mean=100.0, sd=100.0, weight=1.0)
+        kind, name, kwargs = _coefficient_prior(
+            fake_pm, "channel__tv__coefficient", ap, default_sigma=10000.0
         )
+        assert (kind, name) == ("LogNormal", "channel__tv__coefficient")
+        assert kwargs["mu"] == pytest.approx(4.258596595708119, rel=1e-12)
+        assert kwargs["sigma"] == pytest.approx(0.8325546111576977, rel=1e-12)
 
     def test_coefficient_prior_anchor_intermediate_uses_exact_mixture(self) -> None:
         fake_pm = _FakePyMC()
@@ -307,10 +312,36 @@ class TestControlAndCoefficientPriors:
         assert kind == "Mixture"
         assert name == "channel__tv__coefficient"
         assert kwargs["w"] == pytest.approx([0.7, 0.3])
+        mu_prev, sigma_prev = _lognormal_params_from_moments(5000.0, 400.0)
         assert kwargs["comp_dists"] == [
-            ("TruncatedNormal.dist", {"mu": 0.0, "sigma": 10000.0, "lower": 0.0}),
-            ("TruncatedNormal.dist", {"mu": 5000.0, "sigma": 400.0, "lower": 0.0}),
+            ("HalfNormal.dist", {"sigma": 10000.0}),
+            ("LogNormal.dist", {"mu": mu_prev, "sigma": sigma_prev}),
         ]
+
+    @pytest.mark.parametrize(("mean", "sd"), [(100.0, 100.0), (100.0, 118.0), (5000.0, 400.0)])
+    def test_coefficient_anchor_component_has_the_previous_posterior_moments(
+        self, mean: float, sd: float
+    ) -> None:
+        # The anchor stands for the previous posterior, so it must have that
+        # posterior's mean and sd, including at cv > 1 (fitted coefficient
+        # posteriors reach about 1.2), where no truncated normal can.
+        from scipy.stats import lognorm
+
+        fake_pm = _FakePyMC()
+        ap = AnchoredPrior(mean=mean, sd=sd, weight=1.0)
+        _, _, kwargs = _coefficient_prior(fake_pm, "c", ap, default_sigma=1.0)
+        dist = lognorm(s=kwargs["sigma"], scale=math.exp(kwargs["mu"]))  # type: ignore[arg-type]
+        assert dist.mean() == pytest.approx(mean, rel=1e-12)
+        assert dist.std() == pytest.approx(sd, rel=1e-12)
+
+    def test_truncated_normal_anchor_did_not_have_the_posterior_moments(self) -> None:
+        # Pins the #150 rationale: the old TruncatedNormal(mu=100, sigma=100,
+        # lower=0) component has mean 128.8 and sd 79.4, not 100 and 100.
+        from scipy.stats import truncnorm
+
+        old = truncnorm(-1.0, np.inf, loc=100.0, scale=100.0)
+        assert old.mean() == pytest.approx(128.76, abs=0.01)
+        assert old.std() == pytest.approx(79.35, abs=0.01)
 
 
 class TestChannelPriorsAndAdstockHelpers:
