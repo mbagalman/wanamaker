@@ -131,16 +131,45 @@ can't say the move helps. The full report at
 per-fraction gate table: which fractions failed and why.
 
 `do_not_recommend` here does not mean "CTV is worse." It means the
-history can't support the move either way. If the question matters, the
-next step is an experiment: a CTV lift test would narrow CTV's ROI far more
-than more weeks of the same data. See [Lift-test calibration changes the
-verdict](lift_test_changes_verdict.md) for how to feed one back in.
+history can't support the move either way.
 
-## Step 5 — Read the verdict alongside the showcase
+## Step 5 — What this means for the business
 
-The ramp output is a defensible answer to "how much to shift now". The
-showcase from Step 1 is the answer to "why do we believe it". Open both
-side by side before booking the change in your media plan.
+Put the numbers in business terms:
+
+- **The change:** $40,000 moved from linear TV to CTV over eight weeks
+  ($5,000 a week).
+- **The expected payoff:** about $300 of extra revenue, roughly 0.024% of
+  the $1.26M the model forecasts for those eight weeks.
+- **The odds:** about a 55% chance that the move does better than the
+  current plan at all.
+
+That is not a case for changing the plan. Reallocating budget has costs the
+model does not see: renegotiating buys, new creative, the team's time, and
+the attention of everyone who has to approve and track the change. An
+expected gain of $300, with odds barely better than a coin flip, does not
+pay for any of that.
+
+**Keeping the current allocation is a reasonable decision**, and it is the
+one this analysis supports. Wanamaker is doing its job when it says a
+proposed change is not worth making: a tool that endorsed every move it
+was shown would not be worth consulting.
+
+The CMO's interest in younger viewers may still be a good strategic reason
+to grow CTV, but it is not a reason this data can confirm. If the business
+is weighing a materially larger or longer-term CTV commitment, one big
+enough that getting it wrong would be expensive, that is the point at which
+a CTV lift test earns its cost. A well-designed test would narrow CTV's ROI
+far more than more weeks of the same history. See [Lift-test calibration
+changes the verdict](lift_test_changes_verdict.md) for how to feed one back
+in. For a $5,000-a-week shift, the test would likely cost more than the
+decision is worth.
+
+## Step 6 — Read the verdict alongside the showcase
+
+The ramp output answers "how much to shift now". The showcase from Step 1
+answers "why do we believe it". Open both side by side before changing
+the media plan, or before deciding to leave it alone.
 
 ## What this example demonstrates
 
@@ -151,6 +180,8 @@ side by side before booking the change in your media plan.
 - The two answers can disagree. Here a plan ranks first on expected
   outcome and still gets `do_not_recommend`, because ranking first by a
   few hundred dollars is not evidence that it is better.
+- "Don't change the plan" is a legitimate result. Wanamaker will advise
+  against a budget move when the evidence doesn't justify it.
 
 ## Next reading
 
