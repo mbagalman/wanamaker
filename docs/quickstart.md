@@ -98,6 +98,7 @@ The diagnostic looks for common problems such as:
 - collinearity
 - too many predictors for the amount of history
 - target leakage
+- a revenue target far larger than media spend (usually a units mix-up)
 - structural breaks
 
 Expected result for the public example: the command should finish without
