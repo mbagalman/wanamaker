@@ -59,6 +59,7 @@ def test_collinearity_flags_paid_channel_pair() -> None:
     assert results[0].severity == CheckSeverity.WARNING
     assert "'tv'" in results[0].message
     assert "'ctv'" in results[0].message
+    assert "channel 'tv' from that of channel 'ctv'" in results[0].message
 
 
 def test_collinearity_flags_paid_control_pair() -> None:
@@ -73,6 +74,7 @@ def test_collinearity_flags_paid_control_pair() -> None:
 
     assert len(results) == 1
     assert "'promo_index'" in results[0].message
+    assert "channel 'social' from that of control 'promo_index'" in results[0].message
 
 
 def test_collinearity_ignores_uncorrelated_pairs() -> None:

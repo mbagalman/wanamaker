@@ -395,7 +395,7 @@ def check_collinearity(
     pairs: list[tuple[str, str, str]] = []
     for left_idx, left in enumerate(spend_columns):
         for right in spend_columns[left_idx + 1 :]:
-            pairs.append((left, right, "paid channel"))
+            pairs.append((left, right, "channel"))
     for spend_column in spend_columns:
         for control_column in control_columns:
             pairs.append((spend_column, control_column, "control"))
@@ -411,7 +411,8 @@ def check_collinearity(
                 message=(
                     f"'{left}' and '{right}' are highly correlated "
                     f"(absolute correlation {corr:.3f}). The model may have trouble "
-                    f"separating the effect of this channel from the {right_kind}."
+                    f"separating the effect of channel '{left}' from that of "
+                    f"{right_kind} '{right}'."
                 ),
             )
         )
