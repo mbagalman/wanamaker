@@ -85,6 +85,7 @@ _TREND_DATA_NAME = "data__trend"
 # The sampler's coordinate for the intercept: see ``_build_model``.
 _LEVEL_NAME = "baseline__level"
 _FOURIER_DATA_NAME = "data__fourier"
+_FOURIER_NAME = "baseline__fourier"
 _TIME_COORD_NAME = "time"
 _FOURIER_COORD_NAME = "fourier"
 
@@ -927,7 +928,7 @@ class PyMCEngine:
                     dims=(_TIME_COORD_NAME, _FOURIER_COORD_NAME),
                 )
                 beta_fourier = pm.Normal(
-                    "baseline__fourier",
+                    _FOURIER_NAME,
                     mu=0.0,
                     sigma=target_std,
                     dims=_FOURIER_COORD_NAME,
@@ -1196,6 +1197,22 @@ def runtime_settings(runtime_mode: str) -> RuntimeSettings:
         ) from exc
 
 
+def _fourier_term_label(index: int) -> str:
+    """Name the Fourier coefficient at ``index`` in ``baseline__fourier``.
+
+    ``_build_time_features`` lays the columns out as sin and cos pairs by
+    harmonic: ``sin_1, cos_1, sin_2, cos_2, ...``.
+
+    Args:
+        index: Zero-based position along the Fourier coordinate.
+
+    Returns:
+        ``"sin_<k>"`` for even positions and ``"cos_<k>"`` for odd ones,
+        with ``k`` the harmonic starting at 1.
+    """
+    return f"{'sin' if index % 2 == 0 else 'cos'}_{index // 2 + 1}"
+
+
 def summarize_inference_data(
     idata: Any,
     model_spec: Any,
@@ -1241,23 +1258,39 @@ def summarize_inference_data(
         if variable.startswith(derived) or variable == "target":
             continue
         values = np.asarray(posterior[variable].values)
-        if values.ndim > 2:
+        name = variable.replace("__", ".")
+        # Each entry is (summary name, flattened draws, row label in az.summary).
+        entries: list[tuple[str, NDArray[np.float64], str]]
+        if values.ndim <= 2:
+            entries = [(name, values.reshape(-1), variable)]
+        elif variable == _FOURIER_NAME and values.ndim == 3:
+            # One row per coefficient, so the yearly cycle reaches the
+            # summary, the Excel export and the refresh diff (issue #155).
+            entries = [
+                (
+                    f"{name}.{_fourier_term_label(index)}",
+                    values[:, :, index].reshape(-1),
+                    f"{variable}[{index}]",
+                )
+                for index in range(values.shape[2])
+            ]
+        else:
             continue
-        flat = values.reshape(-1)
-        hdi_low, hdi_high = _hdi_1d(flat, az)
-        row = az_summary.loc[variable] if variable in az_summary.index else None
-        parameters.append(
-            ParameterSummary(
-                name=variable.replace("__", "."),
-                mean=float(np.mean(flat)),
-                sd=float(np.std(flat, ddof=1)) if flat.size > 1 else 0.0,
-                hdi_low=float(hdi_low),
-                hdi_high=float(hdi_high),
-                interval_mass=INTERVAL_MASS,
-                r_hat=_optional_summary_value(row, "r_hat"),
-                ess_bulk=_optional_summary_value(row, "ess_bulk"),
+        for entry_name, flat, summary_label in entries:
+            hdi_low, hdi_high = _hdi_1d(flat, az)
+            row = az_summary.loc[summary_label] if summary_label in az_summary.index else None
+            parameters.append(
+                ParameterSummary(
+                    name=entry_name,
+                    mean=float(np.mean(flat)),
+                    sd=float(np.std(flat, ddof=1)) if flat.size > 1 else 0.0,
+                    hdi_low=float(hdi_low),
+                    hdi_high=float(hdi_high),
+                    interval_mass=INTERVAL_MASS,
+                    r_hat=_optional_summary_value(row, "r_hat"),
+                    ess_bulk=_optional_summary_value(row, "ess_bulk"),
+                )
             )
-        )
 
     channel_contributions = _channel_contribution_summaries(
         posterior,

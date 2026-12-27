@@ -296,8 +296,8 @@ Three components implementing FR-4:
 | File | Responsibility |
 |---|---|
 | `anchor.py` | Posterior anchoring as a mixture prior. `ANCHOR_PRESETS` dict, `resolve_anchor_weight(value)`. |
-| `diff.py` | `ParameterMovement` (with `movement_class`), `RefreshDiff` dataclasses; `compute_diff(previous_summary, current_summary, prev_run_id, curr_run_id) -> RefreshDiff`. Both summary arguments are `PosteriorSummary` from `engine/summary.py`. Diffs both scalar parameters and channel contributions (named `channel.<name>.contribution`). |
-| `classify.py` | `MovementClass` enum; `classify_movement(prev_hdi, curr_mean, curr_hdi)` — priority order: WEAKLY_IDENTIFIED → WITHIN_PRIOR_CI → UNEXPLAINED; `unexplained_fraction(movements)` — headline refresh stability metric. |
+| `diff.py` | `ParameterMovement` (with `movement_class` and the `weakly_identified` flag), `RefreshDiff` dataclasses; `compute_diff(previous_summary, current_summary, prev_run_id, curr_run_id) -> RefreshDiff`. Both summary arguments are `PosteriorSummary` from `engine/summary.py`. Diffs both scalar parameters and channel contributions (named `channel.<name>.contribution`). A quantity the summary holds twice is compared once: `decay` is skipped in favour of `half_life`, `baseline.level` in favour of `intercept`. |
+| `classify.py` | `MovementClass` enum; `classify_movement(prev_hdi, curr_mean)` — WITHIN_PRIOR_CI when the new mean is inside the previous interval, otherwise UNEXPLAINED; `is_weakly_identified(name, mean, hdi)` — a flag reported beside the class, for positive parameters only; `unexplained_fraction(movements)` — headline refresh stability metric. |
 
 **Anchoring math (FR-4.4):**
 ```
@@ -322,7 +322,7 @@ Applied to *marginal* posteriors of channel-level parameters only (ROI, adstock 
 | `improved_holdout` | Large movement but new model fits better; trustworthy update |
 | `unexplained` | Large movement with no diagnostic explanation; trust risk |
 | `user_induced` | Driven by user config/prior change; not a model failure |
-| `weakly_identified` | Channel flagged by Trust Card as poorly identified; expected instability |
+| `weakly_identified` | No longer assigned (issue #155); kept so older refresh diffs load. Weak identification is now the `weakly_identified` flag on each movement and does not make a movement explained |
 
 The fraction classified as `unexplained` is the headline Trust Card refresh stability metric. NFR-5 target: >= 90% classified as non-`unexplained` on the refresh stability benchmark dataset.
 

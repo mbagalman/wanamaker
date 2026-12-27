@@ -184,6 +184,10 @@ Breakdown:
 - {{ cls }}: {{ n }}
 {% endfor %}
 {% endif %}
+{% if refresh_narrative.n_weakly_identified %}
+
+{{ refresh_narrative.n_weakly_identified }} of the compared estimate(s) are weakly identified: the interval is wider than the estimate itself, so read their movement with that in mind. They are classified like every other estimate.
+{% endif %}
 {% if refresh_narrative.n_comparison_periods %}
 
 Channel contributions were compared over the {{ refresh_narrative.n_comparison_periods }} period(s) both runs cover ({{ refresh_narrative.comparison_start }} – {{ refresh_narrative.comparison_end }}).

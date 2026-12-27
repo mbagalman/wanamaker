@@ -243,6 +243,12 @@ def test_pymc_fit_with_weibull_seasonality_holdout_invariant_and_calibration() -
 
     # 5. Baseline trend term was sampled.
     assert "baseline.trend" in param_map
+    #    Fourier coefficients are summarized one per term, with convergence
+    #    figures, so they reach the export and the refresh diff (issue #155).
+    assert "baseline.fourier.sin_1" in param_map
+    assert "baseline.fourier.cos_1" in param_map
+    assert param_map["baseline.fourier.sin_1"].r_hat is not None
+    assert "baseline.fourier" not in param_map
 
     # 6. Holdout predictions cover the 4 held-out weeks; the in-sample
     #    predictive covers the full reporting window, the same dates the

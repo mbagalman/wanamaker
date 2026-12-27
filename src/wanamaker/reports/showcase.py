@@ -27,7 +27,11 @@ from wanamaker.engine.summary import PosteriorSummary
 from wanamaker.forecast.posterior_predictive import ForecastResult
 from wanamaker.forecast.scenarios import total_interval
 from wanamaker.model.marginal import RESPONSE_CURVE_MULTIPLIERS
-from wanamaker.refresh.classify import MovementClass, unexplained_fraction
+from wanamaker.refresh.classify import (
+    MovementClass,
+    unexplained_fraction,
+    weakly_identified_count,
+)
 from wanamaker.refresh.diff import RefreshDiff
 from wanamaker.reports._charts import (
     contribution_bars_svg,
@@ -145,6 +149,7 @@ def _refresh_narrative(refresh_diff: RefreshDiff) -> Mapping[str, Any]:
         "n_movements": len(movements),
         "n_unexplained": unexplained_count,
         "unexplained_fraction": fraction,
+        "n_weakly_identified": weakly_identified_count(movements),
         "movements_by_class": classes,
     }
 

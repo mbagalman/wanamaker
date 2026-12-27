@@ -25,7 +25,10 @@ from wanamaker.engine.summary import (
 from wanamaker.refresh.classify import (
     MovementClass,
     classify_movement,
+    is_signed_parameter,
+    is_weakly_identified,
     unexplained_fraction,
+    weakly_identified_count,
 )
 from wanamaker.refresh.diff import (
     ParameterMovement,
@@ -70,45 +73,59 @@ def _summary(
 
 class TestClassifyMovement:
     def test_within_prior_ci_when_mean_inside_previous_hdi(self) -> None:
-        # curr_mean = 2.0, previous HDI = (1.5, 2.5) → inside
-        assert classify_movement((1.5, 2.5), 2.0, (1.8, 2.2)) == MovementClass.WITHIN_PRIOR_CI
+        assert classify_movement((1.5, 2.5), 2.0) == MovementClass.WITHIN_PRIOR_CI
 
     def test_within_prior_ci_at_lower_bound(self) -> None:
-        assert classify_movement((1.5, 2.5), 1.5, (1.4, 1.6)) == MovementClass.WITHIN_PRIOR_CI
+        assert classify_movement((1.5, 2.5), 1.5) == MovementClass.WITHIN_PRIOR_CI
 
     def test_within_prior_ci_at_upper_bound(self) -> None:
-        assert classify_movement((1.5, 2.5), 2.5, (2.4, 2.6)) == MovementClass.WITHIN_PRIOR_CI
+        assert classify_movement((1.5, 2.5), 2.5) == MovementClass.WITHIN_PRIOR_CI
 
     def test_unexplained_when_mean_outside_previous_hdi(self) -> None:
-        # curr_mean = 5.0, far above previous HDI (1.5, 2.5), CI is tight
-        assert classify_movement((1.5, 2.5), 5.0, (4.8, 5.2)) == MovementClass.UNEXPLAINED
+        assert classify_movement((1.5, 2.5), 5.0) == MovementClass.UNEXPLAINED
 
     def test_unexplained_below_previous_hdi(self) -> None:
-        assert classify_movement((3.0, 5.0), 1.0, (0.9, 1.1)) == MovementClass.UNEXPLAINED
+        assert classify_movement((3.0, 5.0), 1.0) == MovementClass.UNEXPLAINED
 
-    def test_weakly_identified_takes_priority_over_unexplained(self) -> None:
-        # CI width = 8.0, |mean| = 2.0 → ratio = 4.0 > WEAKLY_IDENTIFIED_THRESHOLD
-        # Even though mean is outside previous HDI, WEAKLY_IDENTIFIED wins
-        assert classify_movement((1.0, 2.0), 5.0, (1.0, 9.0)) == MovementClass.WEAKLY_IDENTIFIED
 
-    def test_weakly_identified_takes_priority_over_within_ci(self) -> None:
-        # Mean IS within previous CI but the CI is huge → WEAKLY_IDENTIFIED
-        assert classify_movement((0.0, 10.0), 1.0, (0.0, 8.0)) == MovementClass.WEAKLY_IDENTIFIED
+class TestIsWeaklyIdentified:
+    """The flag: 95% interval wider than the estimate, positive parameters only."""
 
-    def test_not_weakly_identified_when_mean_is_zero(self) -> None:
-        # Avoid division by zero; mean=0, wide CI → falls through to WITHIN_PRIOR_CI
-        result = classify_movement((0.0, 2.0), 0.0, (0.0, 100.0))
-        assert result != MovementClass.WEAKLY_IDENTIFIED
+    def test_ratio_exactly_one_is_not_weak(self) -> None:
+        # mean 2.0, interval (1.0, 3.0): width 2.0, ratio 1.0; the test is strict.
+        assert is_weakly_identified("channel.tv.ec50", 2.0, (1.0, 3.0)) is False
 
-    def test_threshold_boundary_exactly_one(self) -> None:
-        # CI width / |mean| = exactly 1.0 → NOT weakly identified (threshold is strict >)
-        # mean = 2.0, CI = (1.0, 3.0), width = 2.0, ratio = 1.0
-        result = classify_movement((1.5, 2.5), 2.0, (1.0, 3.0))
-        assert result != MovementClass.WEAKLY_IDENTIFIED
+    def test_ratio_just_above_one_is_weak(self) -> None:
+        # mean 2.0, interval (0.9, 3.1): width 2.2, ratio 1.1.
+        assert is_weakly_identified("channel.tv.ec50", 2.0, (0.9, 3.1)) is True
 
-    def test_just_above_threshold_is_weakly_identified(self) -> None:
-        # mean = 2.0, CI = (0.9, 3.1), width = 2.2, ratio = 1.1 > 1.0
-        assert classify_movement((1.5, 2.5), 2.0, (0.9, 3.1)) == MovementClass.WEAKLY_IDENTIFIED
+    def test_contribution_is_assessed(self) -> None:
+        assert is_weakly_identified("channel.tv.contribution", 100.0, (10.0, 400.0)) is True
+
+    def test_zero_mean_is_not_assessed(self) -> None:
+        assert is_weakly_identified("channel.tv.coefficient", 0.0, (0.0, 100.0)) is None
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "control.price.coefficient",
+            "baseline.trend",
+            "baseline.fourier.sin_1",
+            "baseline.level",
+            "intercept",
+        ],
+    )
+    def test_signed_parameters_are_not_assessed(self, name: str) -> None:
+        # A small effect near zero has a huge width-to-mean ratio however
+        # tightly it is estimated, so the ratio says nothing about it.
+        assert is_signed_parameter(name)
+        assert is_weakly_identified(name, 0.01, (-0.5, 0.5)) is None
+
+    @pytest.mark.parametrize(
+        "name", ["channel.tv.half_life", "channel.tv.coefficient", "sigma", "roi.search"]
+    )
+    def test_positive_parameters_are_not_signed(self, name: str) -> None:
+        assert not is_signed_parameter(name)
 
 
 # ---------------------------------------------------------------------------
@@ -183,12 +200,89 @@ class TestComputeDiffParameters:
         diff = compute_diff(prev, curr, "run_a", "run_b")
         assert diff.movements[0].movement_class == MovementClass.UNEXPLAINED
 
-    def test_weakly_identified_parameter(self) -> None:
+    def test_weak_identification_is_a_flag_not_a_class(self) -> None:
         prev = _summary([_param("roi.search", mean=2.0, low=1.5, high=2.5)])
-        # Very wide CI relative to mean
+        # Very wide CI relative to mean, mean still inside the previous interval.
         curr = _summary([_param("roi.search", mean=2.0, low=0.1, high=10.0)])
+        (movement,) = compute_diff(prev, curr, "run_a", "run_b").movements
+        assert movement.movement_class == MovementClass.WITHIN_PRIOR_CI
+        assert movement.weakly_identified is True
+
+    def test_weak_identification_does_not_excuse_a_movement(self) -> None:
+        """Issue #155: a wide interval used to turn this into an explained move."""
+        prev = _summary([_param("roi.search", mean=1.5, low=1.0, high=2.0)])
+        curr = _summary([_param("roi.search", mean=5.0, low=1.0, high=9.0)])
         diff = compute_diff(prev, curr, "run_a", "run_b")
-        assert diff.movements[0].movement_class == MovementClass.WEAKLY_IDENTIFIED
+        (movement,) = diff.movements
+        assert movement.movement_class == MovementClass.UNEXPLAINED
+        assert movement.weakly_identified is True
+        assert unexplained_fraction(diff.movements) == pytest.approx(1.0)
+        assert weakly_identified_count(diff.movements) == 1
+
+    def test_well_identified_parameter_is_flagged_false(self) -> None:
+        prev = _summary([_param("roi.search", mean=2.0, low=1.5, high=2.5)])
+        curr = _summary([_param("roi.search", mean=2.1, low=1.8, high=2.4)])
+        (movement,) = compute_diff(prev, curr, "run_a", "run_b").movements
+        assert movement.weakly_identified is False
+
+    def test_small_control_coefficient_is_classified_by_its_movement(self) -> None:
+        """Issue #155: a near-zero control was always 'weakly identified'."""
+        prev = _summary([_param("control.price.coefficient", mean=0.01, low=-0.02, high=0.04)])
+        moved = _summary([_param("control.price.coefficient", mean=0.5, low=0.47, high=0.53)])
+        stayed = _summary([_param("control.price.coefficient", mean=0.0, low=-0.03, high=0.03)])
+        (movement,) = compute_diff(prev, moved, "run_a", "run_b").movements
+        assert movement.movement_class == MovementClass.UNEXPLAINED
+        assert movement.weakly_identified is None
+        (movement,) = compute_diff(prev, stayed, "run_a", "run_b").movements
+        assert movement.movement_class == MovementClass.WITHIN_PRIOR_CI
+
+    def test_decay_is_not_counted_beside_half_life(self) -> None:
+        """Issue #155: decay = 0.5 ** (1 / half_life) is the same quantity."""
+        prev = _summary(
+            [
+                _param("channel.tv.half_life", mean=2.0, low=1.8, high=2.2),
+                _param("channel.tv.decay", mean=0.707, low=0.680, high=0.730),
+            ]
+        )
+        curr = _summary(
+            [
+                _param("channel.tv.half_life", mean=4.0, low=3.8, high=4.2),
+                _param("channel.tv.decay", mean=0.841, low=0.833, high=0.848),
+            ]
+        )
+        diff = compute_diff(prev, curr, "run_a", "run_b")
+        assert [m.name for m in diff.movements] == ["channel.tv.half_life"]
+
+    def test_decay_is_compared_when_half_life_is_missing(self) -> None:
+        prev = _summary([_param("channel.tv.decay", mean=0.707, low=0.680, high=0.730)])
+        curr = _summary([_param("channel.tv.decay", mean=0.71, low=0.69, high=0.73)])
+        diff = compute_diff(prev, curr, "run_a", "run_b")
+        assert [m.name for m in diff.movements] == ["channel.tv.decay"]
+
+    def test_baseline_level_is_not_counted_beside_intercept(self) -> None:
+        params = [
+            _param("intercept", mean=100.0, low=90.0, high=110.0),
+            _param("baseline.level", mean=150.0, low=140.0, high=160.0),
+        ]
+        diff = compute_diff(_summary(params), _summary(params), "run_a", "run_b")
+        assert [m.name for m in diff.movements] == ["intercept"]
+
+    def test_baseline_level_is_compared_against_a_run_without_intercept(self) -> None:
+        prev = _summary([_param("baseline.level", mean=150.0, low=140.0, high=160.0)])
+        curr = _summary(
+            [
+                _param("intercept", mean=100.0, low=90.0, high=110.0),
+                _param("baseline.level", mean=150.0, low=140.0, high=160.0),
+            ]
+        )
+        diff = compute_diff(prev, curr, "run_a", "run_b")
+        assert [m.name for m in diff.movements] == ["baseline.level"]
+
+    def test_fourier_coefficients_are_compared(self) -> None:
+        prev = _summary([_param("baseline.fourier.sin_1", mean=5.0, low=4.0, high=6.0)])
+        curr = _summary([_param("baseline.fourier.sin_1", mean=9.0, low=8.0, high=10.0)])
+        (movement,) = compute_diff(prev, curr, "run_a", "run_b").movements
+        assert movement.movement_class == MovementClass.UNEXPLAINED
 
     def test_parameter_absent_from_previous_skipped(self) -> None:
         prev = _summary([_param("roi.search", mean=2.0, low=1.5, high=2.5)])
@@ -331,6 +425,7 @@ class TestMovementClassRoundTrip:
                     previous_ci=(1.5, 2.5),
                     current_ci=(1.9, 2.3),
                     movement_class=MovementClass.WITHIN_PRIOR_CI,
+                    weakly_identified=False,
                 ),
                 ParameterMovement(
                     name="roi.tv",
@@ -353,6 +448,7 @@ class TestMovementClassRoundTrip:
         restored = deserialize_refresh_diff(serialize_refresh_diff(diff))
         for orig, rest in zip(diff.movements, restored.movements, strict=True):
             assert rest.movement_class == orig.movement_class
+            assert rest.weakly_identified == orig.weakly_identified
 
     def test_none_movement_class_round_trips(self) -> None:
         from wanamaker.artifacts import deserialize_refresh_diff, serialize_refresh_diff

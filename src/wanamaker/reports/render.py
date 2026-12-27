@@ -31,7 +31,11 @@ from wanamaker.engine.summary import (
     ChannelContributionSummary,
     PosteriorSummary,
 )
-from wanamaker.refresh.classify import MovementClass, unexplained_fraction
+from wanamaker.refresh.classify import (
+    MovementClass,
+    unexplained_fraction,
+    weakly_identified_count,
+)
 from wanamaker.refresh.diff import RefreshDiff
 from wanamaker.trust_card.card import TrustCard, TrustStatus
 
@@ -578,6 +582,7 @@ def _refresh_narrative(refresh_diff: RefreshDiff) -> Mapping[str, Any]:
         "n_movements": len(movements),
         "n_unexplained": unexplained_count,
         "unexplained_fraction": fraction,
+        "n_weakly_identified": weakly_identified_count(movements),
         "movements_by_class": classes,
         "comparison_start": refresh_diff.comparison_start,
         "comparison_end": refresh_diff.comparison_end,

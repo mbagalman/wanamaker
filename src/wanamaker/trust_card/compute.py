@@ -20,7 +20,7 @@ from wanamaker.engine.summary import (
     PosteriorSummary,
 )
 from wanamaker.model.spec import LiftPrior
-from wanamaker.refresh.classify import unexplained_fraction
+from wanamaker.refresh.classify import unexplained_fraction, weakly_identified_count
 from wanamaker.refresh.diff import RefreshDiff
 from wanamaker.trust_card.card import NOT_EVALUATED, TrustCard, TrustDimension, TrustStatus
 
@@ -304,10 +304,19 @@ def refresh_stability_dimension(refresh_diff: RefreshDiff) -> TrustDimension:
     else:
         status = TrustStatus.WEAK
 
+    explanation = f"{fraction:.1%} of {n_movements} parameter movement(s) were unexplained."
+    n_weak = weakly_identified_count(refresh_diff.movements)
+    if n_weak:
+        explanation += (
+            f" {n_weak} of the compared estimate(s) are weakly identified (interval wider "
+            "than the estimate itself); this is reported for context and does not excuse "
+            "a movement."
+        )
+
     return TrustDimension(
         name="refresh_stability",
         status=status,
-        explanation=(f"{fraction:.1%} of {n_movements} parameter movement(s) were unexplained."),
+        explanation=explanation,
     )
 
 

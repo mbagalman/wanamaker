@@ -350,6 +350,11 @@
     Across {{ refresh_narrative.n_movements }} parameter movement(s),
     <strong>{{ refresh_narrative.n_unexplained }}</strong> were classified as
     unexplained ({{ "{:.0%}".format(refresh_narrative.unexplained_fraction) }}).
+    {% if refresh_narrative.n_weakly_identified %}
+    {{ refresh_narrative.n_weakly_identified }} of the compared estimate(s) are weakly
+    identified: the interval is wider than the estimate itself. They are classified like
+    every other estimate.
+    {% endif %}
   </p>
   {% if refresh_narrative.movements_by_class %}
   <table class="wmk-table">
