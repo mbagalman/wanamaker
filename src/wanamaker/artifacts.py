@@ -548,6 +548,8 @@ def deserialize_refresh_diff(json_str: str) -> Any:
             movement_class=(
                 MovementClass(m["movement_class"]) if m.get("movement_class") is not None else None
             ),
+            # Absent from diffs saved before the flag existed (issue #155).
+            weakly_identified=m.get("weakly_identified"),
         )
         for m in d.get("movements", [])
     ]

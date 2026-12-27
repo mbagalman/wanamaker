@@ -325,7 +325,11 @@ Movement classes include:
 | Improved holdout accuracy | Larger movement, but new fit appears better |
 | Unexplained | Trust risk; investigate before acting |
 | User-induced | Driven by config or prior changes |
-| Weakly identified | Expected instability in a weak channel |
+
+An estimate whose interval is wider than the estimate itself is also flagged
+**weakly identified**. The flag sits beside the class and does not change it:
+a weakly identified estimate that left its previous interval is still
+unexplained.
 
 Channel contributions are compared over the weeks both runs cover. When a
 refresh adds new weeks, their contribution is listed separately in the refresh

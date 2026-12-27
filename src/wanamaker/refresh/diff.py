@@ -22,11 +22,27 @@ Two kinds of estimates are diffed:
 Parameters that appear in one summary but not the other (e.g. new channels
 added on refresh) are silently skipped — the diff only covers the
 intersection of both run's parameter sets.
+
+A quantity that the summary holds twice is compared once, so it counts once
+in the unexplained fraction (issue #155):
+
+- ``channel.<channel>.decay`` is ``0.5 ** (1 / half_life)``; the diff keeps
+  the half-life.
+- A Weibull channel's ``half_life`` is
+  ``weibull_scale * ln(2) ** (1 / weibull_shape)``; the diff keeps the two
+  sampled parameters, shape and scale.
+- ``baseline.level`` is the intercept plus the mean media contribution over
+  the training rows. It is the coordinate the sampler works in, and that
+  mean shifts when a refresh changes the training window; the diff keeps
+  the intercept.
+
+Each is left out only when its counterpart is present in both runs.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -54,6 +70,11 @@ class ParameterMovement:
     movement_class: MovementClass | None = field(default=None)
     """Classification of the movement. ``None`` for diffs produced before
     classification was implemented (schema v1 artifacts)."""
+    weakly_identified: bool | None = field(default=None)
+    """Whether the current 95% interval is wider than the estimate's own
+    magnitude (``classify.is_weakly_identified``). Reported beside the
+    class and never changes it. ``None`` when the test does not apply (a
+    parameter that can take either sign) or the diff predates the flag."""
 
 
 @dataclass(frozen=True)
@@ -223,23 +244,24 @@ def compute_diff(
         A frozen ``RefreshDiff`` with one ``ParameterMovement`` per shared
         parameter, each carrying its ``MovementClass``.
     """
-    from wanamaker.refresh.classify import MovementClass, classify_movement
+    from wanamaker.refresh.classify import (
+        MovementClass,
+        classify_movement,
+        is_weakly_identified,
+    )
 
     # --- scalar parameters ---
     prev_params = {p.name: p for p in previous_summary.parameters}
     curr_params = {p.name: p for p in current_summary.parameters}
+    shared_names = prev_params.keys() & curr_params.keys()
 
     movements: list[ParameterMovement] = []
 
     for name, curr in curr_params.items():
         prev = prev_params.get(name)
-        if prev is None:
+        if prev is None or _duplicates_another_parameter(name, shared_names):
             continue
-        cls = classify_movement(
-            (prev.hdi_low, prev.hdi_high),
-            curr.mean,
-            (curr.hdi_low, curr.hdi_high),
-        )
+        cls = classify_movement((prev.hdi_low, prev.hdi_high), curr.mean)
         if config_changed and cls == MovementClass.UNEXPLAINED:
             cls = MovementClass.USER_INDUCED
         movements.append(
@@ -250,6 +272,9 @@ def compute_diff(
                 previous_ci=(prev.hdi_low, prev.hdi_high),
                 current_ci=(curr.hdi_low, curr.hdi_high),
                 movement_class=cls,
+                weakly_identified=is_weakly_identified(
+                    name, curr.mean, (curr.hdi_low, curr.hdi_high)
+                ),
             )
         )
 
@@ -271,21 +296,21 @@ def compute_diff(
         prev_contrib = prev_contribs.get(channel)
         if prev_contrib is None:
             continue
-        cls = classify_movement(
-            (prev_contrib.hdi_low, prev_contrib.hdi_high),
-            curr_contrib.mean,
-            (curr_contrib.hdi_low, curr_contrib.hdi_high),
-        )
+        cls = classify_movement((prev_contrib.hdi_low, prev_contrib.hdi_high), curr_contrib.mean)
         if config_changed and cls == MovementClass.UNEXPLAINED:
             cls = MovementClass.USER_INDUCED
+        name = f"channel.{channel}.contribution"
         movements.append(
             ParameterMovement(
-                name=f"channel.{channel}.contribution",
+                name=name,
                 previous_mean=prev_contrib.mean,
                 current_mean=curr_contrib.mean,
                 previous_ci=(prev_contrib.hdi_low, prev_contrib.hdi_high),
                 current_ci=(curr_contrib.hdi_low, curr_contrib.hdi_high),
                 movement_class=cls,
+                weakly_identified=is_weakly_identified(
+                    name, curr_contrib.mean, (curr_contrib.hdi_low, curr_contrib.hdi_high)
+                ),
             )
         )
 
@@ -303,6 +328,28 @@ def compute_diff(
         ),
         contributions_compared=contributions_compared,
     )
+
+
+def _duplicates_another_parameter(name: str, shared_names: AbstractSet[str]) -> bool:
+    """Whether ``name`` restates a parameter that both runs also report.
+
+    Args:
+        name: Dot-separated parameter name.
+        shared_names: Names present in both summaries.
+
+    Returns:
+        ``True`` for an adstock ``decay`` whose ``half_life`` is shared, for
+        a ``half_life`` whose ``weibull_shape`` and ``weibull_scale`` are both
+        shared, and for ``baseline.level`` when ``intercept`` is shared.
+    """
+    if name == "baseline.level":
+        return "intercept" in shared_names
+    prefix, _, leaf = name.rpartition(".")
+    if leaf == "decay":
+        return f"{prefix}.half_life" in shared_names
+    if leaf == "half_life":
+        return {f"{prefix}.weibull_shape", f"{prefix}.weibull_scale"} <= shared_names
+    return False
 
 
 def _summary_contributions(summary: PosteriorSummary) -> dict[str, ContributionInterval]:

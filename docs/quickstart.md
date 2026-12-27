@@ -275,7 +275,8 @@ wanamaker refresh --config benchmark_data/public_example.yaml
 
 Refresh uses light posterior anchoring and writes a diff report. The diff shows
 which historical estimates moved and whether the movement looks expected,
-user-induced, weakly identified, or unexplained.
+user-induced, or unexplained. Estimates the data barely pin down are also
+marked weakly identified, which is context and not an explanation.
 
 Use refresh to avoid silently rewriting history. A changed estimate is not
 automatically bad, but it should be visible and explainable.

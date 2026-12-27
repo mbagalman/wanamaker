@@ -2261,7 +2261,7 @@ def _print_diff_summary(diff: object) -> None:
     """
     from collections import Counter
 
-    from wanamaker.refresh.classify import unexplained_fraction
+    from wanamaker.refresh.classify import unexplained_fraction, weakly_identified_count
     from wanamaker.refresh.diff import RefreshDiff
 
     assert isinstance(diff, RefreshDiff)
@@ -2282,6 +2282,12 @@ def _print_diff_summary(diff: object) -> None:
         else (typer.colors.YELLOW if fraction < 0.25 else typer.colors.RED)
     )
     typer.echo(typer.style(f"  Unexplained fraction: {fraction:.1%}", fg=colour))
+    n_weak = weakly_identified_count(list(diff.movements))
+    if n_weak:
+        typer.echo(
+            f"  Weakly identified estimate(s): {n_weak} (interval wider than the estimate; "
+            "shown for context, counted like any other movement)."
+        )
     if diff.n_comparison_periods is not None:
         typer.echo(
             f"  Contributions compared over the {diff.n_comparison_periods} period(s) both "

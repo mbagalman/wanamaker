@@ -280,6 +280,7 @@ def _write_refresh_sheet(wb: Workbook, refresh_diff: RefreshDiff) -> None:
         "Current CI low",
         "Current CI high",
         "Movement class",
+        "Weakly identified",
     ]
     for col, header in enumerate(headers, start=1):
         cell = ws.cell(row=1, column=col, value=header)
@@ -298,6 +299,9 @@ def _write_refresh_sheet(wb: Workbook, refresh_diff: RefreshDiff) -> None:
             column=8,
             value=m.movement_class.value if m.movement_class is not None else "",
         )
+        # Blank when the test does not apply (a parameter that can take either sign).
+        weak = getattr(m, "weakly_identified", None)
+        ws.cell(row=r, column=9, value="" if weak is None else ("yes" if weak else "no"))
 
     _autosize_columns(ws)
 

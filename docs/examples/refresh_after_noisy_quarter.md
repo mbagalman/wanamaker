@@ -137,8 +137,12 @@ classified as one of:
 | `within_prior_ci` | The new estimate is inside the previous credible interval. The "movement" is sampling noise, not a real shift. |
 | `improved_holdout` | The new estimate moved AND the new model predicts recent weeks better than the old one. The shift is real and supported. |
 | `user_induced` | The user changed something (config, anchor strength, prior). The movement is a deliberate decision, not new data. |
-| `weakly_identified` | The parameter has a wide posterior — small differences between runs aren't meaningful. |
 | `unexplained` | The estimate moved, holdout did not improve, and nothing on the user side changed. **This is the only class that warrants real investigation.** |
+
+Separately, an estimate is flagged **weakly identified** when its interval is
+wider than the estimate itself. The flag sits beside the class and does not
+change it: a weakly identified estimate that left the previous interval is
+still `unexplained`. Use it to judge how much to read into a movement.
 
 ## Step 4 — Decide what to do
 
