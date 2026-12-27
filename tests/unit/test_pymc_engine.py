@@ -509,6 +509,75 @@ class TestLiftTestWindows:
             _validate_lift_test_spend(spec, data, "week")
 
 
+class TestHalfLifeAtTheDataCadence:
+    """Half-lives are in weeks; adstock advances one row at a time (issue #153)."""
+
+    def test_weekly_rows_are_one_week(self) -> None:
+        from wanamaker.engine.pymc import _weeks_per_period
+
+        df = pd.DataFrame({"week": pd.date_range("2023-01-02", periods=60, freq="7D")})
+        assert _weeks_per_period(df, "week") == 1.0
+
+    def test_rows_without_usable_dates_are_taken_as_weeks(self) -> None:
+        from wanamaker.engine.pymc import _weeks_per_period
+
+        df = pd.DataFrame({"label": ["Q1", "Q2", "Q3"], "one": ["2024-01-01"] * 3})
+        assert _weeks_per_period(df, None) == 1.0
+        assert _weeks_per_period(df, "missing") == 1.0
+        assert _weeks_per_period(df, "label") == 1.0
+        assert _weeks_per_period(df, "one") == 1.0
+
+    def test_monthly_rows_are_about_4_35_weeks(self) -> None:
+        from wanamaker.engine.pymc import _weeks_per_period
+
+        df = pd.DataFrame({"month": pd.date_range("2021-01-01", periods=37, freq="MS")})
+        # 36 intervals over 1,095 days (2021-01-01 to 2024-01-01).
+        assert _weeks_per_period(df, "month") == pytest.approx(1095 / 36 / 7)
+
+    def test_decay_worked_examples(self) -> None:
+        from wanamaker.engine.pymc import _decay_per_period
+
+        # Weekly rows: the reference doc's theta for a 6-week half-life.
+        assert _decay_per_period(6.0, 1.0) == 0.5 ** (1.0 / 6.0)
+        assert _decay_per_period(6.0, 1.0) == pytest.approx(0.8909, abs=1e-4)
+        # A row as long as the half-life keeps exactly half.
+        assert _decay_per_period(6.0, 6.0) == pytest.approx(0.5)
+        # Monthly rows (4.345 weeks): 0.5 ** (4.345 / 6) = 0.6053, not 0.8909.
+        assert _decay_per_period(6.0, 4.345) == pytest.approx(0.6053, abs=1e-4)
+        # Daily rows: seven steps make one week.
+        assert _decay_per_period(1.0, 1.0 / 7.0) ** 7 == pytest.approx(0.5)
+
+    def test_same_carryover_in_weeks_whatever_the_row_length(self) -> None:
+        """After six weeks of rows, half of a one-off spend is left."""
+        from wanamaker.engine.pymc import _decay_per_period
+        from wanamaker.transforms.adstock import geometric_adstock
+
+        weekly = geometric_adstock(np.array([100.0] + [0.0] * 6), _decay_per_period(6.0, 1.0))
+        fortnightly = geometric_adstock(np.array([100.0] + [0.0] * 3), _decay_per_period(6.0, 2.0))
+        assert weekly[6] == pytest.approx(50.0)
+        assert fortnightly[3] == pytest.approx(50.0)
+
+    def test_coefficient_prior_scale_follows_the_row_length(self) -> None:
+        from wanamaker.engine.pymc import _coefficient_prior_sigma
+        from wanamaker.model.priors import default_priors_for_category
+
+        spend = np.full(36, 100.0)
+        kwargs = dict(
+            target_type="revenue",
+            spend=spend,
+            observed_positions=np.arange(36),
+            priors=default_priors_for_category("linear_tv"),
+            adstock_family="geometric",
+            ec50=100.0,
+            target_std=1000.0,
+        )
+        weekly = _coefficient_prior_sigma(**kwargs)
+        assert _coefficient_prior_sigma(**kwargs, weeks_per_period=1.0) == weekly
+        # Less carryover per row means less adstocked spend, less saturation,
+        # and so a different break-even scale.
+        assert _coefficient_prior_sigma(**kwargs, weeks_per_period=4.345) != weekly
+
+
 class TestSpendInvariantDetection:
     def test_explicit_channel_is_invariant_even_with_high_cv(self) -> None:
         spend = np.array([10.0, 50.0, 100.0, 20.0])

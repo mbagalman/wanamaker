@@ -775,6 +775,7 @@ def _carryover_posterior(
     adstock_family: str = "geometric",
     freq: str = "W-MON",
     level: float | None = None,
+    half_life_weeks: float = 1.0,
 ):
     from pathlib import Path
 
@@ -805,7 +806,7 @@ def _carryover_posterior(
         posterior["channel__tv__weibull_shape"] = draws * 1.5
         posterior["channel__tv__weibull_scale"] = draws * 2.0
     else:
-        posterior["channel__tv__half_life"] = draws
+        posterior["channel__tv__half_life"] = draws * half_life_weeks
     if level is not None:
         posterior["baseline__level"] = draws * level
     n = len(df)
@@ -878,11 +879,20 @@ def test_forecast_carries_adstock_from_fitted_history(tmp_path: object) -> None:
 def test_monthly_forecast_carries_adstock_from_fitted_history(tmp_path: object) -> None:
     """The worked example with monthly rows: carryover decays once per month.
 
-    A plan for the very next month gets 177/337 and 177/497, as in the weekly
-    case. A plan three months later has two empty months first: 177/817.
+    Half-lives are in weeks (issue #153). Setting the half-life to the length
+    of one monthly row, in weeks, halves the carryover each row, so the
+    numbers are those of the weekly case: a plan for the very next month gets
+    177/337 and 177/497, and a plan three months later, with two empty months
+    first, gets 177/817.
     """
     _require_engine_tests()
-    engine, posterior, months = _carryover_posterior(tmp_path, freq="MS")
+    from wanamaker.data.dates import average_interval
+
+    months = pd.date_range("2024-01-01", periods=len(_CARRY_SPEND), freq="MS")
+    weeks_per_month = average_interval(pd.Series(months)) / pd.Timedelta(days=7)
+    engine, posterior, months = _carryover_posterior(
+        tmp_path, freq="MS", half_life_weeks=weeks_per_month
+    )
     following = pd.date_range(months[-1], periods=4, freq="MS")[1:]
 
     plan = pd.DataFrame({"week": following[:2], "tv": 0.0})
@@ -1106,3 +1116,33 @@ def test_scaled_totals_match_the_canonical_transforms() -> None:
     [mroi] = marginal_roi(np.array([base]), np.array([float(totals[-1])]), float(spend.sum()))
     assert _SCALED_SPEND_MULTIPLIERS[-1] == 1.0 + SPEND_STEP
     assert 0.0 < mroi < _WORKED_ROI
+
+
+def test_one_week_half_life_on_monthly_rows_decays_faster_than_half_per_row(
+    tmp_path: object,
+) -> None:
+    """Issue #153: a 1-week half-life is not a 1-month half-life on monthly rows.
+
+    With rows about 4.3 weeks long the per-row decay is ``0.5 ** 4.3``, about
+    0.05, so almost nothing of the fitted spend carries into the next month:
+    the forecast sits close to the intercept (1000), far below the 1157.6 a
+    decay of 0.5 per row would give.
+    """
+    _require_engine_tests()
+    from wanamaker.data.dates import average_interval
+
+    engine, posterior, months = _carryover_posterior(tmp_path, freq="MS")
+    weeks_per_month = average_interval(pd.Series(months)) / pd.Timedelta(days=7)
+    decay = 0.5**weeks_per_month
+    adstock = 0.0
+    for spend in _CARRY_SPEND:
+        adstock = spend + decay * adstock
+    carried = decay * adstock
+    following = pd.date_range(months[-1], periods=2, freq="MS")[1:]
+    forecast = engine.posterior_predictive(
+        posterior, pd.DataFrame({"week": following, "tv": 0.0}), seed=1
+    )
+    np.testing.assert_allclose(
+        forecast.mean, [1000.0 + 300.0 * carried / (carried + 50.0)], rtol=1e-6
+    )
+    assert forecast.mean[0] < 1050.0

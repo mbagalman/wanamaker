@@ -22,6 +22,7 @@ from wanamaker.engine.summary import (
 from wanamaker.model.spec import LiftPrior
 from wanamaker.refresh.classify import unexplained_fraction, weakly_identified_count
 from wanamaker.refresh.diff import RefreshDiff
+from wanamaker.spend_variation import SPEND_LOW_VARIATION_CV
 from wanamaker.trust_card.card import NOT_EVALUATED, TrustCard, TrustDimension, TrustStatus
 
 CONVERGENCE_RHAT_PASS = 1.01
@@ -34,7 +35,7 @@ REFRESH_UNEXPLAINED_PASS = 0.10
 REFRESH_UNEXPLAINED_MODERATE = 0.25
 PRIOR_SHIFT_PASS = 0.10
 PRIOR_SHIFT_MODERATE = 0.25
-SPEND_CV_THRESHOLD = 0.10
+SPEND_CV_THRESHOLD = SPEND_LOW_VARIATION_CV
 # Largest share of divergent draws at which a fit is still usable: above it,
 # convergence is rated weak, and the fit without lift tests is not compared.
 # Any divergence can signal bias, which is why "pass" needs none. But a zero
@@ -361,25 +362,42 @@ def saturation_identifiability_dimension(
     spend_cv_by_channel: Mapping[str, float] | None,
 ) -> TrustDimension:
     """Assess whether channel saturation can be learned from observed spend."""
-    weak_channels = []
+    fixed_channels = []
+    low_variation_channels = []
     moderate_channels = []
     cv_by_channel = spend_cv_by_channel or {}
 
     for contribution in channel_contributions:
         cv = cv_by_channel.get(contribution.channel)
-        if contribution.spend_invariant or (cv is not None and cv < SPEND_CV_THRESHOLD):
-            weak_channels.append(contribution.channel)
+        if contribution.spend_invariant:
+            fixed_channels.append(contribution.channel)
+        elif cv is not None and cv < SPEND_CV_THRESHOLD:
+            low_variation_channels.append(contribution.channel)
         elif cv is None:
             moderate_channels.append(contribution.channel)
 
+    weak_channels = fixed_channels + low_variation_channels
     if weak_channels:
         names = ", ".join(sorted(weak_channels))
+        details = []
+        if fixed_channels:
+            details.append(
+                f"Spend was nearly constant for {', '.join(sorted(fixed_channels))}, so the "
+                "curve was not estimated; it is fixed at the prior."
+            )
+        if low_variation_channels:
+            details.append(
+                f"Spend varied little for {', '.join(sorted(low_variation_channels))} "
+                f"(coefficient of variation below {SPEND_CV_THRESHOLD:.2f}), so the curve "
+                "was estimated but rests mostly on the prior."
+            )
         return TrustDimension(
             name="saturation_identifiability",
             status=TrustStatus.WEAK,
             explanation=(
                 f"Saturation is weakly identified for: {names}. "
-                "Spend variation is too limited to estimate curve shape from data."
+                "Spend variation is too limited to estimate curve shape from data. "
+                + " ".join(details)
             ),
         )
 

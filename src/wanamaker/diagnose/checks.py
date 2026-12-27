@@ -14,6 +14,8 @@ Checks to implement (FR-2.2):
 - target_stability    (outliers, structural breaks)
 - target_leakage      (control corr to target above 0.95)
 - revenue_scale       (revenue target over 100x media spend; #116)
+- cadence             (note when rows are not weekly; #153)
+- carryover_start     (note when early rows understate carryover; #153)
 - structural_breaks   (change-point detection on residuals)
 
 Acceptance criteria for each check are pinned to the named benchmark
@@ -25,8 +27,33 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from wanamaker.data.dates import describe_gaps, expected_interval, find_date_gaps
+from wanamaker.data.dates import (
+    average_interval,
+    describe_gaps,
+    expected_interval,
+    find_date_gaps,
+)
 from wanamaker.diagnose.readiness import CheckResult, CheckSeverity
+from wanamaker.spend_variation import SPEND_FIXED_CV, SPEND_LOW_VARIATION_CV
+
+# Pairwise correlation at or above which two predictors are flagged
+# (docs/references/adstock_and_saturation.md §6.5).
+COLLINEARITY_THRESHOLD: float = 0.85
+
+# Carryover-start note (issue #153). A row counts as affected while the
+# carryover missing from before the first row is more than this share of the
+# channel's steady-state adstocked spend; the note is given when more than
+# CARRYOVER_START_ROW_SHARE of the rows are affected.
+CARRYOVER_START_MISSING_SHARE: float = 0.10
+CARRYOVER_START_ROW_SHARE: float = 0.10
+
+# Rows this far from seven days apart are reported as not weekly.
+_WEEKLY_TOLERANCE_DAYS: float = 0.5
+
+# Yearly Fourier pairs removed before the structural-break scan, and the
+# history needed to tell a yearly cycle from a level shift.
+_BREAK_FOURIER_ORDER = 2
+_BREAK_SEASONAL_MIN_DAYS = 2 * 365.25
 
 # ---------------------------------------------------------------------------
 # Internal helpers for structural-break detection
@@ -95,6 +122,35 @@ def _find_best_break(
         return -1, 0.0
     f_stat = (ssr_full - best_ssr) / (best_ssr / df_resid)
     return best_t, f_stat
+
+
+def _trend_and_season_fit(dates: pd.Series, y: np.ndarray) -> np.ndarray:
+    """Least-squares fit of a linear trend, plus a yearly cycle on long series.
+
+    The design is an intercept and the row index. When the dates span at
+    least two years it also has ``sin`` and ``cos`` of
+    ``2 * pi * k * days / 365.25`` for ``k = 1, 2``, the Fourier form of the
+    model's default baseline (Taylor & Letham, 2018).
+
+    Args:
+        dates: Parsed dates, sorted ascending.
+        y: Target values in the same order.
+
+    Returns:
+        Fitted values, the same length as ``y``.
+    """
+    n = len(y)
+    columns = [np.ones(n, dtype=float), np.arange(n, dtype=float)]
+    days = ((dates - dates.iloc[0]) / pd.Timedelta(days=1)).to_numpy(dtype=float)
+    if days[-1] >= _BREAK_SEASONAL_MIN_DAYS:
+        for k in range(1, _BREAK_FOURIER_ORDER + 1):
+            angle = 2.0 * np.pi * k * days / 365.25
+            columns.append(np.sin(angle))
+            columns.append(np.cos(angle))
+    design = np.column_stack(columns)
+    coef, *_ = np.linalg.lstsq(design, y, rcond=None)
+    fitted: np.ndarray = design @ coef
+    return fitted
 
 
 def _absolute_correlation(df: pd.DataFrame, left: str, right: str) -> float | None:
@@ -316,7 +372,8 @@ def check_target_stability(df: pd.DataFrame, target_column: str) -> list[CheckRe
 def check_spend_variation(
     df: pd.DataFrame,
     spend_columns: list[str],
-    threshold: float = 0.10,
+    threshold: float = SPEND_LOW_VARIATION_CV,
+    fixed_threshold: float = SPEND_FIXED_CV,
 ) -> list[CheckResult]:
     """Flag spend columns with too little observed variation for MMM.
 
@@ -324,10 +381,17 @@ def check_spend_variation(
     and all-zero spend columns are flagged because saturation and adstock
     parameters cannot be learned from invariant spend.
 
+    The message says which of the two levels in ``wanamaker.spend_variation``
+    the column falls under: below ``fixed_threshold`` the model fixes the
+    channel's curve at the prior; between the two it estimates the curve but
+    the data say little about it.
+
     Args:
         df: Input data frame.
         spend_columns: Paid media spend columns to inspect.
         threshold: Minimum acceptable coefficient of variation.
+        fixed_threshold: Coefficient of variation below which the model
+            treats the channel as spend-invariant.
 
     Returns:
         One warning ``CheckResult`` per low-variation spend column.
@@ -356,9 +420,17 @@ def check_spend_variation(
                     name="spend_variation",
                     severity=CheckSeverity.WARNING,
                     message=(
-                        f"Spend column '{column}' has low variation "
+                        f"Spend column '{column}' is nearly constant "
+                        f"(coefficient of variation {cv:.3f}, below {fixed_threshold:.3f}). "
+                        "The model will not estimate this channel's carryover or "
+                        "saturation curve; it fixes them at the prior and estimates only "
+                        "the size of the effect."
+                        if cv < fixed_threshold
+                        else f"Spend column '{column}' has low variation "
                         f"(coefficient of variation {cv:.3f}, threshold {threshold:.3f}). "
-                        "Saturation and ROI for this channel may be weakly identified."
+                        "The model still estimates this channel's saturation curve, but "
+                        "it will rest mostly on the prior, and saturation and ROI may be "
+                        "weakly identified."
                     ),
                 )
             )
@@ -370,9 +442,13 @@ def check_collinearity(
     df: pd.DataFrame,
     spend_columns: list[str],
     control_columns: list[str],
-    threshold: float = 0.90,
+    threshold: float = COLLINEARITY_THRESHOLD,
 ) -> list[CheckResult]:
     """Flag highly correlated paid/control predictor pairs.
+
+    The default threshold, 0.85, is the reference doc's (§6.5). The check is
+    pairwise: it does not see one channel tracking a combination of others,
+    or spend that follows the season.
 
     Args:
         df: Input data frame.
@@ -603,6 +679,157 @@ def check_revenue_scale(
     ]
 
 
+def check_cadence(df: pd.DataFrame, date_column: str) -> list[CheckResult]:
+    """Note when the rows are not a week apart (issue #153).
+
+    Weekly data is the design center. Other regular cadences are accepted:
+    carryover half-lives, which the priors and reports state in weeks, are
+    converted to the data's row length by the engine. The note says so, and
+    that the history-length guidance is written for weekly rows.
+
+    Args:
+        df: Input data frame.
+        date_column: Name of the date column.
+
+    Returns:
+        One ``INFO`` result for non-weekly data, otherwise an empty list.
+
+    Raises:
+        KeyError: If ``date_column`` is absent from ``df``.
+        ValueError: If the date column cannot be parsed as datetimes.
+
+    Examples:
+        >>> import pandas as pd
+        >>> weekly = pd.DataFrame({"d": pd.date_range("2024-01-01", periods=6, freq="7D")})
+        >>> check_cadence(weekly, "d")
+        []
+        >>> monthly = pd.DataFrame({"d": pd.date_range("2024-01-01", periods=6, freq="MS")})
+        >>> check_cadence(monthly, "d")[0].severity.value
+        'info'
+    """
+    period = average_interval(pd.to_datetime(df[date_column]))
+    if period is None:
+        return []
+    days = period / pd.Timedelta(days=1)
+    if abs(days - 7.0) <= _WEEKLY_TOLERANCE_DAYS:
+        return []
+    return [
+        CheckResult(
+            name="cadence",
+            severity=CheckSeverity.INFO,
+            message=(
+                f"Rows in '{date_column}' are about {days:.1f} days apart, not weekly. "
+                "Wanamaker is designed around weekly data. Carryover half-lives are "
+                "stated in weeks and are converted to this row length, so a 6-week "
+                f"half-life is {6.0 * 7.0 / days:.1f} rows here. The history-length "
+                "guidance (78+ periods) was written for weekly rows."
+            ),
+        )
+    ]
+
+
+def check_carryover_start(
+    df: pd.DataFrame,
+    date_column: str,
+    half_life_weeks: dict[str, float],
+    missing_share: float = CARRYOVER_START_MISSING_SHARE,
+    row_share: float = CARRYOVER_START_ROW_SHARE,
+) -> list[CheckResult]:
+    """Note channels whose early rows understate carryover (issue #153).
+
+    Adstock starts from zero: ``A_t = X_t + d * A_{t-1}`` with nothing before
+    the first row (reference doc §2.1). For a channel that was already
+    running, the carryover from earlier spend is missing. If spend before the
+    data ran at a steady level, the missing part at row ``t`` (counting from
+    0) is ``d ** (t + 1)`` of the steady-state adstocked spend ``X / (1 - d)``,
+    so it falls below ``missing_share`` after
+    ``ceil(ln(missing_share) / ln(d)) - 1`` rows, about 3.3 half-lives at 10%.
+    The count assumes geometric decay; for a Weibull channel with shape above
+    1 it overstates the rows affected.
+
+    A channel is reported when it has spend in the first row and those rows
+    are more than ``row_share`` of the data. ``d`` comes from the channel's
+    prior-median half-life, converted from weeks to the data's row length.
+
+    The check changes nothing in the model. It tells the analyst which
+    channel's early estimates lean on the baseline, and that more history
+    shrinks the share affected.
+
+    Args:
+        df: Input data frame.
+        date_column: Name of the date column.
+        half_life_weeks: Prior-median half-life in weeks, per spend column.
+            Columns absent from ``df`` are ignored.
+        missing_share: Share of steady-state adstocked spend still missing at
+            which a row counts as affected; in ``(0, 1)``.
+        row_share: Share of rows affected above which to report; in ``[0, 1)``.
+
+    Returns:
+        One ``INFO`` result per reported channel.
+
+    Raises:
+        KeyError: If ``date_column`` is absent from ``df``.
+        ValueError: If ``missing_share`` or ``row_share`` is out of range, or
+            a half-life is not positive.
+
+    Examples:
+        >>> import pandas as pd
+        >>> df = pd.DataFrame({
+        ...     "week": pd.date_range("2024-01-01", periods=100, freq="7D"),
+        ...     "tv": [50.0] * 100,
+        ... })
+        >>> (note,) = check_carryover_start(df, "week", {"tv": 6.0})
+        >>> "first 19 rows" in note.message
+        True
+        >>> check_carryover_start(df, "week", {"tv": 1.0})
+        []
+    """
+    if not 0 < missing_share < 1:
+        raise ValueError(f"missing_share must be in (0, 1); got {missing_share!r}")
+    if not 0 <= row_share < 1:
+        raise ValueError(f"row_share must be in [0, 1); got {row_share!r}")
+    dates = pd.to_datetime(df[date_column])
+    period = average_interval(dates)
+    weeks_per_row = 1.0 if period is None else period / pd.Timedelta(days=7)
+    n_rows = len(df)
+    if n_rows == 0 or not weeks_per_row > 0:
+        return []
+    # Position of the earliest date; NaT sorts last.
+    first_row = int(np.argsort(dates.to_numpy(), kind="stable")[0])
+
+    results: list[CheckResult] = []
+    for column, half_life in half_life_weeks.items():
+        if column not in df.columns:
+            continue
+        if half_life <= 0:
+            raise ValueError(f"half-life for '{column}' must be positive; got {half_life!r}")
+        first_spend = float(pd.to_numeric(df[column], errors="coerce").iloc[first_row])
+        if not first_spend > 0:
+            continue
+        # ln(missing_share) / ln(d) with d = 0.5 ** (weeks_per_row / half_life),
+        # written without d so an extreme ratio cannot round d to 0 or 1.
+        rows_needed = half_life * -np.log2(missing_share) / weeks_per_row
+        affected = n_rows if rows_needed > n_rows else max(int(np.ceil(rows_needed)) - 1, 0)
+        if affected / n_rows <= row_share:
+            continue
+        results.append(
+            CheckResult(
+                name="carryover_start",
+                severity=CheckSeverity.INFO,
+                message=(
+                    f"'{column}' was already spending in the first row. The model treats "
+                    "spend before the data starts as zero, so with this channel's typical "
+                    f"carryover (half-life about {half_life:g} weeks) the first {affected} "
+                    f"rows ({affected / n_rows:.0%} of the data) are missing more than "
+                    f"{missing_share:.0%} of the effect carried over from earlier spend. "
+                    "In those rows that effect is credited to the baseline instead. A "
+                    "longer history makes the affected share smaller."
+                ),
+            )
+        )
+    return results
+
+
 def check_structural_breaks(
     df: pd.DataFrame,
     target_column: str,
@@ -615,9 +842,15 @@ def check_structural_breaks(
     external dependencies beyond numpy and pandas are required.
 
     Algorithm:
-    1. Sort by ``date_column`` and extract the target values.
-    2. Linearly detrend the series so the scan detects *level/slope changes*
-       rather than a trend itself.
+    1. Parse ``date_column`` as dates, then sort by it and extract the target
+       values. Sorting the raw column would order non-ISO date strings
+       (``"12/01/2024"``) alphabetically.
+    2. Remove a linear trend so the scan detects *level/slope changes*
+       rather than a trend itself. With two years of history or more, a
+       yearly cycle (two sine/cosine pairs, as in the model's default
+       baseline) is removed in the same least-squares fit; otherwise a
+       seasonal peak can read as a level shift. Shorter series cannot tell a
+       yearly cycle from a shift, so only the trend is removed.
     3. Build prefix-sum arrays for O(1) SSR evaluation.
     4. Iteratively find the best single break in the current set of segments
        (greedy binary segmentation), accepting breaks where the F-statistic
@@ -643,22 +876,20 @@ def check_structural_breaks(
         KeyError: If ``target_column`` or ``date_column`` is absent from ``df``.
         ValueError: If the target column contains non-numeric or all-NaN values.
     """
-    df_sorted = df.sort_values(date_column).reset_index(drop=True)
-    dates_all = pd.to_datetime(df_sorted[date_column])
-    y_series = pd.to_numeric(df_sorted[target_column], errors="raise")
+    dates_all = pd.to_datetime(df[date_column])
+    y_series = pd.to_numeric(df[target_column], errors="raise")
     valid_mask = dates_all.notna() & y_series.notna()
-    dates = dates_all.loc[valid_mask].reset_index(drop=True)
-    y = y_series.loc[valid_mask].to_numpy(dtype=float)
+    order = dates_all.loc[valid_mask].sort_values(kind="stable").index
+    dates = dates_all.loc[order].reset_index(drop=True)
+    y = y_series.loc[order].to_numpy(dtype=float)
     n = len(y)
 
     if n < 2 * _MIN_SEGMENT + 1:
         return []
 
-    # Linear detrend: remove global linear trend so the scan targets
-    # *changes in level or slope*, not the trend itself.
-    t_idx = np.arange(n, dtype=float)
-    coef = np.polyfit(t_idx, y, 1)
-    resid = y - np.polyval(coef, t_idx)
+    # Remove the global linear trend, and the yearly cycle when the history
+    # is long enough, so the scan targets *changes in level or slope*.
+    resid = y - _trend_and_season_fit(dates, y)
 
     # Guard against near-constant or near-perfectly-linear series where
     # floating-point residuals are essentially numerical noise. If the

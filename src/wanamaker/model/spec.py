@@ -286,7 +286,9 @@ class ModelSpec:
         control_columns: Non-media predictor column names (e.g. promotions,
             holiday flags, macroeconomic controls).
         frequency: Temporal resolution.  ``"weekly"`` is the only supported
-            value in v1.  Reserved for future daily / monthly variants.
+            value in v1 and is not read by the engine: the engine takes the
+            row length from the dates and converts the week-based half-life
+            priors to it (issue #153).
         channel_priors: Per-channel prior overrides.  Keys are channel
             *names* (matching ``ChannelSpec.name``).  If a channel is
             absent from this dict the engine falls back to

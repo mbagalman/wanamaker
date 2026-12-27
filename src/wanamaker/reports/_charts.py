@@ -814,7 +814,9 @@ def _response_curve_panel(channel: dict[str, Any], w: int, h: int) -> str:
     # Domain is raw weekly spend, but the model applies Hill saturation to
     # adstocked spend. Use the steady-state weekly spend implied by EC50 so
     # the displayed curve is on the same scale as the x-axis label.
-    decay = _half_life_to_decay(half_life)
+    # The half-life is in weeks; the model's adstock runs per row.
+    weeks_per_period = float(channel.get("weeks_per_period") or 1.0)
+    decay = _half_life_to_decay(half_life / weeks_per_period)
     weekly_ec50 = ec50 * max(1.0 - decay, 1e-12)
     spend_domain_max = max(spend_max * 1.5, weekly_ec50 * 2.0, 1.0)
     n_samples = 64

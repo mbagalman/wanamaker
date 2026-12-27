@@ -23,6 +23,9 @@ from datetime import datetime
 from importlib.resources import files
 from typing import Any
 
+import pandas as pd
+
+from wanamaker.data.dates import average_interval, parse_dates
 from wanamaker.engine.summary import PosteriorSummary
 from wanamaker.forecast.posterior_predictive import ForecastResult
 from wanamaker.forecast.scenarios import total_interval
@@ -396,6 +399,10 @@ def _response_curve_channels(
     by_name: dict[str, float] = {}
     for p in summary.parameters:
         by_name[p.name] = float(p.mean)
+    # Half-lives are in weeks; the curve needs the decay per row of the data.
+    dates = parse_dates(summary.periods) if summary.periods else None
+    period = average_interval(dates) if dates is not None else None
+    weeks_per_period = 1.0 if period is None else float(period / pd.Timedelta(days=7))
 
     enriched: list[dict[str, Any]] = []
     for ch in channels:
@@ -404,6 +411,7 @@ def _response_curve_channels(
             {
                 **ch,
                 "half_life": by_name.get(f"channel.{name}.half_life"),
+                "weeks_per_period": weeks_per_period,
                 "ec50": by_name.get(f"channel.{name}.ec50"),
                 "slope": by_name.get(f"channel.{name}.slope"),
                 "coefficient": by_name.get(f"channel.{name}.coefficient"),

@@ -454,6 +454,27 @@ intervals.
 If you see that warning, check the units: set `target_type: other` for a
 non-money target, or put spend and revenue in the same units.
 
+### Carryover at the Start of the Data
+
+The model treats spend before your first row as zero. A channel that was
+already running then looks, in the first weeks, as if it had just started:
+the effect carried over from earlier spend is missing, and the model credits
+it to the baseline instead. For a channel with a 6-week half-life this takes
+about 19 weeks to fall below 10%; for a 1-week half-life, about 3 weeks.
+
+`diagnose` prints a note for each channel where those weeks are more than 10%
+of the data. Wanamaker does not correct for it. A longer history is the
+remedy: the affected weeks stay the same in number and become a smaller share.
+
+### Data That Isn't Weekly
+
+Weekly data is what Wanamaker is designed around. Other regular cadences,
+such as monthly, will fit: carryover half-lives are always stated in weeks,
+and the model converts them to the length of your rows, so a 6-week half-life
+is about 1.4 monthly rows. `diagnose` prints a note when the rows are not
+weekly. Monthly data has few rows per year, so the history-length guidance,
+written for weekly rows, is harder to meet.
+
 ### Target Leakage
 
 Do not include controls that are mechanically derived from the target. A
