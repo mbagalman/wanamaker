@@ -296,7 +296,7 @@ Three components implementing FR-4:
 | File | Responsibility |
 |---|---|
 | `anchor.py` | Posterior anchoring as a mixture prior. `ANCHOR_PRESETS` dict, `resolve_anchor_weight(value)`. |
-| `diff.py` | `ParameterMovement` (with `movement_class` and the `weakly_identified` flag), `RefreshDiff` dataclasses; `compute_diff(previous_summary, current_summary, prev_run_id, curr_run_id) -> RefreshDiff`. Both summary arguments are `PosteriorSummary` from `engine/summary.py`. Diffs both scalar parameters and channel contributions (named `channel.<name>.contribution`). A quantity the summary holds twice is compared once: `decay` is skipped in favour of `half_life`, `baseline.level` in favour of `intercept`. |
+| `diff.py` | `ParameterMovement` (with `movement_class` and the `weakly_identified` flag), `RefreshDiff` dataclasses; `compute_diff(previous_summary, current_summary, prev_run_id, curr_run_id) -> RefreshDiff`. Both summary arguments are `PosteriorSummary` from `engine/summary.py`. Diffs both scalar parameters and channel contributions (named `channel.<name>.contribution`). A quantity the summary holds twice is compared once: `decay` is skipped in favour of `half_life`, a Weibull channel's derived `half_life` in favour of `weibull_shape` and `weibull_scale`, and `baseline.level` in favour of `intercept`. |
 | `classify.py` | `MovementClass` enum; `classify_movement(prev_hdi, curr_mean)` — WITHIN_PRIOR_CI when the new mean is inside the previous interval, otherwise UNEXPLAINED; `is_weakly_identified(name, mean, hdi)` — a flag reported beside the class, for positive parameters only; `unexplained_fraction(movements)` — headline refresh stability metric. |
 
 **Anchoring math (FR-4.4):**

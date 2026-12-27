@@ -28,8 +28,13 @@ in the unexplained fraction (issue #155):
 
 - ``channel.<channel>.decay`` is ``0.5 ** (1 / half_life)``; the diff keeps
   the half-life.
-- ``baseline.level`` is the intercept plus a constant fixed by the training
-  data; the diff keeps the intercept.
+- A Weibull channel's ``half_life`` is
+  ``weibull_scale * ln(2) ** (1 / weibull_shape)``; the diff keeps the two
+  sampled parameters, shape and scale.
+- ``baseline.level`` is the intercept plus the mean media contribution over
+  the training rows. It is the coordinate the sampler works in, and that
+  mean shifts when a refresh changes the training window; the diff keeps
+  the intercept.
 
 Each is left out only when its counterpart is present in both runs.
 """
@@ -333,13 +338,18 @@ def _duplicates_another_parameter(name: str, shared_names: AbstractSet[str]) -> 
         shared_names: Names present in both summaries.
 
     Returns:
-        ``True`` for an adstock ``decay`` whose ``half_life`` is shared, and
-        for ``baseline.level`` when ``intercept`` is shared.
+        ``True`` for an adstock ``decay`` whose ``half_life`` is shared, for
+        a ``half_life`` whose ``weibull_shape`` and ``weibull_scale`` are both
+        shared, and for ``baseline.level`` when ``intercept`` is shared.
     """
     if name == "baseline.level":
         return "intercept" in shared_names
     prefix, _, leaf = name.rpartition(".")
-    return leaf == "decay" and f"{prefix}.half_life" in shared_names
+    if leaf == "decay":
+        return f"{prefix}.half_life" in shared_names
+    if leaf == "half_life":
+        return {f"{prefix}.weibull_shape", f"{prefix}.weibull_scale"} <= shared_names
+    return False
 
 
 def _summary_contributions(summary: PosteriorSummary) -> dict[str, ContributionInterval]:

@@ -259,6 +259,32 @@ class TestComputeDiffParameters:
         diff = compute_diff(prev, curr, "run_a", "run_b")
         assert [m.name for m in diff.movements] == ["channel.tv.decay"]
 
+    def test_weibull_half_life_is_not_counted_beside_shape_and_scale(self) -> None:
+        """Two sampled parameters, so two movements, not three."""
+        params = [
+            _param("channel.tv.weibull_shape", mean=1.5, low=1.2, high=1.8),
+            _param("channel.tv.weibull_scale", mean=3.0, low=2.5, high=3.5),
+            _param("channel.tv.half_life", mean=2.35, low=2.0, high=2.7),
+        ]
+        diff = compute_diff(_summary(params), _summary(params), "run_a", "run_b")
+        assert [m.name for m in diff.movements] == [
+            "channel.tv.weibull_shape",
+            "channel.tv.weibull_scale",
+        ]
+
+    def test_weibull_half_life_is_compared_when_a_weibull_parameter_is_missing(self) -> None:
+        # A geometric previous run has no shape or scale; half-life is what both share.
+        prev = _summary([_param("channel.tv.half_life", mean=2.0, low=1.8, high=2.2)])
+        curr = _summary(
+            [
+                _param("channel.tv.weibull_shape", mean=1.5, low=1.2, high=1.8),
+                _param("channel.tv.weibull_scale", mean=3.0, low=2.5, high=3.5),
+                _param("channel.tv.half_life", mean=2.1, low=1.9, high=2.3),
+            ]
+        )
+        diff = compute_diff(prev, curr, "run_a", "run_b")
+        assert [m.name for m in diff.movements] == ["channel.tv.half_life"]
+
     def test_baseline_level_is_not_counted_beside_intercept(self) -> None:
         params = [
             _param("intercept", mean=100.0, low=90.0, high=110.0),

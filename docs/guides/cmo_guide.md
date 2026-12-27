@@ -251,8 +251,12 @@ Wanamaker's refresh diff classifies movement in historical estimates:
 | Within prior credible interval | Normal movement. Usually not a concern. |
 | Improved holdout accuracy | The estimate moved, but the new model appears to predict better. |
 | User-induced | The change came from a config, prior, or input change. |
-| Weakly identified | The channel was already hard to estimate, so instability is expected. |
 | Unexplained | Investigate before acting on the changed estimate. |
+
+Some estimates also carry a **weakly identified** note: the channel was already
+hard to estimate. The note is context. It does not excuse a movement, so a
+weakly identified estimate that moved out of its earlier range is still
+unexplained.
 
 How to act on it:
 

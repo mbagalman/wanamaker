@@ -7,10 +7,13 @@ An open-source marketing mix model for teams that need credible measurement with
 ---
 
 **Document type:** Combined Business Requirements Document (BRD) and Product Requirements Document (PRD)
-**Version:** 0.7
-**Date:** December 9, 2026
+**Version:** 0.8
+**Date:** December 27, 2026
 **Status:** Locked. Next revision driven by Phase -1 outputs.
 **License (target):** MIT
+
+**Changes from v0.7:**
+- FR-4.3: "weakly identified" is no longer a movement class. It is a flag reported beside the class, and it does not make a movement explained. As a class it was tested before "within prior credible interval" and counted as explained, so a model with wider posteriors reported fewer unexplained movements. On the refresh-stability benchmark all six channel contributions were classed weakly identified, which meant none could be classed "within prior credible interval" as FR-4.3's own acceptance criterion requires, and none could have been unexplained whatever it did. Surfaced by the statistical review ([#155](https://github.com/mbagalman/wanamaker/issues/155)).
 
 **Changes from v0.6:**
 - Moved a bounded form of inverse planning from v1.1 into v1 (Section 4.2, FR-5.2). Mid-market users asked for "what split of this budget?" and "what would it take to reach this target?" as conditions of adoption. `suggest-plan` answers both from the fitted model, inside the explicit per-channel limits already used for candidate scenarios, and reports every suggestion with its credible interval, its probability of beating the baseline and, for a target, the probability of reaching it. The decision-language rule is unchanged: outputs are suggestions from the current model, not promises, and user-facing copy does not use optimizer wording. What stays deferred is unbounded search and any multi-objective or multi-period budget engine.
@@ -327,7 +330,8 @@ Each historical estimate change is classified into one of:
 - **Improved holdout accuracy** — large movement but the new model fits historical data better; trustworthy update
 - **Unexplained** — large movement with no diagnostic explanation; trust risk, flagged
 - **User-induced** — change driven by configuration or prior changes by the user; not a model failure
-- **Weakly identified** — movement in a channel that the Trust Card flags as having poor identifiability; expected instability
+
+Separately, positive-constrained estimates whose 95% credible interval is wider than the estimate itself carry a **weakly identified** flag alongside their movement class. The flag provides context for interpreting movement but does not exempt an estimate from being classified as "unexplained".
 
 *Acceptance:* On the "refresh stability" benchmark dataset (a known-stable dataset with 4 weeks added), at least 90% of historical contribution estimates must be classified as "within prior credible interval" when the default anchoring is on.
 
