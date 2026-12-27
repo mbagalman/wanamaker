@@ -41,9 +41,9 @@ from wanamaker.spend_variation import SPEND_FIXED_CV, SPEND_LOW_VARIATION_CV
 COLLINEARITY_THRESHOLD: float = 0.85
 
 # Carryover-start note (issue #153). A row counts as affected while the
-# carryover missing from before the first row is more than this share of its
-# steady-state level; the note is given when more than CARRYOVER_START_ROW_SHARE
-# of the rows are affected.
+# carryover missing from before the first row is more than this share of the
+# channel's steady-state adstocked spend; the note is given when more than
+# CARRYOVER_START_ROW_SHARE of the rows are affected.
 CARRYOVER_START_MISSING_SHARE: float = 0.10
 CARRYOVER_START_ROW_SHARE: float = 0.10
 
@@ -741,9 +741,11 @@ def check_carryover_start(
     the first row (reference doc §2.1). For a channel that was already
     running, the carryover from earlier spend is missing. If spend before the
     data ran at a steady level, the missing part at row ``t`` (counting from
-    0) is ``d ** (t + 1)`` of the steady-state carryover, so it falls below
-    ``missing_share`` after ``ceil(ln(missing_share) / ln(d)) - 1`` rows,
-    about 3.3 half-lives at 10%.
+    0) is ``d ** (t + 1)`` of the steady-state adstocked spend ``X / (1 - d)``,
+    so it falls below ``missing_share`` after
+    ``ceil(ln(missing_share) / ln(d)) - 1`` rows, about 3.3 half-lives at 10%.
+    The count assumes geometric decay; for a Weibull channel with shape above
+    1 it overstates the rows affected.
 
     A channel is reported when it has spend in the first row and those rows
     are more than ``row_share`` of the data. ``d`` comes from the channel's
@@ -758,7 +760,7 @@ def check_carryover_start(
         date_column: Name of the date column.
         half_life_weeks: Prior-median half-life in weeks, per spend column.
             Columns absent from ``df`` are ignored.
-        missing_share: Share of steady-state carryover still missing at
+        missing_share: Share of steady-state adstocked spend still missing at
             which a row counts as affected; in ``(0, 1)``.
         row_share: Share of rows affected above which to report; in ``[0, 1)``.
 
@@ -790,7 +792,7 @@ def check_carryover_start(
     period = average_interval(dates)
     weeks_per_row = 1.0 if period is None else period / pd.Timedelta(days=7)
     n_rows = len(df)
-    if n_rows == 0:
+    if n_rows == 0 or not weeks_per_row > 0:
         return []
     # Position of the earliest date; NaT sorts last.
     first_row = int(np.argsort(dates.to_numpy(), kind="stable")[0])
@@ -804,8 +806,10 @@ def check_carryover_start(
         first_spend = float(pd.to_numeric(df[column], errors="coerce").iloc[first_row])
         if not first_spend > 0:
             continue
-        decay = 0.5 ** (weeks_per_row / half_life)
-        affected = min(n_rows, max(int(np.ceil(np.log(missing_share) / np.log(decay))) - 1, 0))
+        # ln(missing_share) / ln(d) with d = 0.5 ** (weeks_per_row / half_life),
+        # written without d so an extreme ratio cannot round d to 0 or 1.
+        rows_needed = half_life * -np.log2(missing_share) / weeks_per_row
+        affected = n_rows if rows_needed > n_rows else max(int(np.ceil(rows_needed)) - 1, 0)
         if affected / n_rows <= row_share:
             continue
         results.append(

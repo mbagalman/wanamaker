@@ -249,6 +249,20 @@ def test_carryover_start_counts_rows_at_the_data_cadence() -> None:
     assert "first 4 rows (11% of the data)" in note.message
 
 
+def test_carryover_start_handles_extreme_half_lives_without_warnings() -> None:
+    """A decay that would round to 0 or 1 must not warn or overflow."""
+    import warnings
+
+    from wanamaker.diagnose.checks import check_carryover_start
+
+    df = _dated(100, "7D", tv=50.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert check_carryover_start(df, "date", {"tv": 1e-6}) == []
+        (note,) = check_carryover_start(df, "date", {"tv": 1e18})
+    assert "first 100 rows (100% of the data)" in note.message
+
+
 def test_carryover_start_rejects_bad_arguments() -> None:
     from wanamaker.diagnose.checks import check_carryover_start
 

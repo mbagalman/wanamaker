@@ -32,7 +32,7 @@ A_t = X_t + theta * A_{t-1}
 
 with `A_0 = 0`, where `X_t` is the spend at time `t` and `A_t` is the adstocked value.
 
-**Spend before the first row is treated as zero.** For a channel that was already running when the data starts, the carryover from earlier spend is missing from the first rows. If that earlier spend ran at a steady level, the missing part at row `t` (counting from 0) is `theta^(t+1)` of the steady-state carryover. It falls below 10% after about 3.3 half-lives: 19 weekly rows for a 6-week half-life. In those rows the missing effect is credited to the baseline (intercept and trend). Wanamaker does not correct for this; the readiness diagnostic notes each channel for which those rows are more than 10% of the data (`check_carryover_start`), and a longer history makes the share smaller.
+**Spend before the first row is treated as zero.** For a channel that was already running when the data starts, the carryover from earlier spend is missing from the first rows. If that earlier spend ran at a steady level, the missing part at row `t` (counting from 0) is `theta^(t+1)` of the steady-state adstocked spend, `X / (1 - theta)`. It falls below 10% after about 3.3 half-lives: 19 weekly rows for a 6-week half-life. In those rows the missing effect is credited to the baseline (intercept and trend). Wanamaker does not correct for this; the readiness diagnostic notes each channel for which those rows are more than 10% of the data (`check_carryover_start`), and a longer history makes the share smaller.
 
 **Equivalent closed form:**
 
