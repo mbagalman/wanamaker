@@ -173,14 +173,16 @@ Implements `wanamaker diagnose` (FR-2). Runs before fitting; cannot be silently 
 |---|---|---|---|
 | `history_length` | No | < 52 weeks warning, < 26 weeks blocker | WARNING / BLOCKER |
 | `date_regularity` | No | gaps or duplicate dates | WARNING / BLOCKER |
-| `structural_breaks` | No | change-point detection on residuals | INFO / WARNING |
+| `cadence` | No | rows not a week apart (#153) | INFO |
+| `structural_breaks` | No | change-point detection on the target after removing trend and, with 2+ years, the yearly cycle | INFO / WARNING |
 | `target_stability` | No | extreme outliers in target | WARNING |
 | `missing_values` | Yes | any NaN in target or spend columns | WARNING / BLOCKER |
-| `spend_variation` | Yes | coefficient of variation below threshold | WARNING |
-| `collinearity` | Yes | paid-vs-paid or paid-vs-control correlation | WARNING |
+| `spend_variation` | Yes | coefficient of variation below 0.10; the message says whether the curve will be fixed (below 0.05) or estimated | WARNING |
+| `collinearity` | Yes | paid-vs-paid or paid-vs-control absolute correlation >= 0.85 | WARNING |
 | `variable_count` | Yes | 1:10 rule (predictors vs. observations) | WARNING |
 | `target_leakage` | Yes | control correlation to target >= 0.95 | WARNING |
 | `revenue_scale` | Yes | `revenue` target total > 100x media spend (#116) | WARNING |
+| `carryover_start` | Yes | channel spending in the first row whose early rows (more than 10% of the data) understate carryover (#153) | INFO |
 
 **Readiness levels** (never a numeric score):
 

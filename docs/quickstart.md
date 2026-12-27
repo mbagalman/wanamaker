@@ -101,6 +101,10 @@ The diagnostic looks for common problems such as:
 - a revenue target far larger than media spend (usually a units mix-up)
 - structural breaks
 
+It also prints two notes that do not change the verdict: one when the rows are
+not weekly, and one for each long-carryover channel whose first weeks are
+missing the effect of spend from before the data starts.
+
 Expected result for the public example: the command should finish without
 blockers. Warnings are possible as checks evolve; read them before fitting.
 

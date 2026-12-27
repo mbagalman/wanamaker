@@ -55,6 +55,7 @@ from wanamaker.model.priors import (
     roi_scaled_coefficient_sigma,
 )
 from wanamaker.seeding import derive_seed
+from wanamaker.spend_variation import SPEND_FIXED_CV
 from wanamaker.transforms.adstock import (
     geometric_adstock,
     half_life_to_decay,
@@ -95,11 +96,10 @@ _WEIBULL_SHAPE_PRIOR_SIGMA: float = 0.45
 
 # Spend coefficient of variation below which a channel is treated as
 # spend-invariant automatically (in addition to explicit
-# ``ModelSpec.spend_invariant_channels``).  Matches FR-3.2 /
-# ``docs/references/adstock_and_saturation.md`` §7.5 while avoiding false
-# triggers on low-noise-but-varying series (e.g. CV ~ 0.09 in the refresh
-# stability benchmark).
-SPEND_INVARIANT_CV_THRESHOLD: float = 0.05
+# ``ModelSpec.spend_invariant_channels``). This is the lower of the two
+# levels defined in ``wanamaker.spend_variation``; channels between the two
+# keep an estimated curve and are flagged by the diagnostic and Trust Card.
+SPEND_INVARIANT_CV_THRESHOLD: float = SPEND_FIXED_CV
 
 RuntimeMode = Literal["quick", "standard", "full"]
 INTERVAL_MASS = 0.95
@@ -871,6 +871,9 @@ class PyMCEngine:
         time_weeks, train_start_ts, train_time_scale = _training_time_grid(
             data, date_column, observed_mask=observed_mask
         )
+        # Half-life priors are stated in weeks; adstock advances one row at a
+        # time. This converts between the two (1.0 for weekly data).
+        weeks_per_period = _weeks_per_period(data, date_column)
         trend_vec: NDArray[np.float64] | None = None
         fourier_mat: NDArray[np.float64] | None = None
         if seasonality is not None:
@@ -955,7 +958,9 @@ class PyMCEngine:
                         # Prior-only treatment (FR-3.2 / adstock_and_saturation.md §7.5):
                         # fix adstock at prior median; do not sample unidentifiable
                         # carryover parameters from constant spend.
-                        decay: Any = float(0.5 ** (1.0 / math.exp(priors.half_life_mu)))
+                        decay: Any = _decay_per_period(
+                            math.exp(priors.half_life_mu), weeks_per_period
+                        )
                     else:
                         half_life = _lognormal_prior(
                             pm,
@@ -966,7 +971,7 @@ class PyMCEngine:
                         )
                         decay = pm.Deterministic(
                             f"channel__{channel.name}__decay",
-                            pt.power(0.5, 1.0 / half_life),
+                            pt.power(0.5, weeks_per_period / half_life),
                         )
                     apply_adstock = partial(_geometric_adstock_tensor, pt, decay=decay)
                 elif adstock_family == "weibull":
@@ -997,8 +1002,12 @@ class PyMCEngine:
                             f"channel__{channel.name}__half_life",
                             w_scale * pt.power(math.log(2.0), 1.0 / w_shape),
                         )
+                    # The scale is in weeks; lags are counted in rows.
                     apply_adstock = partial(
-                        _weibull_cdf_adstock_tensor, pt, shape=w_shape, scale=w_scale
+                        _weibull_cdf_adstock_tensor,
+                        pt,
+                        shape=w_shape,
+                        scale=w_scale / weeks_per_period,
                     )
                 else:
                     valid = ", ".join(_SUPPORTED_ADSTOCK_FAMILIES)
@@ -1047,6 +1056,7 @@ class PyMCEngine:
                         adstock_family=adstock_family,
                         ec50=math.exp(mu_ec50_default),
                         target_std=target_std,
+                        weeks_per_period=weeks_per_period,
                     ),
                 )
                 contribution = pm.Deterministic(
@@ -1755,6 +1765,68 @@ def _training_time_grid(
     return fallback_weeks, None, span
 
 
+def _weeks_per_period(data: pd.DataFrame, date_column: str | None) -> float:
+    """Length of one row's period, in weeks.
+
+    Half-life priors (``model/priors.py``) and the reported half-lives are in
+    weeks, while adstock advances one row at a time. On monthly data a
+    six-week half-life applied per row would be a six-month half-life
+    (issue #153), so the model converts with this factor.
+
+    The period is the average interval between the rows' dates
+    (``data.dates.average_interval``), which is exactly seven days for weekly
+    data and about 30.4 days for monthly data.
+
+    Args:
+        data: The input frame.
+        date_column: Name of the date column, if any.
+
+    Returns:
+        Weeks per row. ``1.0`` when there is no date column, the dates cannot
+        be parsed, or there are fewer than two distinct dates: rows are then
+        taken to be weeks, the design center.
+
+    Examples:
+        >>> import pandas as pd
+        >>> weekly = pd.DataFrame({"d": pd.date_range("2024-01-01", periods=8, freq="7D")})
+        >>> _weeks_per_period(weekly, "d")
+        1.0
+        >>> _weeks_per_period(weekly, None)
+        1.0
+    """
+    if not date_column or date_column not in data.columns:
+        return 1.0
+    dates = parse_dates(data[date_column])
+    period = average_interval(dates) if dates is not None else None
+    if period is None or period <= pd.Timedelta(0):
+        return 1.0
+    return float(period / pd.Timedelta(days=7))
+
+
+def _decay_per_period(half_life_weeks: float, weeks_per_period: float) -> float:
+    """Geometric decay per row for a half-life stated in weeks.
+
+    ``decay = 0.5 ** (weeks_per_period / half_life_weeks)``: after
+    ``half_life_weeks`` weeks, whatever the row length, half the effect
+    remains. With weekly rows this is
+    ``transforms.adstock.half_life_to_decay`` (reference doc §2.1).
+
+    Args:
+        half_life_weeks: Half-life in weeks; strictly positive.
+        weeks_per_period: Length of one row in weeks; strictly positive.
+
+    Returns:
+        Decay rate per row, in ``(0, 1)``.
+
+    Examples:
+        >>> _decay_per_period(6.0, 1.0) == 0.5 ** (1 / 6)
+        True
+        >>> round(_decay_per_period(6.0, 6.0), 3)
+        0.5
+    """
+    return half_life_to_decay(half_life_weeks / weeks_per_period)
+
+
 def _period_labels(data: pd.DataFrame, date_column: str | None) -> list[str] | None:
     """Period labels for every row of the input window, or ``None`` without dates."""
     if date_column and date_column in data.columns:
@@ -2162,6 +2234,7 @@ def _coefficient_prior_sigma(
     adstock_family: str,
     ec50: float,
     target_std: float,
+    weeks_per_period: float = 1.0,
 ) -> float:
     """Scale of a channel's default coefficient prior (FR-3.1).
 
@@ -2169,6 +2242,9 @@ def _coefficient_prior_sigma(
     the prior-median carryover and saturation (``model/priors.py``). Carryover
     runs over every row, as in the model; the ROI uses training rows only.
     Otherwise, and for a channel with no spend, the target's standard deviation.
+
+    ``weeks_per_period`` converts the half-life prior, stated in weeks, to the
+    data's rows, as in the model.
     """
     if target_type != "revenue":
         return target_std
@@ -2176,10 +2252,12 @@ def _coefficient_prior_sigma(
         adstocked = weibull_adstock(
             spend,
             shape=math.exp(_WEIBULL_SHAPE_PRIOR_MU),
-            scale=math.exp(_weibull_scale_prior_mu(priors.half_life_mu)),
+            scale=math.exp(_weibull_scale_prior_mu(priors.half_life_mu)) / weeks_per_period,
         )
     else:
-        adstocked = geometric_adstock(spend, half_life_to_decay(math.exp(priors.half_life_mu)))
+        adstocked = geometric_adstock(
+            spend, _decay_per_period(math.exp(priors.half_life_mu), weeks_per_period)
+        )
     saturated = hill_saturation(adstocked, ec50=ec50, slope=math.exp(priors.hill_alpha_mu))
     sigma = roi_scaled_coefficient_sigma(spend[observed_positions], saturated[observed_positions])
     return target_std if sigma is None else sigma

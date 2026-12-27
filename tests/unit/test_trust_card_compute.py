@@ -262,6 +262,19 @@ class TestSaturationIdentifiabilityDimension:
 
         assert result.status == TrustStatus.WEAK
 
+    def test_explanation_separates_fixed_curves_from_low_variation(self) -> None:
+        """Issue #157: CV 0.08 is estimated by the engine but still rated weak."""
+        result = saturation_identifiability_dimension(
+            [_contribution("tv", spend_invariant=True), _contribution("display")],
+            {"tv": 0.01, "display": 0.08},
+        )
+
+        assert result.status == TrustStatus.WEAK
+        assert "nearly constant for tv" in result.explanation
+        assert "fixed at the prior" in result.explanation
+        assert "varied little for display" in result.explanation
+        assert "estimated but rests mostly on the prior" in result.explanation
+
     def test_moderate_when_cv_unavailable(self) -> None:
         result = saturation_identifiability_dimension([_contribution("search")], None)
 

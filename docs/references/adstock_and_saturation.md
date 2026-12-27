@@ -32,6 +32,8 @@ A_t = X_t + theta * A_{t-1}
 
 with `A_0 = 0`, where `X_t` is the spend at time `t` and `A_t` is the adstocked value.
 
+**Spend before the first row is treated as zero.** For a channel that was already running when the data starts, the carryover from earlier spend is missing from the first rows. If that earlier spend ran at a steady level, the missing part at row `t` (counting from 0) is `theta^(t+1)` of the steady-state carryover. It falls below 10% after about 3.3 half-lives: 19 weekly rows for a 6-week half-life. In those rows the missing effect is credited to the baseline (intercept and trend). Wanamaker does not correct for this; the readiness diagnostic notes each channel for which those rows are more than 10% of the data (`check_carryover_start`), and a longer history makes the share smaller.
+
 **Equivalent closed form:**
 
 ```
@@ -138,6 +140,8 @@ The priors below are placeholders pending Phase 1 empirical tuning against bench
 
 **Conversion to theta:** Wanamaker stores priors in half-life space and converts to theta. Users see "median half-life of TV is 6 weeks"; the model uses theta ≈ 0.891.
 
+**Half-lives are in weeks whatever the row length.** Adstock advances one row at a time, so the conversion uses the length of a row: `theta = 0.5 ^ (weeks_per_row / half_life_weeks)`, with `weeks_per_row` the average interval between the data's dates divided by seven days. For weekly data that is `0.5 ^ (1 / half_life)`. For monthly data (about 4.35 weeks per row) a 6-week half-life gives theta ≈ 0.605; applying the weekly formula per row would turn it into a 6-month half-life. A Weibull scale, also in weeks, is divided by `weeks_per_row` the same way. Reported half-lives stay in weeks. Weekly data remains the design center.
+
 ### 4.2 Saturation Priors (Hill alpha and gamma)
 
 For all channels, default Hill priors are weakly informative:
@@ -227,9 +231,9 @@ Vary theta in a small range around the posterior mean and refit. If the channel 
 These should fire from the data readiness diagnostic (FR-2.2) but are worth listing here:
 
 - **Channel with constant spend**: adstock and saturation parameters cannot be estimated from data; output is prior-driven only. Trust Card flags `weak` on saturation identifiability.
-- **Highly collinear channels**: adstock vs. saturation effects can be confused with each other when correlated. Diagnostic flags collinearity above 0.85.
+- **Highly collinear channels**: adstock vs. saturation effects can be confused with each other when correlated. Diagnostic flags a pair of predictors whose absolute correlation is 0.85 or more (`diagnose/checks.py::COLLINEARITY_THRESHOLD`). The check is pairwise, so it does not see one channel tracking a combination of others, or spend that follows the season.
 - **Insufficient observations**: with fewer than 78 weekly observations, the data may not support estimating two-parameter Hill saturation per channel. Diagnostic warns when variable count exceeds observations / 10.
-- **Spend variance below threshold**: a channel whose spend coefficient of variation is below 0.1 is effectively constant. Treat as spend-invariant.
+- **Spend variation below threshold**: two levels, defined in `wanamaker/spend_variation.py`. Below a coefficient of variation of 0.05 the channel is treated as spend-invariant (§7.5). From 0.05 up to 0.10 its curve is still estimated, but the diagnostic warns and the Trust Card rates its saturation `weak`.
 
 ### 6.6 Counterfactual Sanity Check
 
@@ -287,12 +291,14 @@ Do not represent a coefficient posterior with `TruncatedNormal(mu=mean, sigma=sd
 
 ### 7.5 Spend-Invariant Handling
 
-When a channel's spend coefficient of variation is below 0.1:
+When a channel's spend coefficient of variation is below 0.05 (or the channel is listed as spend-invariant):
 - Skip MCMC estimation of saturation parameters for that channel — fix them at the prior median
 - The channel's coefficient still gets estimated
 - The output report and Trust Card flag this prominently
 - Saturation curves are NOT shown for the channel (per FR-3.2 — "saturation cannot be estimated from observed data")
 - Surface to the Experiment Advisor as a high-priority candidate for testing
+
+A channel with a coefficient of variation from 0.05 up to 0.10 is not spend-invariant: its parameters are estimated and its curve is shown. The data say little about that curve, so the readiness diagnostic warns and the Trust Card rates the channel's saturation `weak`. The lower level is used for fixing the curve so that a channel whose spend varies a little, but does vary, keeps an estimated curve.
 
 ---
 

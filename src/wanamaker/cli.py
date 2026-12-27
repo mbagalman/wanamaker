@@ -118,6 +118,7 @@ def diagnose(
     resolved_spend_cols: list[str] = []
     resolved_control_cols: list[str] = []
     resolved_target_type: str | None = None
+    resolved_channel_categories: dict[str, str] | None = None
 
     if config is not None:
         from wanamaker.config import load_config
@@ -128,6 +129,7 @@ def diagnose(
         resolved_spend_cols = list(cfg.data.spend_columns or [])
         resolved_control_cols = list(cfg.data.control_columns or [])
         resolved_target_type = cfg.data.target_type
+        resolved_channel_categories = {ch.name: ch.category for ch in cfg.channels}
     else:
         resolved_date_col = date_column
         resolved_target_col = target_column
@@ -180,6 +182,7 @@ def diagnose(
         spend_columns=resolved_spend_cols,
         control_columns=resolved_control_cols,
         target_type=resolved_target_type,
+        channel_categories=resolved_channel_categories,
     )
 
     # ------------------------------------------------------------------
@@ -1945,6 +1948,7 @@ def _run_diagnostics(data: object, cfg: object) -> str:
         spend_columns=list(cfg.data.spend_columns or []),
         control_columns=list(cfg.data.control_columns or []),
         target_type=cfg.data.target_type,
+        channel_categories={ch.name: ch.category for ch in cfg.channels},
     )
     level = _readiness_level_from_results(results)
 
@@ -1972,11 +1976,14 @@ def _run_readiness_checks(
     spend_columns: list[str] | None = None,
     control_columns: list[str] | None = None,
     target_type: str | None = None,
+    channel_categories: dict[str, str] | None = None,
 ) -> list[Any]:
     """Run the full implemented readiness suite against ``df``.
 
     ``target_type`` comes from the config; the revenue-scale check runs only
     when it is ``"revenue"`` (without a config the target's units are unknown).
+    ``channel_categories`` (channel name to category) also comes from the
+    config; the carryover-start note needs each channel's typical half-life.
 
     Spend-aware checks (variation, collinearity, variable count) only run
     when ``spend_columns`` is non-empty; target-leakage runs only when
@@ -1990,6 +1997,8 @@ def _run_readiness_checks(
     import pandas as pd
 
     from wanamaker.diagnose.checks import (
+        check_cadence,
+        check_carryover_start,
         check_collinearity,
         check_date_regularity,
         check_history_length,
@@ -2027,6 +2036,7 @@ def _run_readiness_checks(
 
     _try(check_history_length, df, date_column)
     _try(check_date_regularity, df, date_column)
+    _try(check_cadence, df, date_column)
     _try(check_missing_values, df)
     _try(check_target_stability, df, target_column)
     _try(check_structural_breaks, df, target_column, date_column)
@@ -2037,10 +2047,33 @@ def _run_readiness_checks(
         _try(check_variable_count, df, spend_columns, control_columns or [])
         if target_type == "revenue" and target_column:
             _try(check_revenue_scale, df, target_column, spend_columns)
+        if channel_categories and date_column:
+            _try(
+                check_carryover_start,
+                df,
+                date_column,
+                _prior_half_life_weeks(spend_columns, channel_categories),
+            )
     if control_columns and target_column:
         _try(check_target_leakage, df, target_column, control_columns)
 
     return results
+
+
+def _prior_half_life_weeks(
+    spend_columns: list[str], channel_categories: dict[str, str]
+) -> dict[str, float]:
+    """Prior-median half-life in weeks for each spend column with a known category."""
+    import math
+
+    from wanamaker.data.taxonomy import DEFAULT_CHANNEL_CATEGORIES
+    from wanamaker.model.priors import default_priors_for_category
+
+    return {
+        column: math.exp(default_priors_for_category(channel_categories[column]).half_life_mu)
+        for column in spend_columns
+        if channel_categories.get(column) in DEFAULT_CHANNEL_CATEGORIES
+    }
 
 
 def _readiness_level_from_results(results: list[Any]) -> Any:

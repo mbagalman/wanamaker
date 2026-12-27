@@ -260,3 +260,52 @@ class TestDeterminism:
         assert len(results_a) == len(results_b)
         for a, b in zip(results_a, results_b, strict=True):
             assert a == b
+
+
+# ---------------------------------------------------------------------------
+# Date parsing and seasonality (issue #157)
+# ---------------------------------------------------------------------------
+
+
+class TestDateOrderAndSeasonality:
+    @staticmethod
+    def _seasonal(n: int = 156, shift_at: int | None = None, shift: float = 0.0) -> np.ndarray:
+        """Three years of weekly revenue with a strong yearly cycle."""
+        rng = np.random.default_rng(7)
+        t = np.arange(n, dtype=float)
+        values = 1000.0 + 300.0 * np.sin(2.0 * np.pi * t * 7.0 / 365.25) + rng.normal(0, 10, n)
+        if shift_at is not None:
+            values[shift_at:] += shift
+        return values
+
+    def test_non_iso_date_strings_are_sorted_as_dates(self) -> None:
+        """'12/30/2019' sorts after '01/06/2020' as text; the break must not move."""
+        values = [100.0] * 52 + [200.0] * 52
+        iso = _weekly_df(values, start="2019-07-01")
+        text = iso.assign(week=iso["week"].dt.strftime("%m/%d/%Y"))
+        shuffled = text.sample(frac=1.0, random_state=3)
+
+        expected = [r.message for r in check_structural_breaks(iso, "revenue", "week")]
+        assert len(expected) >= 1
+        assert any("2020-06-29" in m for m in expected)
+        assert [r.message for r in check_structural_breaks(shuffled, "revenue", "week")] == expected
+
+    def test_yearly_cycle_alone_is_not_a_break(self) -> None:
+        df = _weekly_df(self._seasonal())
+        assert check_structural_breaks(df, "revenue", "week") == []
+
+    def test_level_shift_is_found_under_a_yearly_cycle(self) -> None:
+        df = _weekly_df(self._seasonal(shift_at=100, shift=250.0))
+        results = check_structural_breaks(df, "revenue", "week")
+        assert len(results) >= 1
+        true_break = df["week"].iloc[100]
+        found = pd.to_datetime(
+            pd.Series([r.message for r in results]).str.extract(r"(\d{4}-\d{2}-\d{2})")[0]
+        )
+        assert (found - true_break).abs().min() <= pd.Timedelta(weeks=2)
+
+    def test_short_series_keeps_trend_only_detrending(self) -> None:
+        """Under two years a yearly cycle can't be told from a shift; a shift still shows."""
+        df = _weekly_df([100.0] * 40 + [160.0] * 40)
+        results = check_structural_breaks(df, "revenue", "week")
+        assert any(str(df["week"].iloc[40].date()) in r.message for r in results)

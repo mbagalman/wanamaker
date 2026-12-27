@@ -143,3 +143,117 @@ def test_invalid_threshold_raises() -> None:
 
     with pytest.raises(ValueError, match="threshold"):
         check_collinearity(df, ["x"], ["y"], threshold=1.5)
+
+
+# ---------------------------------------------------------------------------
+# Two spend-variation levels and the collinearity threshold (issue #157)
+# ---------------------------------------------------------------------------
+
+
+def test_spend_variation_levels_are_shared_across_modules() -> None:
+    from wanamaker.engine.pymc import SPEND_INVARIANT_CV_THRESHOLD
+    from wanamaker.spend_variation import SPEND_FIXED_CV, SPEND_LOW_VARIATION_CV
+    from wanamaker.trust_card.compute import SPEND_CV_THRESHOLD
+
+    assert SPEND_INVARIANT_CV_THRESHOLD == SPEND_FIXED_CV == 0.05
+    assert SPEND_CV_THRESHOLD == SPEND_LOW_VARIATION_CV == 0.10
+
+
+def test_spend_variation_message_says_the_curve_is_fixed_below_the_lower_level() -> None:
+    # CV = 0.02: below 0.05, so the engine fixes the curve.
+    df = pd.DataFrame({"display": [98.0, 102.0] * 10})
+    (result,) = check_spend_variation(df, ["display"])
+    assert "nearly constant" in result.message
+    assert "fixes them at the prior" in result.message
+
+
+def test_spend_variation_message_says_the_curve_is_estimated_between_the_levels() -> None:
+    # CV = 0.08: between 0.05 and 0.10, so the engine still estimates the curve.
+    df = pd.DataFrame({"display": [92.0, 108.0] * 10})
+    (result,) = check_spend_variation(df, ["display"])
+    assert "low variation" in result.message
+    assert "still estimates" in result.message
+
+
+def test_collinearity_default_threshold_is_the_reference_docs() -> None:
+    from wanamaker.diagnose.checks import COLLINEARITY_THRESHOLD
+
+    assert COLLINEARITY_THRESHOLD == 0.85
+    # Correlation of these two columns is 0.866 (= sqrt(3) / 2).
+    x = np.array([1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0])
+    z = np.array([1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, -1.0])
+    df = pd.DataFrame({"tv": x, "ctv": np.sqrt(3.0) / 2.0 * x + 0.5 * z})
+    (result,) = check_collinearity(df, ["tv", "ctv"], [])
+    assert "0.866" in result.message
+    assert check_collinearity(df, ["tv", "ctv"], [], threshold=0.90) == []
+
+
+# ---------------------------------------------------------------------------
+# Cadence and carryover-start notes (issue #153)
+# ---------------------------------------------------------------------------
+
+
+def _dated(periods: int, freq: str, **columns: float) -> pd.DataFrame:
+    frame = pd.DataFrame({"date": pd.date_range("2022-01-03", periods=periods, freq=freq)})
+    for name, value in columns.items():
+        frame[name] = value
+    return frame
+
+
+def test_cadence_is_quiet_for_weekly_data() -> None:
+    from wanamaker.diagnose.checks import check_cadence
+
+    assert check_cadence(_dated(60, "7D"), "date") == []
+
+
+def test_cadence_notes_monthly_data_and_the_half_life_conversion() -> None:
+    from wanamaker.diagnose.checks import check_cadence
+
+    (note,) = check_cadence(_dated(36, "MS"), "date")
+    assert note.severity == CheckSeverity.INFO
+    assert "30.4 days" in note.message
+    # 6 weeks = 42 days = 1.4 monthly rows.
+    assert "1.4 rows" in note.message
+
+
+def test_carryover_start_worked_example() -> None:
+    """Half-life 6 weeks: d = 0.5 ** (1/6); d ** (t + 1) >= 0.1 for t = 0..18, 19 rows."""
+    from wanamaker.diagnose.checks import check_carryover_start
+
+    (note,) = check_carryover_start(_dated(100, "7D", tv=50.0), "date", {"tv": 6.0})
+    assert note.severity == CheckSeverity.INFO
+    assert "first 19 rows (19% of the data)" in note.message
+
+
+def test_carryover_start_is_quiet_for_short_carryover_and_long_history() -> None:
+    from wanamaker.diagnose.checks import check_carryover_start
+
+    # Half-life 1 week: 3 rows of 100. Half-life 6 weeks over 200 rows: 19 rows, 9.5%.
+    assert check_carryover_start(_dated(100, "7D", search=50.0), "date", {"search": 1.0}) == []
+    assert check_carryover_start(_dated(200, "7D", tv=50.0), "date", {"tv": 6.0}) == []
+
+
+def test_carryover_start_is_quiet_when_the_channel_starts_inside_the_data() -> None:
+    from wanamaker.diagnose.checks import check_carryover_start
+
+    df = _dated(100, "7D", tv=50.0)
+    df.loc[0, "tv"] = 0.0
+    assert check_carryover_start(df, "date", {"tv": 6.0}) == []
+
+
+def test_carryover_start_counts_rows_at_the_data_cadence() -> None:
+    """Monthly rows: d = 0.5 ** (4.345 / 6) = 0.605, so 4 rows stay above 10%."""
+    from wanamaker.diagnose.checks import check_carryover_start
+
+    (note,) = check_carryover_start(_dated(36, "MS", tv=50.0), "date", {"tv": 6.0})
+    assert "first 4 rows (11% of the data)" in note.message
+
+
+def test_carryover_start_rejects_bad_arguments() -> None:
+    from wanamaker.diagnose.checks import check_carryover_start
+
+    df = _dated(100, "7D", tv=50.0)
+    with pytest.raises(ValueError, match="missing_share"):
+        check_carryover_start(df, "date", {"tv": 6.0}, missing_share=1.5)
+    with pytest.raises(ValueError, match="must be positive"):
+        check_carryover_start(df, "date", {"tv": 0.0})
