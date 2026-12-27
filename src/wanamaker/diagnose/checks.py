@@ -792,7 +792,8 @@ def check_carryover_start(
     n_rows = len(df)
     if n_rows == 0:
         return []
-    first_row = dates.idxmin() if dates.notna().any() else df.index[0]
+    # Position of the earliest date; NaT sorts last.
+    first_row = int(np.argsort(dates.to_numpy(), kind="stable")[0])
 
     results: list[CheckResult] = []
     for column, half_life in half_life_weeks.items():
@@ -800,7 +801,7 @@ def check_carryover_start(
             continue
         if half_life <= 0:
             raise ValueError(f"half-life for '{column}' must be positive; got {half_life!r}")
-        first_spend = pd.to_numeric(df[column], errors="coerce").loc[first_row]
+        first_spend = float(pd.to_numeric(df[column], errors="coerce").iloc[first_row])
         if not first_spend > 0:
             continue
         decay = 0.5 ** (weeks_per_row / half_life)
