@@ -13,6 +13,7 @@ Checks to implement (FR-2.2):
 - date_regularity     (gaps and duplicates)
 - target_stability    (outliers, structural breaks)
 - target_leakage      (control corr to target above 0.95)
+- revenue_scale       (revenue target over 100x media spend; #116)
 - structural_breaks   (change-point detection on residuals)
 
 Acceptance criteria for each check are pinned to the named benchmark
@@ -515,6 +516,90 @@ def check_target_leakage(
         )
 
     return results
+
+
+REVENUE_TO_SPEND_WARNING_RATIO = 100.0
+"""Total target over total media spend above which a ``revenue`` target is
+questioned (#116).
+
+Media usually runs at about 2-20% of revenue, a ratio of roughly 5 to 50. With
+``target_type: revenue`` the coefficient prior assumes the target is money in
+the same currency as spend and centres each channel's ROI on 1.0 (break-even,
+``model/priors.py``). A much larger ratio usually means the target is in other
+units (conversions, units, leads) or spend is recorded at a different scale
+(thousands), and then that prior would hold strong channels near break-even.
+On the PyMC-Marketing ROAS dataset (ratio about 270) the revenue prior returned
+ROI near 1 against true values of 93 and 171; ``target_type: other`` recovered
+both inside their intervals.
+"""
+
+
+def check_revenue_scale(
+    df: pd.DataFrame,
+    target_column: str,
+    spend_columns: list[str],
+    max_ratio: float = REVENUE_TO_SPEND_WARNING_RATIO,
+) -> list[CheckResult]:
+    """Warn when a ``revenue`` target is implausibly large next to media spend.
+
+    Run only when the config says the target is revenue. It compares the
+    target's total with total media spend over the rows where the target is
+    present. It does not change the model; it tells the analyst to check
+    ``target_type``.
+
+    Args:
+        df: Input data frame.
+        target_column: Numeric target column.
+        spend_columns: Media spend columns.
+        max_ratio: Target-to-spend ratio above which to warn.
+
+    Returns:
+        One warning, or an empty list.
+
+    Raises:
+        KeyError: If the target or a spend column is absent from ``df``.
+        ValueError: If ``max_ratio`` is not positive.
+
+    Examples:
+        >>> import pandas as pd
+        >>> ok = pd.DataFrame({"revenue": [1000.0, 1100.0], "tv": [50.0, 60.0]})
+        >>> check_revenue_scale(ok, "revenue", ["tv"])
+        []
+        >>> units = pd.DataFrame({"sales": [30000.0, 31000.0], "tv": [50.0, 60.0]})
+        >>> check_revenue_scale(units, "sales", ["tv"])[0].severity.value
+        'warning'
+    """
+    if max_ratio <= 0:
+        raise ValueError(f"max_ratio must be positive; got {max_ratio!r}")
+    missing = [col for col in [target_column, *spend_columns] if col not in df.columns]
+    if missing:
+        raise KeyError(f"column(s) not found: {missing}")
+    target = pd.to_numeric(df[target_column], errors="coerce")
+    rows = target.notna()
+    spend = df.loc[rows, spend_columns].apply(pd.to_numeric, errors="coerce").to_numpy()
+    total_spend = float(np.nansum(spend))
+    total_target = float(target[rows].sum())
+    if total_spend <= 0 or total_target <= 0:
+        return []
+    ratio = total_target / total_spend
+    if ratio <= max_ratio:
+        return []
+    return [
+        CheckResult(
+            name="revenue_scale",
+            severity=CheckSeverity.WARNING,
+            message=(
+                f"'{target_column}' totals {ratio:,.0f} times total media spend. "
+                "The config treats it as revenue in the same currency as spend, "
+                "and with that setting the model expects each channel to return "
+                "around 1 per unit spent. Media usually costs 2-20% of revenue, "
+                f"a ratio of about 5 to 50. If '{target_column}' is conversions, "
+                "units or leads, or spend is recorded in thousands, set "
+                "'target_type: other' in the data section; otherwise strong "
+                "channels will be estimated near break-even."
+            ),
+        )
+    ]
 
 
 def check_structural_breaks(

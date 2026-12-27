@@ -117,6 +117,7 @@ def diagnose(
     resolved_target_col: str | None = None
     resolved_spend_cols: list[str] = []
     resolved_control_cols: list[str] = []
+    resolved_target_type: str | None = None
 
     if config is not None:
         from wanamaker.config import load_config
@@ -126,6 +127,7 @@ def diagnose(
         resolved_target_col = cfg.data.target_column
         resolved_spend_cols = list(cfg.data.spend_columns or [])
         resolved_control_cols = list(cfg.data.control_columns or [])
+        resolved_target_type = cfg.data.target_type
     else:
         resolved_date_col = date_column
         resolved_target_col = target_column
@@ -177,6 +179,7 @@ def diagnose(
         date_column=resolved_date_col,
         spend_columns=resolved_spend_cols,
         control_columns=resolved_control_cols,
+        target_type=resolved_target_type,
     )
 
     # ------------------------------------------------------------------
@@ -1941,6 +1944,7 @@ def _run_diagnostics(data: object, cfg: object) -> str:
         date_column=cfg.data.date_column,
         spend_columns=list(cfg.data.spend_columns or []),
         control_columns=list(cfg.data.control_columns or []),
+        target_type=cfg.data.target_type,
     )
     level = _readiness_level_from_results(results)
 
@@ -1967,8 +1971,12 @@ def _run_readiness_checks(
     date_column: str | None,
     spend_columns: list[str] | None = None,
     control_columns: list[str] | None = None,
+    target_type: str | None = None,
 ) -> list[Any]:
     """Run the full implemented readiness suite against ``df``.
+
+    ``target_type`` comes from the config; the revenue-scale check runs only
+    when it is ``"revenue"`` (without a config the target's units are unknown).
 
     Spend-aware checks (variation, collinearity, variable count) only run
     when ``spend_columns`` is non-empty; target-leakage runs only when
@@ -1986,6 +1994,7 @@ def _run_readiness_checks(
         check_date_regularity,
         check_history_length,
         check_missing_values,
+        check_revenue_scale,
         check_spend_variation,
         check_structural_breaks,
         check_target_leakage,
@@ -2026,6 +2035,8 @@ def _run_readiness_checks(
         _try(check_spend_variation, df, spend_columns)
         _try(check_collinearity, df, spend_columns, control_columns or [])
         _try(check_variable_count, df, spend_columns, control_columns or [])
+        if target_type == "revenue" and target_column:
+            _try(check_revenue_scale, df, target_column, spend_columns)
     if control_columns and target_column:
         _try(check_target_leakage, df, target_column, control_columns)
 

@@ -180,6 +180,7 @@ Implements `wanamaker diagnose` (FR-2). Runs before fitting; cannot be silently 
 | `collinearity` | Yes | paid-vs-paid or paid-vs-control correlation | WARNING |
 | `variable_count` | Yes | 1:10 rule (predictors vs. observations) | WARNING |
 | `target_leakage` | Yes | control correlation to target >= 0.95 | WARNING |
+| `revenue_scale` | Yes | `revenue` target total > 100x media spend (#116) | WARNING |
 
 **Readiness levels** (never a numeric score):
 
@@ -542,7 +543,7 @@ All outputs go to `.wanamaker/` in the project directory (FR-Privacy.2). Nothing
 | `data/io.py` | **Implemented** -- input CSV and lift-test CSV loading/validation | Done |
 | `data/taxonomy.py` | **Implemented** -- channel category names | Done |
 | `diagnose/readiness.py` | **Implemented** -- all data structures | Done |
-| `diagnose/checks.py` | **Implemented** -- all 9 checks including structural breaks, collinearity, spend variation, target leakage | Done |
+| `diagnose/checks.py` | **Implemented** -- all 10 checks including structural breaks, collinearity, spend variation, target leakage | Done |
 | `engine/base.py` | **Implemented** -- Protocol, `Posterior`, `FitResult` | Done |
 | `engine/summary.py` | **Implemented** -- typed summary objects, channel summaries, posterior predictive draws | Done |
 | `engine/pymc.py` | **Implemented** -- PyMC backend; HDI, data-adaptive priors, period labels, convergence, posterior predictive | Done |

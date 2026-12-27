@@ -430,6 +430,26 @@ If two channels always move together, the model may struggle to separate their
 effects. Wanamaker can still fit, but individual channel estimates may be less
 stable.
 
+### Revenue That Isn't Revenue
+
+`target_type: revenue` (the default) tells Wanamaker the target is money in
+the same currency as spend. The model then starts from the assumption that
+each channel roughly breaks even, and it will not readily believe a channel
+returns 50 or 100 per unit spent. That is a sensible starting point for real
+revenue, where media usually costs 2–20% of sales.
+
+It is the wrong starting point when the target is conversions, units or leads,
+or when spend is recorded in thousands while revenue is in units. Then a
+channel's true return per unit of spend can be 100 or more, and the revenue
+setting holds it near 1. In a test on a public dataset with true returns of 93
+and 171 per unit, the revenue setting estimated about 1 for both, with no
+convergence or fit warning; `target_type: other` recovered both within their
+intervals.
+
+`diagnose` warns when a revenue target totals more than 100 times media spend.
+If you see that warning, check the units: set `target_type: other` for a
+non-money target, or put spend and revenue in the same units.
+
 ### Target Leakage
 
 Do not include controls that are mechanically derived from the target. A
