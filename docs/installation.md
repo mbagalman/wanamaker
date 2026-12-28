@@ -1,7 +1,8 @@
 # Installation
 
-Wanamaker is in active pre-1.0 development. The package is not published to
-PyPI yet, so the supported path today is a source checkout.
+Wanamaker is in active pre-1.0 development. An alpha pre-release is published
+on PyPI; a source checkout is the path for development or for the latest
+changes.
 
 ## Requirements
 
@@ -12,6 +13,28 @@ PyPI yet, so the supported path today is a source checkout.
 
 The selected Bayesian engine is PyMC. Install time can be longer than a small
 pure-Python package because the scientific Python stack is part of the runtime.
+
+## From PyPI (alpha)
+
+The package on PyPI is a pre-release, so `pip` skips it unless you ask for
+pre-releases:
+
+```bash
+pip install --pre wanamaker
+```
+
+Or pin the version: `pip install wanamaker==0.1.0a1`.
+
+Verify the CLI is available:
+
+```bash
+wanamaker --version
+wanamaker run --example public_benchmark
+```
+
+Expect defaults and outputs to change between alpha versions. On Windows, read
+the [Windows](#windows) section before fitting: the same notes apply, with
+`pip install --pre wanamaker` in place of the editable install.
 
 ## Source Checkout
 
@@ -173,9 +196,7 @@ the project directory is mounted.
 
 ## Not Yet Published
 
-The future user-facing install paths are still release work:
-
-- `pip install wanamaker` after the PyPI package is published
-- `docker run --rm wanamaker/wanamaker ...` after the official image is published
-
-Until then, use the source checkout or locally built Docker image.
+- A stable (non-alpha) release on PyPI. Until then, plain
+  `pip install wanamaker` finds nothing to install; use `--pre` as above.
+- An official Docker image (`docker run --rm wanamaker/wanamaker ...`). Until
+  then, build the image locally as shown above.
