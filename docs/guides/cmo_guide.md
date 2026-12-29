@@ -210,7 +210,7 @@ and the Trust Card. The output is one of four plain-English categories:
 
 | Verdict | What it means for the decision |
 |---|---|
-| **Proceed** | The model supports moving the recommended fraction. The chosen ramp is the largest the evidence justifies right now; higher fractions failed because the model genuinely doesn't believe in them or because we are at 100%. |
+| **Proceed** | The model supports the stated fraction. Check the dollar amount before acting. |
 | **Stage** | Adopt the recommended fraction, refresh after new data, and revisit. Higher fractions failed on evidence-quality grounds (extrapolation beyond historical spend, or a Trust Card weakness). The cap may lift on the next run. |
 | **Test first** | The model cannot defend any positive ramp on the current evidence, but the failures point at uncertainty rather than expected value. Run a controlled test or wait for a refresh; don't commit budget yet. |
 | **Do not recommend** | The model does not support this reallocation in any size. The expected value or downside risk is the binding constraint, and more time alone won't fix it. |
@@ -228,11 +228,10 @@ How to use this in practice:
   expectation but the ramp output blocks it, the downside profile is
   the reason.
 
-The full design rationale and the math live in
-[`docs/internal/risk_adjusted_allocation.md`](../internal/risk_adjusted_allocation.md). For
-v1 the ramp will rarely recommend a full 100% move even on a clean run —
-that is intentional. The product's position is "the model can advise on
-direction; the user owns the decision to commit the full budget."
+The current command-line tool recommends at most a quarter of the proposed
+change because one check on model assumptions has yet to run. For a proposed
+$20,000 shift, that means at most $5,000. Read the
+[analyst’s guide](analyst_guide.md#risk-adjusted-ramps) for the limits behind each verdict.
 
 ## Refresh Accountability
 

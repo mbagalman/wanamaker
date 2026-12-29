@@ -60,7 +60,7 @@ uncertainty-aware forecasting) are the primary output.
   or PyMC-Marketing) is more honest.
 - **Refresh stability.** "Refresh nightmare" is a well-known Robyn community complaint —
   re-running the model on new data can produce substantially different historical estimates
-  with no explanation. Wanamaker's refresh diff and movement classification (FR-4.3) are
+  with no explanation. Wanamaker's refresh diff and movement classification are
   designed specifically for this problem.
 - **Python-native teams.** While Robyn-PY exists, the R package is the primary surface.
   Wanamaker is Python-only and integrates naturally into Python data stacks.

@@ -2,8 +2,8 @@
 
 This page documents the public command-line, YAML, and Python API surface.
 
-Generated Python sections use `mkdocstrings` and the Google-style docstrings in
-`src/wanamaker`. Public names are shown; private helpers are omitted.
+On GitHub, use this page for commands and YAML settings. The documentation
+site also renders the Python API from the package docstrings.
 
 ## CLI Reference
 
@@ -29,12 +29,7 @@ Exit code is non-zero when the readiness level is `diagnostic_only` or
 
 `diagnostic_only` is reserved. No check produces it today: a blocker gives
 `not_recommended`, a warning gives `usable_with_warnings`, and anything else
-gives `ready`. The level exists because FR-2.3 defines it ("the model can fit
-but should not be used for decisions"), and it will stay unused until a check
-with a clear rule for it is agreed. If a future check does produce it,
-`diagnose` exits non-zero, while `fit` and `refresh` go ahead (they block only
-on `not_recommended`) and record the level in the run manifest. Nothing after
-the fit reads that level yet.
+gives `ready`. `fit` and `refresh` block only on `not_recommended`.
 
 ### `wanamaker fit`
 

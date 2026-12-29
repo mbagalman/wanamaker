@@ -6,10 +6,7 @@ model and finds that the historical paid-search ROI estimate has dropped
 about 15%. The CMO wants to know whether to revise last quarter's
 budget plan based on the new estimate.
 
-This is the "refresh nightmare" Robyn users complain about: re-running
-on new data quietly rewrites history, and nobody can tell whether the
-change is a real signal or a sampling artifact. Wanamaker's refresh
-workflow is built specifically to answer that question.
+The refresh report shows which estimates changed and flags shifts that need investigation.
 
 This walk-through uses the bundled `public_benchmark` dataset, split
 into an "initial" window and a "refresh" window. About 8–12 minutes on
@@ -17,10 +14,12 @@ a laptop in `quick` mode.
 
 ## Setup
 
+Use a Bash shell and a fresh [Python environment](../installation.md).
+
 ```bash
 git clone https://github.com/mbagalman/wanamaker.git
 cd wanamaker
-pip install -e ".[dev]"
+python -m pip install .
 ```
 
 Make a working copy of the example so you can swap the CSV under it
@@ -182,5 +181,5 @@ fraction is high.
   to score a proposed budget change
 - [Lift-test calibration changes the verdict](lift_test_changes_verdict.md) —
   when a real-world experiment contradicts the model
-- [Risk-Adjusted Allocation Ramps](../internal/risk_adjusted_allocation.md) —
+- [Risk-Adjusted Allocation Ramps](../guides/analyst_guide.md#risk-adjusted-ramps) —
   how the Trust Card and refresh diff feed into ramp gating

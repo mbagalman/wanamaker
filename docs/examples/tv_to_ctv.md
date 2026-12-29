@@ -17,10 +17,12 @@ private data needed. The fit takes about 5–10 minutes on a laptop in
 
 ## What you need
 
+Use a Bash shell and a fresh [Python environment](../installation.md).
+
 ```bash
 git clone https://github.com/mbagalman/wanamaker.git
 cd wanamaker
-pip install -e ".[dev]"
+python -m pip install .
 ```
 
 ## Step 1 — Fit the baseline model
@@ -117,8 +119,8 @@ The output is one of four verdicts:
 
 | Verdict | What it means |
 |---|---|
-| `proceed` | Defensible at 100%. Rare on first runs by design (v1 limits each recommendation to 50% of the move, even with a clean Trust Card). |
-| `stage` | Defensible at 25%–50%. The expected outcome at this fraction. |
+| `proceed` | The recommended fraction passes. Check the fraction before changing spend. |
+| `stage` | Evidence limits a larger move. At the current CLI ceiling of 25%, a $5,000 shift means moving $1,250 per week. |
 | `test_first` | The move is plausible, but evidence is too thin — design an experiment first. |
 | `do_not_recommend` | Either the math is unfavorable or the Trust Card flags a blocker. |
 
@@ -185,8 +187,8 @@ the media plan, or before deciding to leave it alone.
 
 ## Next reading
 
-- [Risk-Adjusted Allocation Ramps](../internal/risk_adjusted_allocation.md) —
-  the design rationale for the four-status verdict
+- [Risk-Adjusted Allocation Ramps](../guides/analyst_guide.md#risk-adjusted-ramps) —
+  how to interpret the four verdicts
 - [Refresh after a noisy quarter](refresh_after_noisy_quarter.md) —
   the next workflow you'll need
 - [Lift-test calibration changes the verdict](lift_test_changes_verdict.md) —

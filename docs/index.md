@@ -1,30 +1,23 @@
-# Wanamaker Documentation
+# Wanamaker user guide
 
-Wanamaker is an open-source Bayesian marketing mix model for teams that need credible
-measurement without a deep data science bench.
+Wanamaker estimates how marketing spend relates to sales and shows how much
+confidence to place in each estimate. It runs locally on aggregate data.
 
-The project is in active pre-1.0 development. The PyMC engine decision is made,
-the local workflow is implemented, and the docs now describe source-checkout
-usage while public package and image release work is still pending.
+## Run your first analysis
 
-## Start Here
+1. [Install Wanamaker](installation.md). The current release is an alpha.
+2. [Run the quickstart](quickstart.md) with synthetic data. Open the Trust Card first.
+3. [Read the analyst’s guide](guides/analyst_guide.md) before fitting your own data.
 
-- [Installation](installation.md) describes source-checkout and local Docker usage.
-- [Quickstart](quickstart.md) walks through the bundled public benchmark.
-- [Analyst's Guide](guides/analyst_guide.md) explains MMM concepts at a working level.
-- [What Wanamaker Tells Your CMO](guides/cmo_guide.md) explains outputs in business terms.
-- [API Reference](api_reference.md) documents the CLI, YAML config, Python modules, and artifact files.
+## Use the results
 
-## Project References
+- [Read a report as a marketing leader](guides/cmo_guide.md).
+- [Compare a TV budget shift with the current plan](examples/tv_to_ctv.md).
+- [Investigate a change in historical estimates](examples/refresh_after_noisy_quarter.md).
+- [Use a lift test to update the model](examples/lift_test_changes_verdict.md).
 
-- [BRD/PRD](internal/wanamaker_brd_prd.md) is the locked product and strategy source of truth.
-- [Architecture](internal/architecture.md) defines module responsibilities and engineering boundaries.
-- [Adstock and Saturation](references/adstock_and_saturation.md) is required reading before
-  changing statistical transforms.
-- [Risk-Adjusted Allocation: Math Reference](references/risk_adjusted_allocation_math.md)
-  is required reading before changing the ramp recommender.
-- [Verification Guide](verification.md) maps every BRD/PRD claim and
-  AGENTS.md hard rule to the module that implements it and the test
-  that proves it. Read this if you want to audit Wanamaker rather
-  than take its word.
+## Reference
 
+- [Commands, configuration, and Python API](api_reference.md)
+- [Privacy and data handling](guides/privacy.md)
+- [Comparison with other tools](guides/comparison.md)

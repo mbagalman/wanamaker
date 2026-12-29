@@ -1,5 +1,5 @@
 site_name: Wanamaker
-site_description: Open-source Bayesian marketing mix modeling for trustable usability.
+site_description: Open-source Bayesian marketing mix modeling for marketing analysts.
 site_url: https://wanamaker.dev
 repo_url: https://github.com/mbagalman/wanamaker
 repo_name: mbagalman/wanamaker
@@ -27,10 +27,13 @@ plugins:
             show_root_heading: true
             show_source: false
 
-# Working notes and old reviews: kept in the repo, not published.
+# Contributor and audit materials stay on GitHub, outside the site and search index.
 exclude_docs: |
   archive/
-  internal/sampler_geometry_plan.md
+  decisions/
+  internal/
+  references/
+  verification.md
 
 nav:
   - Home: index.md
@@ -47,16 +50,6 @@ nav:
       - B2B refresh after a noisy quarter: examples/refresh_after_noisy_quarter.md
       - A lift test changes the verdict: examples/lift_test_changes_verdict.md
   - API Reference: api_reference.md
-  - Verification Guide: verification.md
-  - Project Internals:
-      - Technical Architecture: internal/architecture.md
-      - BRD/PRD: internal/wanamaker_brd_prd.md
-      - Risk-Adjusted Allocation Ramps: internal/risk_adjusted_allocation.md
-  - Decisions:
-      - Bayesian Engine Selection: decisions/0001-bayesian-engine-selection.md
-  - References:
-      - Adstock and Saturation: references/adstock_and_saturation.md
-      - Risk-Adjusted Allocation Math: references/risk_adjusted_allocation_math.md
 
 markdown_extensions:
   - admonition

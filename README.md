@@ -2,123 +2,64 @@
 
 *Knowing which half.*
 
-An open-source Bayesian marketing mix model for teams that need credible
-measurement without a PhD program.
+Wanamaker is an open-source Bayesian marketing mix model. It uses weekly
+spend and sales data to estimate how much each marketing channel contributed,
+how uncertain those estimates are, and what might change under a proposed budget.
 
-> "Half the money I spend on advertising is wasted; the trouble is I don't
-> know which half." — attributed to John Wanamaker (probably apocryphally;
-> the misattribution is part of the story).
+**Alpha release.** Commands, defaults, and report formats may change before 1.0.
+These guides describe the current repository. The [PyPI release](https://pypi.org/project/wanamaker/)
+may lag behind it.
 
----
+## Try it with sample data
 
-**Status:** Active pre-1.0 development. The combined BRD/PRD is at v0.7
-and lives in [`docs/internal/wanamaker_brd_prd.md`](https://github.com/mbagalman/wanamaker/blob/master/docs/internal/wanamaker_brd_prd.md). The
-core local workflow is now in place: `diagnose`, `fit`, `report`, `showcase`,
-`trust-card`, `export`, `forecast`, `compare-scenarios`, `compare-calibration`,
-`suggest-scenarios`, `suggest-plan`, `recommend-ramp`, `refresh`, and
-`run --example public_benchmark`.
-
-## What this is for
-
-Mid-market consumer brands and the agencies that serve them — companies
-with $5M–$200M in annual media spend, 1.5–3 years of weekly historical
-data, and one analyst rather than a data science team.
-
-If you have a deep data science bench and are running geo-hierarchical
-models across hundreds of regions, you want [Meridian](https://github.com/google/meridian).
-If you want a fully managed measurement service, you want
-[Recast](https://getrecast.com) or [Measured](https://www.measured.com).
-Wanamaker sits in the gap.
-
-## What makes it different
-
-1. **Refresh accountability** — when new data arrives and historical estimates
-   change, Wanamaker shows what changed, why, and whether the change should
-   alter your decisions. Light posterior anchoring (default on) plus a diff
-   report that classifies every movement.
-2. **Trustable usability** — pre-flight data readiness diagnostic, post-fit
-   trust card with named credibility dimensions, plain-English executive
-   summary generated from deterministic templates (no LLM).
-3. **Local-first** — no network calls in any core operation. No telemetry,
-   ever. Your spend data does not leave the machine.
-4. **Decision-oriented** — forecasting and conservative scenario comparison,
-   not just descriptive analysis.
-
-## One-command end-to-end example
+Use Python 3.11 or newer in a fresh environment. On Windows, follow the
+[Windows setup](docs/installation.md#windows) first.
 
 ```bash
-git clone https://github.com/mbagalman/wanamaker.git
-cd wanamaker
-pip install -e ".[dev]"
+python -m pip install --pre wanamaker
 wanamaker run --example public_benchmark
 ```
 
-That's the whole thing. The command runs the readiness diagnostic, fits a
-quick-mode Bayesian model on the bundled `public_benchmark` dataset, and
-prints the executive summary plus the Model Trust Card. Four artifacts land
-in `.wanamaker/runs/<run_id>/`:
+Allow several minutes for the first fit. The example checks synthetic weekly
+data, fits a model in quick mode, and saves reports under
+`.wanamaker/runs/<run_id>/` in your working directory.
 
-| File | Audience | Purpose |
-|---|---|---|
-| `report.md` | analyst | Full executive summary + Trust Card in Markdown — git-friendly, paste into Slack |
-| `showcase.html` | stakeholders | Self-contained HTML with channel charts, response curves, waterfall — email this |
-| `trust_card.html` | executives | One-page plain-English Trust Card — forward when "do I trust this MMM?" comes up |
-| `summary.xlsx` | analysts | Structured tables (channels, ROI, parameters, scenarios) for pivots and slicing |
+| Open this file | To answer this question |
+| --- | --- |
+| `trust_card.html` | Which estimates need extra caution? |
+| `showcase.html` | How do the channels compare visually? |
+| `report.md` | What did the model find, and where is it uncertain? |
+| `summary.xlsx` | Which numbers can I explore in a spreadsheet? |
 
-Expect a few minutes on a modern laptop.
+Prefer a browser? [Run the example in Colab](https://colab.research.google.com/github/mbagalman/wanamaker/blob/master/notebooks/quickstart.ipynb).
+Colab runs on Google infrastructure. Keep confidential data in a local installation.
 
-## Try it without installing
+## Is Wanamaker a fit?
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/mbagalman/wanamaker/blob/master/notebooks/quickstart.ipynb)
+Wanamaker is designed for marketing analysts working with about 18–36 months
+of weekly aggregate data. A typical analysis starts with a CSV of revenue,
+channel spend, and factors such as promotions, plus a YAML file describing the columns.
 
-The same flow runs end-to-end in [a hosted Colab notebook](https://github.com/mbagalman/wanamaker/blob/master/notebooks/quickstart.ipynb)
-— useful for evaluators who don't want to install PyMC locally first.
+- **Check the data first.** The diagnostic flags gaps and channels where spend barely varied.
+- **Compare proposed budgets.** See a range of outcomes for each plan and where it assumes spending beyond historical levels.
+- **Track revisions.** When you add new weeks, the refresh report shows which historical estimates changed and flags unexplained shifts.
 
-## How Wanamaker compares to other MMM tools
+Core commands run locally without network calls or telemetry. Wanamaker does
+not support geographic hierarchies or unrestricted budget optimization.
 
-Wanamaker is built around the *workflow* gaps the other open-source MMM
-tools leave to the user — readiness checks, credibility audit, refresh
-accountability, decision-grade reports. The math layer is intentionally
-the same proven Bayesian foundation everyone else uses.
+## Documentation
 
-|                                              | [Robyn](https://github.com/facebookexperimental/Robyn) | [Meridian](https://github.com/google/meridian) | [PyMC-Marketing](https://github.com/pymc-labs/pymc-marketing) | **Wanamaker** |
-| -------------------------------------------- | :----------------------------------------------------: | :--------------------------------------------: | :-----------------------------------------------------------: | :-----------: |
-| Full posterior distributions                 |                           –                            |                       ✓                        |                               ✓                               |     **✓**     |
-| Pre-fit data readiness diagnostic            |                           –                            |                       –                        |                               –                               |     **✓**     |
-| Post-fit Trust Card (credibility audit)      |                           –                            |                       –                        |                               –                               |     **✓**     |
-| Refresh diff with movement classification    |                           –                            |                       –                        |                               –                               |     **✓**     |
-| Risk-adjusted allocation ramp                |                           –                            |                       –                        |                               –                               |     **✓**     |
-| Plain-English executive summary              |                        partial                         |                       –                        |                               –                               |     **✓**     |
-| Self-contained HTML stakeholder report       |                           –                            |                       –                        |                               –                               |     **✓**     |
-| Lift-test calibration                        |                           ✓                            |                       ✓                        |                               ✓                               |       ✓       |
-| Geo-level hierarchical modeling              |                        partial                         |                       ✓                        |                            possible                           |    – (v1)     |
-| Built-in budget optimizer                    |                       ✓ (mature)                       |                    partial                     |                               –                               |    – (v1)     |
-| CPU-only at typical mid-market scale         |                           ✓                            |                  GPU advised                   |                               ✓                               |       ✓       |
+- [Installation](docs/installation.md) and [quickstart](docs/quickstart.md) walk through a first run.
+- [Analyst’s guide](docs/guides/analyst_guide.md) explains the estimates and their limits.
+- [CMO guide](docs/guides/cmo_guide.md) explains how to read the reports before changing spend.
+- [Worked examples](docs/examples/index.md) cover a TV budget shift, a quarterly refresh, and a lift test.
+- [Command and configuration reference](docs/api_reference.md) lists CLI options and YAML fields.
+- [Privacy and data handling](docs/guides/privacy.md) explains what stays on disk.
+- [Comparison with other tools](docs/guides/comparison.md) covers tradeoffs.
 
-**Where Wanamaker pulls ahead** is the operational layer above the math —
-the work it takes to turn a fitted Bayesian model into a recurring decision
-cadence. **Where Wanamaker lags** is intentional v1 scope: no geo-hierarchy,
-no built-in budget optimizer.
+## Contributing
 
-If you have geo-level data, a JAX-comfortable team, or 50+ channels, Meridian
-will fit better. If your team lives in R and budget allocation is the primary
-output, Robyn will fit better. If you want maximum modeling flexibility and
-have senior Bayesian practitioners on staff, PyMC-Marketing will fit better.
-If you can budget $80–120K/year for a managed service,
-[Recast](https://getrecast.com) is the obvious commercial comparison.
+See the [contributor guide](CONTRIBUTING.md) for development setup, design
+decisions, and the verification guide.
 
-Full long-form comparison with honest tradeoffs:
-[`docs/guides/comparison.md`](https://github.com/mbagalman/wanamaker/blob/master/docs/guides/comparison.md).
-
-## Reading order
-
-1. [BRD/PRD](https://github.com/mbagalman/wanamaker/blob/master/docs/internal/wanamaker_brd_prd.md) — strategic and product context
-2. [Privacy and Data Handling](https://github.com/mbagalman/wanamaker/blob/master/docs/guides/privacy.md) — confidentiality and data isolation guarantees
-3. [`AGENTS.md`](https://github.com/mbagalman/wanamaker/blob/master/AGENTS.md) — guidance for AI coding assistants and human
-   contributors on how to work in this codebase
-4. [Comparison to Other Tools](https://github.com/mbagalman/wanamaker/blob/master/docs/guides/comparison.md) — Wanamaker vs. Robyn,
-   Meridian, Recast, PyMC-Marketing
-
-## License
-
-MIT — see [`LICENSE`](https://github.com/mbagalman/wanamaker/blob/master/LICENSE).
+Released under the [MIT license](LICENSE).

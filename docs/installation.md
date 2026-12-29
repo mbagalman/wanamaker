@@ -1,8 +1,8 @@
 # Installation
 
-Wanamaker is in active pre-1.0 development. An alpha pre-release is published
-on PyPI; a source checkout is the path for development or for the latest
-changes.
+Choose the [PyPI alpha](#from-pypi-alpha) for the bundled demo or the
+[source checkout](#source-checkout) to follow the worked examples.
+On Windows, start with the [Windows setup](#windows) before fitting.
 
 ## Requirements
 
@@ -20,7 +20,7 @@ The package on PyPI is a pre-release, so `pip` skips it unless you ask for
 pre-releases:
 
 ```bash
-pip install --pre wanamaker
+python -m pip install --pre wanamaker
 ```
 
 Or pin the version: `pip install wanamaker==0.1.0a1`.
@@ -32,30 +32,16 @@ wanamaker --version
 wanamaker run --example public_benchmark
 ```
 
-Expect defaults and outputs to change between alpha versions. On Windows, read
-the [Windows](#windows) section before fitting: the same notes apply, with
-`pip install --pre wanamaker` in place of the editable install.
+Defaults and outputs may change between alpha versions.
 
 ## Source Checkout
 
-Clone the repository and install it in editable mode:
+Clone the repository and install it from the repository root:
 
 ```bash
 git clone https://github.com/mbagalman/wanamaker.git
 cd wanamaker
-pip install -e ".[dev]"
-```
-
-For documentation work:
-
-```bash
-pip install -e ".[docs]"
-```
-
-For both development and docs:
-
-```bash
-pip install -e ".[dev,docs]"
+python -m pip install .
 ```
 
 Verify the CLI is available:
@@ -68,6 +54,8 @@ wanamaker run --example public_benchmark
 The example writes artifacts under `.wanamaker/runs/<run_id>/`.
 
 ## Windows
+
+For a local fit, create the conda environment below before installing Wanamaker.
 
 `diagnose` works with an ordinary `pip install`. Fitting, forecasting and the
 other commands that run the model are where Windows needs care, because PyMC's
@@ -92,10 +80,13 @@ conda-forge channel) with:
 ```bash
 conda create -n wanamaker -c conda-forge python=3.12 gxx
 conda activate wanamaker
-pip install -e ".[dev]"
+python -m pip install --pre wanamaker
 ```
 
-Things we learned running fits this way:
+For the repository version, replace the last command with `python -m pip install .`
+from the repository root.
+
+### Troubleshooting Windows fits
 
 - **Activate the environment, or use `conda run`.** Calling the environment's
   `python.exe` directly, without activating it, crashed with a DLL load error
@@ -138,24 +129,6 @@ numba can keep its own cache, and ArviZ and matplotlib (if installed) may
 create configuration directories. If your environment restricts writable
 locations, check those too.
 
-### No downloads at run time
-
-Core commands make no network calls. `tests/test_network_isolation.py` runs
-the six core commands with outbound network blocked, but only on Linux in CI
-(`.github/workflows/network_isolation.yml`, using a network namespace). The
-equivalent has not been run on Windows.
-
-### What CI covers on Windows
-
-- `.github/workflows/install.yml`: a plain `pip install .` on `windows-latest`,
-  then `wanamaker --help`, `diagnose --help`, and `diagnose` on the bundled
-  example. No fit.
-- `.github/workflows/ci.yml`: the unit tests on `windows-latest`, and the
-  engine tests (real PyMC fits) on `windows-latest` for Python 3.11 and 3.12.
-  These use `pip` on the runner's own Python, not conda. The GitHub Windows
-  runner image includes a MinGW `g++`, so these lanes do not show what happens
-  on a machine without a compiler.
-
 ### Not tested
 
 - **No C++ compiler.** PyTensor then warns and falls back to slower Python
@@ -182,21 +155,14 @@ docker build -t wanamaker .
 Run the bundled example:
 
 ```bash
-docker run --rm wanamaker run --example public_benchmark
+docker run --rm -v "${PWD}:/workspace" wanamaker run --example public_benchmark
 ```
 
 Run a command against local files by mounting your project directory:
 
 ```bash
-docker run --rm -v "$PWD":/workspace wanamaker diagnose /workspace/data.csv --config /workspace/config.yaml
+docker run --rm -v "${PWD}:/workspace" wanamaker diagnose /workspace/data.csv --config /workspace/config.yaml
 ```
 
 Run artifacts written under `/workspace/.wanamaker/` persist on the host when
 the project directory is mounted.
-
-## Not Yet Published
-
-- A stable (non-alpha) release on PyPI. Until then, plain
-  `pip install wanamaker` finds nothing to install; use `--pre` as above.
-- An official Docker image (`docker run --rm wanamaker/wanamaker ...`). Until
-  then, build the image locally as shown above.

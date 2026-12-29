@@ -6,7 +6,7 @@ estimating. The CFO wants to know whether to keep planning around the
 old MMM estimate or revise the budget.
 
 This example shows how to feed a real-world experiment back into
-Wanamaker as a calibration prior, and how the recommendations change
+Wanamaker as an additional observation, and how the recommendations change
 when the model has to reconcile its history with an actual experiment.
 
 It uses the bundled `public_benchmark` dataset plus a synthetic
@@ -15,10 +15,12 @@ fits).
 
 ## Setup
 
+Use a Bash shell and a fresh [Python environment](../installation.md).
+
 ```bash
 git clone https://github.com/mbagalman/wanamaker.git
 cd wanamaker
-pip install -e ".[dev]"
+python -m pip install .
 mkdir -p tutorial_data
 cp benchmark_data/public_example.csv tutorial_data/data.csv
 cat > tutorial_data/config_uncalibrated.yaml <<'EOF'
@@ -241,7 +243,7 @@ behavior:
   because the model thinks paid-social is more productive than the
   experiment proved.
 - **Calibrated:** the ramp is more conservative — lower fraction, or a
-  `test_first` verdict. The lift-test prior pulled the expected return
+  `test_first` verdict. The lift test pulled the expected return
   down, and the math now flags less headroom for the increase.
 
 Both reports also note that the target plan spends $4,000 a week more than

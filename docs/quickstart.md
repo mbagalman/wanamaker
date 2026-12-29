@@ -1,63 +1,35 @@
 # Quickstart
 
-This tutorial walks through a first Wanamaker analysis using the public example
-dataset included in the repository.
+## Run the bundled example
 
-The goal is to go from installation to a first Markdown report. The report is
-not a final business recommendation by itself. It is the starting point for
-reading channel estimates, uncertainty, and the Trust Card.
+Use Python 3.11 or newer in a fresh environment. On Windows, follow the
+[Windows instructions](installation.md#windows) first.
 
-## Browser version (no install)
+```bash
+python -m pip install --pre wanamaker
+wanamaker run --example public_benchmark
+```
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/mbagalman/wanamaker/blob/master/notebooks/quickstart.ipynb)
+The command checks synthetic weekly data, fits a quick model, and prints
+the executive summary and Trust Card. Allow several minutes for the first fit.
+Open `.wanamaker/runs/<run_id>/trust_card.html` in your browser, then
+read `report.md` in the same folder. You can skip to [Step 4](#step-4-read-the-trust-card)
+to interpret the results.
 
-The [Colab notebook](https://github.com/mbagalman/wanamaker/blob/master/notebooks/quickstart.ipynb)
-runs the same flow end-to-end in a hosted Python kernel. It is the fastest way
-to evaluate Wanamaker without a local PyMC install.
+For a hosted demo, [open the notebook in Colab](https://colab.research.google.com/github/mbagalman/wanamaker/blob/master/notebooks/quickstart.ipynb).
+Use the sample data there. Colab runs outside your local environment.
 
-## The 30-second version
+## Follow the workflow step by step
 
-If you just want to see Wanamaker run end-to-end on the public example:
+The rest of this tutorial uses the CSV and YAML files in the repository.
+For this path, use Git and a fresh Python environment with the repository
+version of Wanamaker. Run all commands from the cloned directory.
 
 ```bash
 git clone https://github.com/mbagalman/wanamaker.git
 cd wanamaker
-pip install -e ".[dev]"
-wanamaker run --example public_benchmark
+python -m pip install .
 ```
-
-That command chains the readiness diagnostic, a quick-mode fit, and the
-report rendering on a dataset shipped inside the package. It prints the
-executive summary plus the Model Trust Card to stdout and saves the full
-report under `.wanamaker/runs/<run_id>/report.md`. The rest of this page
-walks through the same steps individually so you can see what each one
-does and how they map to your own data.
-
-## What You Need
-
-- Python 3.11 or newer
-- A local checkout of the Wanamaker repository
-- A terminal in the repository root
-
-The public example uses synthetic, anonymized weekly marketing data. It is safe
-to inspect and commit publicly.
-
-## Install
-
-For development or source checkout usage:
-
-```bash
-pip install -e ".[dev]"
-```
-
-If you only want to build documentation:
-
-```bash
-pip install -e ".[docs]"
-```
-
-The Bayesian engine dependencies can take longer to install than the rest of the
-package. That is normal.
 
 ## Inspect The Example Files
 
@@ -136,7 +108,8 @@ Done. Run ID: 1a2b3c4d_20260430T120000Z
   .wanamaker/runs/1a2b3c4d_20260430T120000Z
 ```
 
-Copy the run ID for the next step.
+Replace `<run_id>` in every command below with your actual run ID.
+Omit the angle brackets. For example, `wanamaker report --run-id 1a2b3c4d_20260430T120000Z`.
 
 The run directory contains files such as:
 
@@ -239,13 +212,26 @@ response curve.
 Once you have a fitted run, you can compare user-supplied future spend plans.
 Each plan should use the same channel names as the training data.
 
-Example wide-format plan:
+Save this as `base.csv` in the repository root.
+
+```csv
+period,paid_search,paid_social,linear_tv,ctv,online_video,display,affiliate,email
+2024-12-30,18000,15000,28000,15000,12000,8000,5500,2600
+2025-01-06,18000,15000,28000,15000,12000,8000,5500,2600
+```
+
+Save this as `alt.csv` in the same directory.
 
 ```csv
 period,paid_search,paid_social,linear_tv,ctv,online_video,display,affiliate,email
 2024-12-30,21000,16000,30000,15000,12000,8500,6000,2800
 2025-01-06,21000,16000,30000,15000,12000,8500,6000,2800
 ```
+
+`base.csv` sets the baseline. `alt.csv` spends $7,200 a week
+more, mostly on search and linear TV. Because the totals differ, the ramp
+report notes that its verdict compares modelled revenue only: it does not show
+that the extra revenue covers the extra spend.
 
 Start a plan in the period right after the training data ends (the example
 data ends on 2024-12-23). If a plan starts later, Wanamaker assumes no spend
@@ -256,64 +242,23 @@ Wanamaker flags amounts outside it.
 Forecast one plan:
 
 ```bash
-wanamaker forecast --run-id <run_id> --plan path/to/plan.csv
+wanamaker forecast --run-id <run_id> --plan alt.csv
 ```
 
 Compare multiple plans:
 
 ```bash
-wanamaker compare-scenarios --run-id <run_id> --plans path/to/base.csv --plans path/to/test.csv
+wanamaker compare-scenarios --run-id <run_id> --plans base.csv --plans alt.csv
 ```
 
 Scenario comparison is not automatic optimization. You provide the candidate
 plans. Wanamaker ranks them with uncertainty and flags extrapolation beyond the
 historical spend ranges seen in the training data.
 
-## Step 6: Refresh When New Data Arrives
+## Step 6 (optional): Ask How Far To Move
 
-After more weeks of data are available, update the CSV and run:
-
-```bash
-wanamaker refresh --config benchmark_data/public_example.yaml
-```
-
-Refresh uses light posterior anchoring and writes a diff report. The diff shows
-which historical estimates moved and whether the movement looks expected,
-user-induced, or unexplained. Estimates the data barely pin down are also
-marked weakly identified, which is context and not an explanation.
-
-Use refresh to avoid silently rewriting history. A changed estimate is not
-automatically bad, but it should be visible and explainable.
-
-## Step 7 (optional): Ask How Far To Move
-
-Scenario comparison ranks the plans you supplied. It does not tell you how
-much of the way toward the preferred plan to adopt today. The
-`recommend-ramp` command answers that question.
-
-You will need a baseline plan and a target plan. Both must use the same
-columns as the training data. For this tutorial, write two simple
-two-period plans next to the example YAML:
-
-```bash
-cat > base.csv <<EOF
-period,paid_search,paid_social,linear_tv,ctv,online_video,display,affiliate,email
-2024-12-30,18000,15000,28000,15000,12000,8000,5500,2600
-2025-01-06,18000,15000,28000,15000,12000,8000,5500,2600
-EOF
-
-cat > alt.csv <<EOF
-period,paid_search,paid_social,linear_tv,ctv,online_video,display,affiliate,email
-2024-12-30,21000,16000,30000,15000,12000,8500,6000,2800
-2025-01-06,21000,16000,30000,15000,12000,8500,6000,2800
-EOF
-```
-
-`base.csv` continues the previous spend mix; `alt.csv` spends $7,200 a week
-more, mostly on search and social. Because the totals differ, the ramp
-report notes that its verdict compares modelled revenue only: it does not show
-that the extra revenue covers the extra spend. With a fitted run ID
-in hand, ask Wanamaker how far to move:
+Use the same two files to see how much of the move from `base.csv` to
+`alt.csv` the model supports.
 
 ```bash
 wanamaker recommend-ramp --run-id <run_id> --baseline base.csv --target alt.csv
@@ -330,12 +275,29 @@ a Markdown report saved to:
 Read the verdict alongside the candidate table. The verdict tells you
 which fraction of the move the model can defend now; the table shows
 *why* higher fractions failed (extrapolation, weak Trust Card, expected
-value, downside risk). v1 limits each recommendation to 50% of the move
-even on a clean run, so a `stage` verdict at 50% is the typical "everything looks
-good" outcome and `proceed` at 100% is uncommon — that is intentional.
+value, downside risk).
 
-For the design rationale and the four-status interpretation guide, see
-[Risk-Adjusted Allocation Ramps](internal/risk_adjusted_allocation.md).
+The current CLI recommends at most 25% of a move because the Trust Card’s
+prior-sensitivity check has not run. A lower limit can apply. See the
+[analyst’s guide](guides/analyst_guide.md#risk-adjusted-ramps) for the four verdicts.
+
+## Step 7: Refresh When New Data Arrives
+
+Skip this step until you have new observations. For a complete example, see
+[Refresh after a noisy quarter](examples/refresh_after_noisy_quarter.md).
+After appending new weeks to the CSV used for the fit, run
+
+```bash
+wanamaker refresh --config benchmark_data/public_example.yaml
+```
+
+Refresh uses light posterior anchoring and writes a diff report. The diff shows
+which historical estimates moved and whether the movement looks expected,
+user-induced, or unexplained. Estimates the data barely pin down are also
+marked weakly identified, which is context and not an explanation.
+
+Use refresh to avoid silently rewriting history. A changed estimate is not
+automatically bad, but it should be visible and explainable.
 
 ## Troubleshooting
 
@@ -371,6 +333,5 @@ Trust Card flags a risk. Cautious language is a feature, not a failure.
   TV→CTV reallocation, refresh after a noisy quarter, lift-test calibration
 - [Analyst's Guide](guides/analyst_guide.md)
 - [What Wanamaker Tells Your CMO](guides/cmo_guide.md)
-- [Risk-Adjusted Allocation Ramps](internal/risk_adjusted_allocation.md)
 - [Privacy and Data Handling](guides/privacy.md)
-- [Technical Architecture](internal/architecture.md)
+- [Command and configuration reference](api_reference.md)

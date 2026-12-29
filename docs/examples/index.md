@@ -31,7 +31,7 @@ each class.
 
 A retailer ran a 6-week geo-holdout on paid social and found the lift
 was 12% lower than the MMM was estimating. Walks through feeding the
-experiment back as a calibration prior and seeing how the
+experiment back as an additional observation and seeing how the
 recommendations change. Includes a side-by-side ramp comparison between
 the uncalibrated and calibrated runs.
 
