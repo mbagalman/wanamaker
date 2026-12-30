@@ -85,6 +85,9 @@ def stub_pymc_engine(monkeypatch: pytest.MonkeyPatch) -> None:
         return Posterior(raw=object())
 
     monkeypatch.setattr("wanamaker.engine.pymc.PyMCEngine.fit", _fit)
+    monkeypatch.setattr(
+        "wanamaker.cli._write_posterior", lambda _posterior, path: path.write_bytes(b"x") and None
+    )
     monkeypatch.setattr("wanamaker.engine.pymc.PyMCEngine.load_posterior", _load_posterior)
 
 

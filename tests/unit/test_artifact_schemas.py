@@ -21,11 +21,11 @@ from wanamaker.artifacts import (
     REFRESH_DIFF_SCHEMA_VERSION,
     SUMMARY_SCHEMA_VERSION,
     TRUST_CARD_SCHEMA_VERSION,
+    create_run_dir,
     deserialize_refresh_diff,
     deserialize_summary,
     deserialize_trust_card,
     load_manifest,
-    run_paths,
     serialize_refresh_diff,
     serialize_summary,
     serialize_trust_card,
@@ -240,7 +240,7 @@ class TestSummaryRoundTrip:
 
 class TestManifestRoundTrip:
     def _write_and_load(self, tmp_path: Path, **overrides: object) -> dict:
-        paths = run_paths(tmp_path, "test_run")
+        paths = create_run_dir(tmp_path, "test_run")
         kwargs: dict = dict(
             run_id="test_run",
             run_fingerprint="a" * 32,

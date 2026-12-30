@@ -47,6 +47,12 @@ wanamaker fit --config benchmark_data/public_example.yaml
 The command prints a run ID. Use that run ID with `report`, `forecast`, and
 `compare-scenarios`.
 
+If the fit succeeds but its posterior can't be saved, the command exits 1 and
+records the run as `partial` in `status.json`: its summary and reports can be
+read, but it can't forecast. An interrupted or failed fit is recorded as
+`failed`. A run whose process was killed stays `running`. `refresh` behaves the
+same way, and picks its previous run only from runs that finished.
+
 ### `wanamaker report`
 
 Render the Markdown executive summary and Model Trust Card for a completed run.
@@ -489,7 +495,8 @@ run:
 `wanamaker.load_run` opens a fitted run from Python and returns a `SavedRun`
 that forecasts budget plans, builds the run's Trust Card and recommends
 ramps. It is the supported way for another tool to get predictions from a
-fitted model. `build_run_trust_card` is the one builder behind both the CLI's
+fitted model. `wanamaker.read_run` returns a `RunRecord` with the run's
+results without loading PyMC. `build_run_trust_card` is the one builder behind both the CLI's
 Trust Card and `SavedRun.trust_card`.
 
 ::: wanamaker.saved_run

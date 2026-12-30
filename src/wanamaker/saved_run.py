@@ -20,6 +20,10 @@ curve are computed from it, and a calibrated run also needs its lift-test CSV.
 ``load_run`` checks those files against the hashes recorded at fit time and
 refuses to load a run whose data has changed.
 
+``read_run`` is the lighter counterpart for showing a run without forecasting
+from it: summary, configuration, manifest and Trust Card, read from the saved
+files without importing PyMC or compiling anything.
+
 Everything here runs locally; nothing is sent anywhere.
 """
 
@@ -32,7 +36,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import pandas as pd
 
-    from wanamaker.artifacts import RunPaths
+    from wanamaker.artifacts import RunPaths, RunState
     from wanamaker.config import WanamakerConfig
     from wanamaker.engine.summary import PosteriorSummary
     from wanamaker.forecast.inspection import PlanInspection
@@ -268,6 +272,40 @@ class SavedRun:
 
     def _seed(self, seed: int | None) -> int:
         return self.seed if seed is None else int(seed)
+
+
+@dataclass(frozen=True)
+class RunRecord:
+    """A saved run's results, read without the Bayesian engine.
+
+    Build one with ``read_run``. To forecast, use ``load_run``.
+    """
+
+    run_id: str
+    paths: RunPaths
+    """Locations of the run's files (``paths.root`` is the run directory)."""
+    config: WanamakerConfig
+    """The configuration snapshot the run was fit with."""
+    summary: PosteriorSummary
+    """Posterior summary: ROI, contributions, response curves, convergence."""
+    manifest: dict[str, Any]
+    """``manifest.json``: versions, seed, readiness level and, for a refreshed
+    run, its parent. Empty if the run has none."""
+    state: RunState
+    """``complete`` or ``partial``. A partial run has no posterior, so
+    ``load_run`` refuses it."""
+
+    def trust_card(self) -> TrustCard:
+        """The run's Trust Card, the same one ``SavedRun.trust_card`` returns.
+
+        Needs the CSV the run was fit on (see ``read_run``'s ``data_csv``);
+        the rest of the record doesn't.
+
+        Raises:
+            SavedRunError: If the input or lift-test CSV is missing or has
+                changed since the fit, or the refresh diff can't be read.
+        """
+        return build_run_trust_card(self.paths, self.summary, self.config)
 
 
 def build_run_trust_card(
@@ -554,6 +592,82 @@ def _with_moved_files(
     )
 
 
+def read_run(
+    run_id: str,
+    artifact_dir: str | Path = DEFAULT_ARTIFACT_DIR,
+    *,
+    data_csv: str | Path | None = None,
+    lift_test_csv: str | Path | None = None,
+) -> RunRecord:
+    """Read a saved run's results without loading the Bayesian engine.
+
+    Nothing is imported from PyMC, compiled, sampled or written. The original
+    CSVs are not needed to read the record, only for its ``trust_card()``.
+
+    Args:
+        run_id: The run identifier printed by ``wanamaker fit``.
+        artifact_dir: Root of the runs directory, as for ``load_run``.
+        data_csv: Where the CSV the run was fit on lives now, if it moved.
+        lift_test_csv: The same, for the lift-test CSV of a calibrated run.
+
+    Returns:
+        A ``RunRecord``. Check ``state`` before offering forecasts.
+
+    Raises:
+        SavedRunError: If the run is missing, did not finish, or one of its
+            files can't be read.
+
+    Examples:
+        ```python
+        record = wanamaker.read_run("1a2b3c4d_20260101T000000Z")
+        for channel in record.summary.channel_contributions:
+            print(channel.channel, channel.roi_mean)
+        print(record.trust_card().weak_dimension_names)
+        ```
+    """
+    from wanamaker.artifacts import RunState, deserialize_summary, read_run_status, run_paths
+    from wanamaker.config import load_config
+
+    artifact_dir = Path(artifact_dir)
+    paths = run_paths(artifact_dir, run_id)
+    try:
+        status = read_run_status(paths)
+    except ValueError as exc:
+        raise SavedRunError(
+            f"the status of run {run_id!r} ({paths.status}) can't be read: {exc}"
+        ) from exc
+    if status is not None and status.state in (RunState.RUNNING, RunState.FAILED):
+        detail = f" ({status.message})" if status.message else ""
+        raise SavedRunError(
+            f"run {run_id!r} is not finished: its status is {status.state.value!r}{detail}. "
+            "If it is not still fitting, it was interrupted; fit again."
+        )
+    if not paths.config.exists():
+        raise SavedRunError(
+            f"run {run_id!r} not found in {artifact_dir / 'runs'}. "
+            "Run 'wanamaker fit' first or check the artifact directory."
+        )
+    if not paths.summary.exists():
+        raise SavedRunError(f"summary.json missing for run {run_id!r} at {paths.summary}.")
+    try:
+        summary = deserialize_summary(paths.summary.read_text())
+    except (ValueError, KeyError, TypeError) as exc:
+        raise SavedRunError(
+            f"the summary for run {run_id!r} ({paths.summary}) can't be read: {exc}"
+        ) from exc
+    recorded_partial = status is not None and status.state is RunState.PARTIAL
+    return RunRecord(
+        run_id=run_id,
+        paths=paths,
+        config=_with_moved_files(load_config(paths.config), run_id, data_csv, lift_test_csv),
+        summary=summary,
+        manifest=_read_manifest(paths),
+        state=RunState.PARTIAL
+        if recorded_partial or not paths.posterior.exists()
+        else RunState.COMPLETE,
+    )
+
+
 def load_run(
     run_id: str,
     artifact_dir: str | Path = DEFAULT_ARTIFACT_DIR,
@@ -603,39 +717,33 @@ def load_run(
         print(sum(result.mean))
         ```
     """
-    from wanamaker.artifacts import deserialize_summary, run_paths
-    from wanamaker.config import load_config
+    from wanamaker.artifacts import RunState
     from wanamaker.data.io import load_input_csv
     from wanamaker.engine.pymc import IncompatiblePosteriorError, PyMCEngine
     from wanamaker.model.builder import build_model_spec
 
-    artifact_dir = Path(artifact_dir)
-    paths = run_paths(artifact_dir, run_id)
-    if not paths.config.exists():
+    record = read_run(run_id, artifact_dir, data_csv=data_csv, lift_test_csv=lift_test_csv)
+    paths, cfg, summary = record.paths, record.config, record.summary
+    if record.state is not RunState.COMPLETE:
         raise SavedRunError(
-            f"run {run_id!r} not found in {artifact_dir / 'runs'}. "
-            "Run 'wanamaker fit' first or check the artifact directory."
+            f"posterior.nc missing for run {run_id!r} at {paths.posterior}, so it can't "
+            "forecast. Its summary can still be read with 'read_run'; to forecast, re-run "
+            "'wanamaker fit'."
         )
-    if not paths.posterior.exists():
-        raise SavedRunError(
-            f"posterior.nc missing for run {run_id!r} at {paths.posterior}. "
-            "The fit may have been interrupted; re-run 'wanamaker fit'."
-        )
-    if not paths.summary.exists():
-        raise SavedRunError(f"summary.json missing for run {run_id!r} at {paths.summary}.")
-
-    cfg = _with_moved_files(load_config(paths.config), run_id, data_csv, lift_test_csv)
     check_input_data_unchanged(paths, cfg.data.csv_path, run_id)
     check_lift_tests_unchanged(paths, cfg, run_id)
     data = load_input_csv(cfg.data)
     model_spec = build_model_spec(cfg)
-    summary = deserialize_summary(paths.summary.read_text())
 
     engine = PyMCEngine()
     try:
         posterior = engine.load_posterior(paths.root, model_spec, data)
     except IncompatiblePosteriorError as exc:
         raise SavedRunError(str(exc)) from exc
+    except OSError as exc:
+        raise SavedRunError(
+            f"the posterior for run {run_id!r} ({paths.posterior}) can't be read: {exc}"
+        ) from exc
     return SavedRun(
         run_id=run_id,
         paths=paths,

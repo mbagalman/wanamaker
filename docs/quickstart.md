@@ -115,6 +115,7 @@ The run directory contains files such as:
 
 | File | Purpose |
 |---|---|
+| `status.json` | Whether the run is complete, partial, failed or still running |
 | `manifest.json` | Run ID, fingerprint, seed, engine, readiness level |
 | `config.yaml` | Snapshot of the config used for the run |
 | `data_hash.txt` | Hash of the input CSV |
