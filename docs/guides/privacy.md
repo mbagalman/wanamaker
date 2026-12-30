@@ -36,6 +36,23 @@ The directory layout for run artifacts is as follows:
 
 If you need to store artifacts elsewhere (for example, on a different drive or within an agency-specific client folder), you can configure an alternate directory. This can be done by specifying `artifact_dir` in the run configuration (`config.run.artifact_dir`) or by passing the appropriate command-line interface (CLI) flag when executing a run.
 
+## Windows Security Prompts
+
+Wanamaker compiles code on your computer while fitting a model. Windows
+Security may ask to send some of these files to Microsoft. They can contain
+summary figures from your data, such as average revenue and typical channel
+spend, and the name of your project folder. We recommend choosing **Dismiss**.
+
+By default, Windows can also
+[send some file types without asking](https://learn.microsoft.com/en-us/defender-endpoint/cloud-protection-microsoft-antivirus-sample-submission).
+If your data is confidential, review **Automatic sample submission** in
+Windows Security (**Virus & threat protection > Manage settings**), or ask
+your IT department, before fitting. Turning it off reduces protection for the
+whole computer.
+
+These files stay in `%LOCALAPPDATA%\PyTensor` after you delete a run. Avoid
+putting confidential names in project folder names.
+
 ## Working with multiple clients
 
 Use separate project directories for each client and restrict access to the
