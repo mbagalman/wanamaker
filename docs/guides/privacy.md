@@ -21,6 +21,7 @@ The directory layout for run artifacts is as follows:
 .wanamaker/
 +-- runs/
     +-- <run_id>/
+        +-- status.json         # running, complete, partial or failed (versioned envelope)
         +-- manifest.json       # run_fingerprint, seed, engine, schema versions, skip_validation flag
         +-- config.yaml         # snapshot of the run config
         +-- data_hash.txt       # SHA-256 of the input CSV

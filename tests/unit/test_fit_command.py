@@ -19,10 +19,10 @@ from pathlib import Path
 import pytest
 
 from wanamaker.artifacts import (
+    create_run_dir,
     hash_anchor_priors,
     hash_config,
     make_run_fingerprint,
-    run_paths,
     serialize_summary,
     write_manifest,
 )
@@ -246,7 +246,7 @@ class TestRunFingerprint:
 
 class TestWriteManifest:
     def test_manifest_written_and_parseable(self, tmp_path: Path) -> None:
-        paths = run_paths(tmp_path, "test_run_001")
+        paths = create_run_dir(tmp_path, "test_run_001")
         write_manifest(
             paths,
             run_id="test_run_001",
@@ -269,7 +269,7 @@ class TestWriteManifest:
         assert manifest["schema_version"] == 1
 
     def test_skip_validation_recorded(self, tmp_path: Path) -> None:
-        paths = run_paths(tmp_path, "skip_run")
+        paths = create_run_dir(tmp_path, "skip_run")
         write_manifest(
             paths,
             run_id="skip_run",
@@ -287,7 +287,7 @@ class TestWriteManifest:
         assert manifest["readiness_level"] == "skipped"
 
     def test_null_readiness_level_written(self, tmp_path: Path) -> None:
-        paths = run_paths(tmp_path, "null_run")
+        paths = create_run_dir(tmp_path, "null_run")
         write_manifest(
             paths,
             run_id="null_run",
@@ -520,6 +520,10 @@ class TestFitReadinessGate:
             )
 
         monkeypatch.setattr("wanamaker.engine.pymc.PyMCEngine.fit", _stub_fit)
+        monkeypatch.setattr(
+            "wanamaker.cli._write_posterior",
+            lambda _posterior, path: path.write_bytes(b"x") and None,
+        )
 
         runner = CliRunner()
         blocked = runner.invoke(app, ["fit", "--config", str(cfg_path)])

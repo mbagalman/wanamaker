@@ -30,7 +30,7 @@ from wanamaker.data.dates import (
     find_date_gaps,
     parse_dates,
 )
-from wanamaker.engine.base import FitResult, Posterior
+from wanamaker.engine.base import FitResult, IncompleteSamplingError, Posterior
 from wanamaker.engine.summary import (
     ChannelContributionSummary,
     ConvergenceSummary,
@@ -199,6 +199,7 @@ class PyMCEngine:
         Raises:
             ValueError: If the model spec or data is missing required fields.
             RuntimeError: If PyMC or its backend dependencies are not installed.
+            IncompleteSamplingError: If sampling was interrupted.
         """
         settings = runtime_settings(runtime_mode)
         target_column = _target_column(model_spec, data)
@@ -245,6 +246,7 @@ class PyMCEngine:
                 random_seed=seed,
                 return_inferencedata=True,
             )
+        _require_all_draws(idata, draws=settings.draws, chains=settings.chains)
 
         # Predict from the graph whose intercept is a free parameter, as
         # ``load_posterior`` does: each draw's saved intercept is then used
@@ -369,6 +371,11 @@ class PyMCEngine:
                 random_seed=seed,
                 return_inferencedata=True,
             )
+        _require_all_draws(
+            idata,
+            draws=settings.draws * _COMPARISON_DRAWS_MULTIPLIER,
+            chains=settings.chains,
+        )
         summary = summarize_inference_data(
             idata,
             model_spec,
@@ -1624,6 +1631,25 @@ def _observed_mask(
     if holdout_config is None:
         return np.ones(len(data), dtype=bool)
     return ~_holdout_mask(data, date_column, holdout_config)
+
+
+def _require_all_draws(idata: Any, *, draws: int, chains: int) -> None:
+    """Raise unless the sampler returned every requested draw.
+
+    ``pm.sample`` catches ``KeyboardInterrupt`` and returns whatever it has
+    drawn so far. Without this check an interrupted fit would be summarised
+    and saved as if it had finished.
+
+    Raises:
+        IncompleteSamplingError: If draws or chains are missing.
+    """
+    sizes = idata.posterior.sizes
+    got_draws, got_chains = int(sizes.get("draw", 0)), int(sizes.get("chain", 0))
+    if (got_draws, got_chains) != (draws, chains):
+        raise IncompleteSamplingError(
+            f"sampling stopped early: {got_chains} chain(s) of {got_draws} draws, "
+            f"expected {chains} of {draws}. The fit was not saved; run it again."
+        )
 
 
 class IncompatiblePosteriorError(ValueError):

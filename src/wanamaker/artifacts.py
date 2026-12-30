@@ -6,6 +6,7 @@ Every model fit produces a versioned artifact under the project-local
     .wanamaker/
     └── runs/
         └── <run_id>/
+            ├── status.json          # running, complete, partial or failed
             ├── manifest.json        # run fingerprint, seed, engine, schema version
             ├── config.yaml          # snapshot of the run config
             ├── data_hash.txt        # sha256 of the input CSV
@@ -38,8 +39,11 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +65,37 @@ REFRESH_DIFF_SCHEMA_VERSION = 1
 
 RAMP_RECOMMENDATION_SCHEMA_VERSION = 1
 """Bump when the ramp_recommendation.json structure changes in a backward-incompatible way."""
+
+RUN_STATUS_SCHEMA_VERSION = 1
+"""Bump when the status.json structure changes in a backward-incompatible way."""
+
+
+class RunState(StrEnum):
+    """Where a run got to, as recorded in ``status.json``."""
+
+    RUNNING = "running"
+    """Started and not finished. If its process is gone, the run was interrupted."""
+    COMPLETE = "complete"
+    """Every artifact was saved."""
+    PARTIAL = "partial"
+    """The results are readable, but the posterior was not saved, so the run
+    can't forecast."""
+    FAILED = "failed"
+    """The run stopped with an error and has no usable results."""
+
+
+@dataclass(frozen=True)
+class RunStatus:
+    """Contents of a run's ``status.json``."""
+
+    state: RunState
+    updated_at: str
+    """ISO-8601 UTC time of the last change."""
+    pid: int
+    """Process that wrote the status. Process IDs are reused, so a live process
+    with this ID is not proof that the run is still going."""
+    message: str | None = None
+    """What went wrong, for ``partial`` and ``failed`` runs."""
 
 
 def _wrap(payload: dict[str, Any], schema_version: int) -> str:
@@ -120,6 +155,11 @@ class RunPaths:
     def manifest(self) -> Path:
         """Path to the run manifest JSON file."""
         return self.root / "manifest.json"
+
+    @property
+    def status(self) -> Path:
+        """Path to the run status file; runs saved by older versions have none."""
+        return self.root / "status.json"
 
     @property
     def config(self) -> Path:
@@ -250,10 +290,58 @@ def hash_anchor_priors(anchor_priors: Mapping[str, Any]) -> str:
 
 
 def run_paths(artifact_dir: Path, run_id: str) -> RunPaths:
-    """Return the ``RunPaths`` for a run, creating the directory if needed."""
-    root = artifact_dir / "runs" / run_id
-    root.mkdir(parents=True, exist_ok=True)
-    return RunPaths(root=root)
+    """Return the ``RunPaths`` for a run. Creates nothing; see ``create_run_dir``."""
+    return RunPaths(root=artifact_dir / "runs" / run_id)
+
+
+def create_run_dir(artifact_dir: Path, run_id: str) -> RunPaths:
+    """Create a new run's directory and mark the run as running.
+
+    Raises:
+        FileExistsError: If the run already exists. A run is never written
+            into another run's directory, so an interrupted run can't be
+            completed by a later one.
+    """
+    paths = run_paths(artifact_dir, run_id)
+    paths.root.mkdir(parents=True, exist_ok=False)
+    write_run_status(paths, RunState.RUNNING)
+    return paths
+
+
+def write_run_status(paths: RunPaths, state: RunState, message: str | None = None) -> None:
+    """Record a run's state, replacing ``status.json`` in one step.
+
+    ``complete`` and ``partial`` must be written only after every other
+    artifact, so a run that is cut short never reads as finished.
+    """
+    status = RunStatus(
+        state=state,
+        updated_at=datetime.now(UTC).isoformat(),
+        pid=os.getpid(),
+        message=message,
+    )
+    temporary = paths.status.with_name("status.json.tmp")
+    temporary.write_text(
+        _wrap(dataclasses.asdict(status), RUN_STATUS_SCHEMA_VERSION), encoding="utf-8"
+    )
+    os.replace(temporary, paths.status)
+
+
+def read_run_status(paths: RunPaths) -> RunStatus | None:
+    """Return a run's recorded status, or ``None`` if it has no ``status.json``.
+
+    Raises:
+        ValueError: If the file can't be parsed or has another schema version.
+    """
+    if not paths.status.exists():
+        return None
+    payload = _unwrap(
+        paths.status.read_text(encoding="utf-8"), RUN_STATUS_SCHEMA_VERSION, "status.json"
+    )
+    try:
+        return RunStatus(**{**payload, "state": RunState(payload["state"])})
+    except (KeyError, TypeError) as exc:
+        raise ValueError(f"malformed status.json: {exc}") from exc
 
 
 def list_runs(artifact_dir: Path) -> list[str]:

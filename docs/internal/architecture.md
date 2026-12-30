@@ -127,6 +127,7 @@ Owns the `.wanamaker/` directory layout. Every model fit writes a versioned run 
 .wanamaker/
 +-- runs/
     +-- <run_id>/
+        +-- status.json         running, complete, partial or failed (versioned envelope)
         +-- manifest.json       run_fingerprint, seed, engine, schema versions, skip_validation flag
         +-- config.yaml         snapshot of the run config
         +-- data_hash.txt       SHA-256 of the input CSV
@@ -139,6 +140,8 @@ Owns the `.wanamaker/` directory layout. Every model fit writes a versioned run 
 ```
 
 **Versioned artifact envelopes:** Every JSON artifact (`summary.json`, `trust_card.json`, `refresh_diff.json`) uses the envelope format `{"schema_version": N, "payload": {...}}`. Schema version constants (`SUMMARY_SCHEMA_VERSION`, `TRUST_CARD_SCHEMA_VERSION`, `REFRESH_DIFF_SCHEMA_VERSION`, `MANIFEST_SCHEMA_VERSION`) live in `artifacts.py`. The deserializers (`deserialize_summary`, `deserialize_trust_card`, `deserialize_refresh_diff`, `load_manifest`) validate the version before parsing and raise `ValueError` with a clear message on mismatch. Bump the constant and update the deserializer when a format change is backward-incompatible.
+
+**Run status:** `create_run_dir` creates the directory (and refuses an existing one) and writes `status.json` as `running`. `fit` and `refresh` replace it with `complete` or `partial` only after every other artifact is saved, or with `failed` on an error. `posterior.nc` is written under a temporary name and renamed. A process that is killed leaves the run `running`; readers refuse `running` and `failed` runs. Runs from older versions have no status and are judged on their files. `run_paths` only computes paths.
 
 **Two identity concepts:**
 

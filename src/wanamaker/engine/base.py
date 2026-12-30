@@ -16,6 +16,10 @@ from typing import Any, Protocol
 from wanamaker.engine.summary import PosteriorSummary
 
 
+class IncompleteSamplingError(RuntimeError):
+    """The sampler returned fewer draws than requested, e.g. after an interrupt."""
+
+
 @dataclass(frozen=True)
 class Posterior:
     """Engine-agnostic handle to posterior draws.

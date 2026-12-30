@@ -180,10 +180,13 @@ def _seed_prior_run(
 
 @dataclass
 class _FakeRawPosterior:
-    """Stand-in for ``PyMCRawPosterior`` so ``_write_posterior`` exits via
-    the unrecognised-raw branch (warning, no NetCDF write)."""
+    """Stand-in for ``PyMCRawPosterior``; ``_save_stub_posterior`` saves it."""
 
     note: str = "fake"
+
+
+def _save_stub_posterior(posterior: Any, path: Path) -> None:  # noqa: ARG001
+    path.write_bytes(b"stub")
 
 
 def _current_summary_within_ci() -> PosteriorSummary:
@@ -282,6 +285,7 @@ def fake_engine_fit(monkeypatch: pytest.MonkeyPatch):
             )
 
         monkeypatch.setattr("wanamaker.engine.pymc.PyMCEngine.fit", _fit, raising=True)
+        monkeypatch.setattr("wanamaker.cli._write_posterior", _save_stub_posterior)
 
     install._captured = captured  # type: ignore[attr-defined]
     return install

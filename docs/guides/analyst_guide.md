@@ -298,6 +298,17 @@ candidates = suggest_scenarios(run.summary, "plans/current.csv", constraints, ru
 These match `wanamaker suggest-plan` and `wanamaker suggest-scenarios` run
 without command-line overrides.
 
+To show a run's results without forecasting, use `read_run`. It returns the
+summary, configuration, manifest and state, and builds the Trust Card on
+request, without loading PyMC or compiling anything:
+
+```python
+record = wanamaker.read_run("<run_id>")
+record.state  # "complete", or "partial" if the run can't forecast
+record.summary.channel_contributions
+record.trust_card()  # needs the CSV the run was fit on
+```
+
 A run is not a self-contained file. Loading it rebuilds the model from the
 CSV it was fit on, so that file must still be available and unchanged;
 `load_run` checks it against the hash recorded at fit time and refuses a run

@@ -26,7 +26,8 @@ delegates to the relevant subpackage.
 from __future__ import annotations
 
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -34,6 +35,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 import typer
 
 if TYPE_CHECKING:
+    from wanamaker.artifacts import RunPaths
     from wanamaker.model.spec import AnchoredPrior
 
 app = typer.Typer(
@@ -244,10 +246,10 @@ def fit(
     """Fit the Bayesian model and persist a versioned run artifact (FR-3, FR-4.1)."""
     from wanamaker import __version__
     from wanamaker.artifacts import (
+        create_run_dir,
         hash_config,
         hash_file,
         make_run_fingerprint,
-        run_paths,
         serialize_summary,
         write_manifest,
     )
@@ -334,61 +336,63 @@ def fit(
     timestamp_utc = datetime.now(UTC)
     timestamp_str = timestamp_utc.strftime("%Y%m%dT%H%M%SZ")
     run_id = f"{fingerprint[:8]}_{timestamp_str}"
-    paths = run_paths(cfg.run.artifact_dir, run_id)
+    paths = create_run_dir(cfg.run.artifact_dir, run_id)
     typer.echo(f"Run ID: {run_id}")
     typer.echo(f"Artifacts: {paths.root}")
 
-    # ------------------------------------------------------------------
-    # 7. Fit the model
-    # ------------------------------------------------------------------
-    typer.echo("Fitting model…")
-    _echo_target_type(model_spec)
-    _echo_second_fit(model_spec)
-    result = engine.fit(
-        model_spec=model_spec,
-        data=data,
-        seed=cfg.run.seed,
-        runtime_mode=cfg.run.runtime_mode,
-    )
-    typer.echo("Fit complete.")
+    with _run_in_progress(paths):
+        # ------------------------------------------------------------------
+        # 7. Fit the model
+        # ------------------------------------------------------------------
+        typer.echo("Fitting model…")
+        _echo_target_type(model_spec)
+        _echo_second_fit(model_spec)
+        result = engine.fit(
+            model_spec=model_spec,
+            data=data,
+            seed=cfg.run.seed,
+            runtime_mode=cfg.run.runtime_mode,
+        )
+        typer.echo("Fit complete.")
 
-    # ------------------------------------------------------------------
-    # 8. Persist artifacts
-    # ------------------------------------------------------------------
-    # manifest.json
-    write_manifest(
-        paths,
-        run_id=run_id,
-        run_fingerprint=fingerprint,
-        timestamp=timestamp_utc.isoformat(),
-        seed=cfg.run.seed,
-        engine_name=engine.name,
-        engine_version=engine_version,
-        wanamaker_version=__version__,
-        skip_validation=skip_validation,
-        readiness_level=readiness_level,
-    )
+        # ------------------------------------------------------------------
+        # 8. Persist artifacts
+        # ------------------------------------------------------------------
+        # manifest.json
+        write_manifest(
+            paths,
+            run_id=run_id,
+            run_fingerprint=fingerprint,
+            timestamp=timestamp_utc.isoformat(),
+            seed=cfg.run.seed,
+            engine_name=engine.name,
+            engine_version=engine_version,
+            wanamaker_version=__version__,
+            skip_validation=skip_validation,
+            readiness_level=readiness_level,
+        )
 
-    # config.yaml — snapshot of the original file
-    shutil.copy2(config, paths.config)
+        # config.yaml — snapshot of the original file
+        shutil.copy2(config, paths.config)
 
-    # data_hash.txt
-    paths.data_hash.write_text(data_hash)
-    if lift_test_hash is not None:
-        paths.lift_test_hash.write_text(lift_test_hash)
+        # data_hash.txt
+        paths.data_hash.write_text(data_hash)
+        if lift_test_hash is not None:
+            paths.lift_test_hash.write_text(lift_test_hash)
 
-    # timestamp.txt
-    paths.timestamp.write_text(timestamp_utc.isoformat())
+        # timestamp.txt
+        paths.timestamp.write_text(timestamp_utc.isoformat())
 
-    # engine.txt
-    paths.engine.write_text(f"{engine.name}=={engine_version}")
+        # engine.txt
+        paths.engine.write_text(f"{engine.name}=={engine_version}")
 
-    # summary.json
-    paths.summary.write_text(serialize_summary(result.summary))
+        # summary.json
+        paths.summary.write_text(serialize_summary(result.summary))
 
-    # posterior.nc — written by the engine via the raw ArviZ InferenceData
-    _write_posterior(result.posterior, paths.posterior)
+        # posterior.nc — written by the engine via the raw ArviZ InferenceData
+        posterior_error = _write_posterior(result.posterior, paths.posterior)
 
+    _finish_run(paths, posterior_error)
     typer.echo(typer.style(f"\nDone. Run ID: {run_id}", fg=typer.colors.GREEN, bold=True))
     typer.echo(f"  {paths.root}")
 
@@ -1624,6 +1628,7 @@ def refresh(
 
     from wanamaker import __version__
     from wanamaker.artifacts import (
+        create_run_dir,
         hash_anchor_priors,
         hash_config,
         hash_file,
@@ -1758,74 +1763,76 @@ def refresh(
     timestamp_utc = datetime.now(UTC)
     timestamp_str = timestamp_utc.strftime("%Y%m%dT%H%M%SZ")
     run_id = f"{fingerprint[:8]}_{timestamp_str}"
-    paths = run_paths(cfg.run.artifact_dir, run_id)
+    paths = create_run_dir(cfg.run.artifact_dir, run_id)
     typer.echo(f"Run ID: {run_id}")
     typer.echo(f"Artifacts: {paths.root}")
 
-    # ------------------------------------------------------------------
-    # 7. Re-fit the model with anchored priors
-    # ------------------------------------------------------------------
-    typer.echo("Re-fitting model with anchored priors…")
-    _echo_target_type(model_spec)
-    _echo_second_fit(model_spec)
-    result = engine.fit(
-        model_spec=model_spec,
-        data=data,
-        seed=cfg.run.seed,
-        runtime_mode=cfg.run.runtime_mode,
-    )
-    typer.echo("Fit complete.")
+    with _run_in_progress(paths):
+        # ------------------------------------------------------------------
+        # 7. Re-fit the model with anchored priors
+        # ------------------------------------------------------------------
+        typer.echo("Re-fitting model with anchored priors…")
+        _echo_target_type(model_spec)
+        _echo_second_fit(model_spec)
+        result = engine.fit(
+            model_spec=model_spec,
+            data=data,
+            seed=cfg.run.seed,
+            runtime_mode=cfg.run.runtime_mode,
+        )
+        typer.echo("Fit complete.")
 
-    # ------------------------------------------------------------------
-    # 8. Persist standard run artifacts
-    # ------------------------------------------------------------------
-    write_manifest(
-        paths,
-        run_id=run_id,
-        run_fingerprint=fingerprint,
-        timestamp=timestamp_utc.isoformat(),
-        seed=cfg.run.seed,
-        engine_name=engine.name,
-        engine_version=engine_version,
-        wanamaker_version=__version__,
-        skip_validation=skip_validation,
-        readiness_level=readiness_level,
-        anchoring={
-            "previous_run_id": prev_run_id,
-            "weight": weight,
-            "anchor_priors_digest": anchor_digest,
-        },
-    )
-    shutil.copy2(config, paths.config)
-    paths.data_hash.write_text(data_hash)
-    if lift_test_hash is not None:
-        paths.lift_test_hash.write_text(lift_test_hash)
-    paths.timestamp.write_text(timestamp_utc.isoformat())
-    paths.engine.write_text(f"{engine.name}=={engine_version}")
-    paths.summary.write_text(serialize_summary(result.summary))
-    _write_posterior(result.posterior, paths.posterior)
+        # ------------------------------------------------------------------
+        # 8. Persist standard run artifacts
+        # ------------------------------------------------------------------
+        write_manifest(
+            paths,
+            run_id=run_id,
+            run_fingerprint=fingerprint,
+            timestamp=timestamp_utc.isoformat(),
+            seed=cfg.run.seed,
+            engine_name=engine.name,
+            engine_version=engine_version,
+            wanamaker_version=__version__,
+            skip_validation=skip_validation,
+            readiness_level=readiness_level,
+            anchoring={
+                "previous_run_id": prev_run_id,
+                "weight": weight,
+                "anchor_priors_digest": anchor_digest,
+            },
+        )
+        shutil.copy2(config, paths.config)
+        paths.data_hash.write_text(data_hash)
+        if lift_test_hash is not None:
+            paths.lift_test_hash.write_text(lift_test_hash)
+        paths.timestamp.write_text(timestamp_utc.isoformat())
+        paths.engine.write_text(f"{engine.name}=={engine_version}")
+        paths.summary.write_text(serialize_summary(result.summary))
+        posterior_error = _write_posterior(result.posterior, paths.posterior)
 
-    # ------------------------------------------------------------------
-    # 9. Compute and persist the refresh diff (FR-4.2 / FR-4.3)
-    # ------------------------------------------------------------------
-    config_changed = _refresh_config_changed(prev_cfg, cfg)
-    windows = _refresh_contribution_windows(
-        engine,
-        run_paths(cfg.run.artifact_dir, prev_run_id).root,
-        prev_summary,
-        result,
-    )
-    diff = compute_diff(
-        prev_summary,
-        result.summary,
-        prev_run_id,
-        run_id,
-        config_changed=config_changed,
-        windows=windows,
-    )
-    paths.refresh_diff.write_text(serialize_refresh_diff(diff))
-    _print_diff_summary(diff)
+        # ------------------------------------------------------------------
+        # 9. Compute and persist the refresh diff (FR-4.2 / FR-4.3)
+        # ------------------------------------------------------------------
+        config_changed = _refresh_config_changed(prev_cfg, cfg)
+        windows = _refresh_contribution_windows(
+            engine,
+            run_paths(cfg.run.artifact_dir, prev_run_id).root,
+            prev_summary,
+            result,
+        )
+        diff = compute_diff(
+            prev_summary,
+            result.summary,
+            prev_run_id,
+            run_id,
+            config_changed=config_changed,
+            windows=windows,
+        )
+        paths.refresh_diff.write_text(serialize_refresh_diff(diff))
+        _print_diff_summary(diff)
 
+    _finish_run(paths, posterior_error)
     typer.echo(typer.style(f"\nDone. Run ID: {run_id}", fg=typer.colors.GREEN, bold=True))
     typer.echo(f"  {paths.root}")
 
@@ -2122,34 +2129,72 @@ def _get_pymc_version() -> str:
         return "unknown"
 
 
-def _write_posterior(posterior: object, path: object) -> None:
-    """Write the posterior draws to a NetCDF file via ArviZ InferenceData."""
-    from pathlib import Path as _Path
+@contextmanager
+def _run_in_progress(paths: RunPaths) -> Iterator[None]:
+    """Mark the run failed if anything stops it, including Ctrl+C.
+
+    A process that is killed outright can't do this; its run stays
+    ``running``, which readers also refuse.
+    """
+    from wanamaker.artifacts import RunState, write_run_status
+    from wanamaker.engine.base import IncompleteSamplingError
+
+    try:
+        yield
+    except BaseException as exc:
+        message = f"{type(exc).__name__}: {exc}".rstrip(": ")
+        # A full disk can stop this write too. The run then stays ``running``,
+        # and the original error is the one worth showing.
+        with suppress(OSError):
+            write_run_status(paths, RunState.FAILED, message)
+        if isinstance(exc, IncompleteSamplingError):
+            _exit_with_error(str(exc))
+        raise
+
+
+def _finish_run(paths: RunPaths, posterior_error: str | None) -> None:
+    """Record the run as complete, or as partial and exit 1 if it has no posterior."""
+    from wanamaker.artifacts import RunState, write_run_status
+
+    if posterior_error is None:
+        write_run_status(paths, RunState.COMPLETE)
+        return
+    write_run_status(paths, RunState.PARTIAL, posterior_error)
+    _exit_with_error(
+        f"{posterior_error} Run {paths.root.name} is partial: its summary can be read, "
+        "but it can't forecast or compare plans. Fix the cause and fit again."
+    )
+
+
+def _write_posterior(posterior: object, path: Path) -> str | None:
+    """Save the posterior draws as NetCDF via ArviZ InferenceData.
+
+    The file is written under a temporary name and renamed when finished, so
+    ``posterior.nc`` is never a half-written file.
+
+    Returns:
+        ``None`` if the draws were saved, otherwise what went wrong. The fit
+        itself succeeded, so the caller keeps its other results.
+    """
+    import os
 
     from wanamaker.engine.base import Posterior
     from wanamaker.engine.pymc import PyMCRawPosterior
 
     assert isinstance(posterior, Posterior)
-    assert isinstance(path, _Path)
 
     raw = posterior.raw
-    if isinstance(raw, PyMCRawPosterior):
-        try:
-            raw.idata.to_netcdf(str(path))
-        except Exception as exc:  # pragma: no cover
-            typer.echo(
-                typer.style(
-                    f"WARNING: could not write posterior.nc: {exc}",
-                    fg=typer.colors.YELLOW,
-                )
-            )
-    else:  # pragma: no cover
-        typer.echo(
-            typer.style(
-                "WARNING: posterior type not recognised; posterior.nc not written.",
-                fg=typer.colors.YELLOW,
-            )
-        )
+    if not isinstance(raw, PyMCRawPosterior):
+        return "The posterior was not saved: its type is not recognised."
+    temporary = path.with_name(f"{path.name}.tmp")
+    try:
+        raw.idata.to_netcdf(str(temporary))
+        os.replace(temporary, path)
+    except Exception as exc:  # noqa: BLE001 -- reported to the caller, whatever the backend raised
+        with suppress(OSError):
+            temporary.unlink(missing_ok=True)
+        return f"The posterior could not be saved ({type(exc).__name__}: {exc})."
+    return None
 
 
 def _resolve_anchor_strength(value: str | float) -> float:
@@ -2171,6 +2216,23 @@ def _resolve_anchor_strength(value: str | float) -> float:
     return resolve_anchor_weight(parsed)
 
 
+def _usable_parent(paths: RunPaths, *, allow_partial: bool) -> bool:
+    """Whether a run's recorded status lets a refresh anchor to it.
+
+    Runs saved before ``status.json`` existed have no status and are judged on
+    their files alone.
+    """
+    from wanamaker.artifacts import RunState, read_run_status
+
+    try:
+        status = read_run_status(paths)
+    except ValueError:
+        return False
+    if status is None or status.state is RunState.COMPLETE:
+        return True
+    return allow_partial and status.state is RunState.PARTIAL
+
+
 def _find_previous_run(
     artifact_dir: Path, csv_path: Path
 ) -> tuple[str | None, Any | None, Any | None]:
@@ -2179,7 +2241,8 @@ def _find_previous_run(
     Run IDs encode an ISO timestamp, so the lexicographically newest entry
     in ``list_runs`` is the most recent. We iterate newest-first and return
     on the first match. Runs with missing or malformed artifacts are skipped
-    silently so a corrupt run cannot block refresh.
+    silently so a corrupt run cannot block refresh. So are runs recorded as
+    running, failed or partial; a partial run can still be named explicitly.
 
     Args:
         artifact_dir: Directory containing the ``runs/`` subdirectory.
@@ -2196,6 +2259,8 @@ def _find_previous_run(
     for run_id in reversed(list_runs(artifact_dir)):
         paths = run_paths(artifact_dir, run_id)
         if not paths.config.exists() or not paths.summary.exists():
+            continue
+        if not _usable_parent(paths, allow_partial=False):
             continue
         try:
             prev_cfg = load_config(paths.config)
@@ -2220,6 +2285,8 @@ def _load_previous_run_by_id(
 
     paths = run_paths(artifact_dir, run_id)
     if not paths.config.exists() or not paths.summary.exists():
+        return None, None, None
+    if not _usable_parent(paths, allow_partial=True):
         return None, None, None
     try:
         prev_cfg = load_config(paths.config)
